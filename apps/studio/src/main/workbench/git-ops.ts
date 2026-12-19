@@ -72,7 +72,7 @@ async function runGit(cwd: string, args: string[], timeoutMs = 20_000): Promise<
     return {
       ok: false,
       stdout: (err.stdout ?? '').trim(),
-      stderr: (err.stderr ?? err.message ?? 'git 命令执行失败').trim(),
+      stderr: (err.stderr ?? err.message ?? 'Git command failed').trim(),
     };
   }
 }
@@ -148,13 +148,13 @@ export async function readGitBranchInfo(
 
 export async function inspectRepository(pathOrUrl: string): Promise<RepoInspectResult> {
   const trimmed = pathOrUrl.trim();
-  if (!trimmed) return { ok: false, error: '请输入本地仓库路径或 Git 仓库地址。' };
+  if (!trimmed) return { ok: false, error: 'Please enter a local repository path or Git URL.' };
 
   const isUrl = /^(https?:\/\/|git@|ssh:\/\/)/i.test(trimmed);
   if (isUrl) {
     const lsRemote = await runGit(homedir(), ['ls-remote', '--heads', trimmed], 25_000);
     if (!lsRemote.ok) {
-      return { ok: false, error: `无法访问远程仓库：${lsRemote.stderr || '请检查网络与 Git 凭据'}` };
+      return { ok: false, error: `Unable to reach remote repository: ${lsRemote.stderr || 'check network and Git credentials'}` };
     }
     const remoteBranches = lsRemote.stdout
       .split('\n')
@@ -188,11 +188,11 @@ export async function inspectRepository(pathOrUrl: string): Promise<RepoInspectR
 
   const expanded = trimmed.startsWith('~/') ? join(homedir(), trimmed.slice(2)) : resolve(trimmed);
   if (!existsSync(expanded)) {
-    return { ok: false, error: `目录不存在：${expanded}` };
+    return { ok: false, error: `Directory not found: ${expanded}` };
   }
   const stat = statSync(expanded);
   if (!stat.isDirectory()) {
-    return { ok: false, error: `路径不是目录：${expanded}` };
+    return { ok: false, error: `Path is not a directory: ${expanded}` };
   }
 
   const root = await repoRoot(expanded);
@@ -218,7 +218,7 @@ export async function inspectRepository(pathOrUrl: string): Promise<RepoInspectR
 
 export async function importCustomRepository(request: RepoImportCustomRequest): Promise<RepoImportCustomResult> {
   const trimmed = request.pathOrUrl.trim();
-  if (!trimmed) return { ok: false, error: '仓库路径或地址不能为空。' };
+  if (!trimmed) return { ok: false, error: 'Repository path or URL cannot be empty.' };
 
   let targetDir: string;
   if (request.source === 'git-url') {
@@ -234,13 +234,13 @@ export async function importCustomRepository(request: RepoImportCustomRequest): 
       cloneArgs.push(trimmed, targetDir);
       const cloned = await runGit(parentDir, cloneArgs, 120_000);
       if (!cloned.ok) {
-        return { ok: false, error: `克隆仓库失败：${cloned.stderr}` };
+        return { ok: false, error: `Failed to clone repository: ${cloned.stderr}` };
       }
     }
   } else {
     targetDir = trimmed.startsWith('~/') ? join(homedir(), trimmed.slice(2)) : resolve(trimmed);
     if (!existsSync(targetDir)) {
-      return { ok: false, error: `本地目录不存在：${targetDir}` };
+      return { ok: false, error: `Local directory not found: ${targetDir}` };
     }
   }
 
@@ -269,7 +269,7 @@ export async function importCustomRepository(request: RepoImportCustomRequest): 
       startPoint: baseRef,
     });
     if (!wt.ok) {
-      return { ok: false, error: `创建隔离 Worktree 失败：${'stderr' in wt ? String(wt.stderr) : '请检查 Git 状态'}` };
+      return { ok: false, error: `Failed to create isolated worktree: ${'stderr' in wt ? String(wt.stderr) : 'check Git status'}` };
     }
     workspace = {
       workspacePath: worktreePath,
@@ -290,7 +290,7 @@ export async function importCustomRepository(request: RepoImportCustomRequest): 
       if (info.current !== chosenBranch) {
         const sw = await switchBranchInRepo({ workspacePath: targetDir, branch: chosenBranch });
         if (!sw.ok) {
-          return { ok: false, error: `切换到分支 ${chosenBranch} 失败：${sw.error}` };
+          return { ok: false, error: `Failed to switch to branch ${chosenBranch}: ${sw.error}` };
         }
         activeBranch = sw.branch;
       } else {
@@ -336,10 +336,10 @@ export async function importCustomRepository(request: RepoImportCustomRequest): 
 export async function switchBranchInRepo(request: BranchSwitchRequest): Promise<BranchSwitchResult> {
   const { workspacePath, branch, createIfMissing } = request;
   const target = branch.trim();
-  if (!target) return { ok: false, error: '分支名称不能为空。' };
+  if (!target) return { ok: false, error: 'Branch name cannot be empty.' };
 
   const root = await repoRoot(workspacePath);
-  if (!root) return { ok: false, error: '当前项目目录不是 Git 仓库。' };
+  if (!root) return { ok: false, error: 'Current project folder is not a Git repository.' };
 
   const localCheck = await runGit(root, ['show-ref', '--verify', '--quiet', `refs/heads/${target}`]);
   if (localCheck.ok) {
@@ -361,13 +361,13 @@ export async function switchBranchInRepo(request: BranchSwitchRequest): Promise<
     return { ok: true, branch: target };
   }
 
-  return { ok: false, error: `未找到分支：${target}` };
+  return { ok: false, error: `Branch not found: ${target}` };
 }
 
 export async function createTurnCheckpoint(workspacePath: string, label: string): Promise<CheckpointCreateResult> {
   const root = await repoRoot(workspacePath);
   if (!root) {
-    return { ok: false, error: '当前项目未初始化 Git，无法生成快照。' };
+    return { ok: false, error: 'Git is not initialized in this project; cannot create a snapshot.' };
   }
   const status = await runGit(root, ['status', '--porcelain']);
   const dirtyFiles = status.ok && status.stdout ? status.stdout.split('\n').filter(Boolean).length : 0;
@@ -378,7 +378,7 @@ export async function createTurnCheckpoint(workspacePath: string, label: string)
   if (!ref) {
     const head = await runGit(root, ['rev-parse', 'HEAD']);
     if (!head.ok || !head.stdout) {
-      return { ok: false, error: '当前仓库尚无提交记录，无法创建快照。' };
+      return { ok: false, error: 'No commits exist in this repository yet; cannot create a snapshot.' };
     }
     ref = head.stdout;
   }
@@ -387,7 +387,7 @@ export async function createTurnCheckpoint(workspacePath: string, label: string)
     id: randomUUID(),
     workspacePath,
     ref,
-    label: label.trim() || '对话前自动快照',
+    label: label.trim() || 'Auto pre-turn checkpoint',
     createdAt: new Date().toISOString(),
     dirtyFiles,
   };
@@ -397,19 +397,19 @@ export async function createTurnCheckpoint(workspacePath: string, label: string)
 
 export async function revertTurnCheckpoint(request: CheckpointRevertRequest): Promise<CheckpointRevertResult> {
   const root = await repoRoot(request.workspacePath);
-  if (!root) return { ok: false, error: '当前目录不是 Git 仓库。' };
+  if (!root) return { ok: false, error: 'Current folder is not a Git repository.' };
 
   const checkpoint = findCheckpoint(request.workspacePath, request.checkpointId);
-  if (!checkpoint) return { ok: false, error: '未找到对应的快照记录。' };
+  if (!checkpoint) return { ok: false, error: 'Checkpoint not found.' };
 
   const args = request.filePath
     ? ['checkout', checkpoint.ref, '--', request.filePath]
     : ['checkout', checkpoint.ref, '--', '.'];
   const res = await runGit(root, args);
   if (!res.ok) {
-    return { ok: false, error: `还原快照失败：${res.stderr}` };
+    return { ok: false, error: `Failed to restore checkpoint: ${res.stderr}` };
   }
-  return { ok: true, restored: request.filePath ?? '全部已追踪文件' };
+  return { ok: true, restored: request.filePath ?? 'All tracked files' };
 }
 
 export async function analyzeWorkspaceDiff(workspacePath: string): Promise<DiffGuardReport> {
@@ -422,7 +422,7 @@ export async function analyzeWorkspaceDiff(workspacePath: string): Promise<DiffG
       inspectedAt,
       files: [],
       hasRisk: false,
-      summary: '非 Git 仓库，跳过代码防误删分析。',
+      summary: 'Non-Git workspace; diff guard skipped.',
     };
   }
 
@@ -455,13 +455,13 @@ export async function analyzeWorkspaceDiff(workspacePath: string): Promise<DiffG
     let reason: string | undefined;
     if (isProtected && isHeavyShrink) {
       status = 'blocked';
-      reason = `受保护核心文件大幅删减（删除 ${deleted} 行，占比 ${Math.round(deletedRatio * 100)}%），疑似覆盖既有业务逻辑`;
+      reason = `Protected core file heavily reduced (-${deleted} lines, ${Math.round(deletedRatio * 100)}%); may overwrite existing logic`;
     } else if (isHeavyShrink) {
       status = 'warning';
-      reason = `文件净删减较大（删除 ${deleted} 行 / 新增 ${added} 行），请确认未误删既有前端逻辑`;
+      reason = `Large net deletion (-${deleted} / +${added} lines); verify existing frontend code was preserved`;
     } else if (isProtected && deleted > 0) {
       status = 'warning';
-      reason = '修改了受保护的入口/路由/配置类核心文件，请复核 Diff';
+      reason = 'Protected entry/route/config file modified; review diff carefully';
     }
 
     files.push({
@@ -478,10 +478,10 @@ export async function analyzeWorkspaceDiff(workspacePath: string): Promise<DiffG
 
   const riskCount = files.filter((file) => file.status !== 'ok').length;
   const summary = riskCount > 0
-    ? `检测到 ${riskCount} 个文件存在大幅删减或核心入口改动，建议复核或一键回滚。`
+    ? `Flagged ${riskCount} file(s) with heavy deletions or protected entry edits. Review or undo.`
     : files.length > 0
-      ? `共改动 ${files.length} 个文件，未发现异常大面积删除。`
-      : '当前工作区干净，无未提交改动。';
+      ? `${files.length} changed file(s); no destructive deletions detected.`
+      : 'Working tree is clean.';
 
   return {
     workspacePath,
@@ -509,7 +509,7 @@ export async function runWorkspaceVerify(request: VerifyRunRequest): Promise<Ver
       command,
       exitCode: 0,
       durationMs: Date.now() - started,
-      output: [stdout, stderr].filter(Boolean).join('\n').trim() || '校验通过，无报错输出。',
+      output: [stdout, stderr].filter(Boolean).join('\n').trim() || 'Verification passed with no errors.',
       ranAt: new Date().toISOString(),
     };
   } catch (error) {
@@ -527,17 +527,17 @@ export async function runWorkspaceVerify(request: VerifyRunRequest): Promise<Ver
 
 export async function commitWorkspaceChanges(request: WorkbenchCommitRequest): Promise<WorkbenchCommitResult> {
   const root = await repoRoot(request.workspacePath);
-  if (!root) return { ok: false, error: '当前项目不是 Git 仓库，无法提交。' };
+  if (!root) return { ok: false, error: 'Current project is not a Git repository.' };
 
   const message = request.message.trim();
-  if (!message) return { ok: false, error: '请填写提交说明。' };
+  if (!message) return { ok: false, error: 'Please enter a commit message.' };
 
   const addRes = await runGit(root, ['add', '-A']);
-  if (!addRes.ok) return { ok: false, error: `暂存变更失败：${addRes.stderr}` };
+  if (!addRes.ok) return { ok: false, error: `Failed to stage changes: ${addRes.stderr}` };
 
   const commitRes = await runGit(root, ['commit', '-m', message]);
   if (!commitRes.ok) {
-    return { ok: false, error: commitRes.stderr || '无待提交改动或提交失败。' };
+    return { ok: false, error: commitRes.stderr || 'Nothing to commit or commit failed.' };
   }
 
   const shaRes = await runGit(root, ['rev-parse', '--short', 'HEAD']);
@@ -551,7 +551,7 @@ export async function commitWorkspaceChanges(request: WorkbenchCommitRequest): P
         ok: false,
         commitSha: shaRes.stdout,
         branch,
-        error: `本地已提交 (${shaRes.stdout})，但推送远端失败：${pushRes.stderr}`,
+        error: `Committed locally (${shaRes.stdout}), but push failed: ${pushRes.stderr}`,
       };
     }
   }
@@ -560,6 +560,6 @@ export async function commitWorkspaceChanges(request: WorkbenchCommitRequest): P
     ok: true,
     commitSha: shaRes.stdout,
     branch,
-    message: request.push ? `已提交并推送到 origin/${branch} (${shaRes.stdout})` : `已提交到 ${branch} (${shaRes.stdout})`,
+    message: request.push ? `Committed and pushed to origin/${branch} (${shaRes.stdout})` : `Committed to ${branch} (${shaRes.stdout})`,
   };
 }

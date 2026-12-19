@@ -103,7 +103,7 @@ export function EditorBarSlot({
     };
     const activeStage = wbProfile?.stage ?? 'design';
     if (settled) next.workbench = {
-      projectName: workspace?.workspaceName ?? '未命名项目',
+      projectName: workspace?.workspaceName ?? 'Untitled Project',
       repoLabel: workspace?.sourceRepoName ?? '',
       branch: wbDiff?.branch || workspace?.branchName || 'local',
       worktreeMode: isInPlace ? 'in-place' : 'worktree',

@@ -370,7 +370,7 @@ export function ProjectsSidebar({
           <Stack data-testid="projects-import-branch">
             <SidebarRow
               icon={Folder2Icon}
-              label="导入仓库与绑定分支"
+              label="Import Repo & Branch"
               onSelect={() => {
                 useWorkbenchStore.getState().openImportModal();
               }}

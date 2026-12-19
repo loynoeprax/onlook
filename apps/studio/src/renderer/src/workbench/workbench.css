@@ -110,21 +110,40 @@ html[data-theme='light'] .wb-proj-btn[data-active='true'] .wb-proj-meta {
   align-items: center;
   justify-content: space-between;
   gap: 6px;
+  min-width: 0;
   font-family: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, monospace;
 }
 
+.wb-proj-branch {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-proj-tag {
+  flex-shrink: 0;
+  font-family: inherit;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.14);
+  color: #fafafa;
+}
+
 .wb-rail-foot {
-  padding: 8px 8px 10px;
+  padding: 6px 8px 8px;
   border-top: var(--border-width, 1px) solid var(--color-border);
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
   flex-shrink: 0;
 }
 
 .wb-foot-btn {
   width: 100%;
-  height: 30px;
+  height: 28px;
   border: 0;
   border-radius: 7px;
   padding: 0 8px;
@@ -504,4 +523,34 @@ html[data-theme='light'] .wb-top-pill {
 
 html[data-theme='light'] .wb-top-pill:hover {
   background: #f4f4f5;
+}
+
+/* Diff Guard alert banner (dark + light adaptive) */
+.wb-guard-banner {
+  border-color: rgba(244, 63, 94, 0.35);
+  background: rgba(244, 63, 94, 0.1);
+  color: #fda4af;
+}
+
+html[data-theme='light'] .wb-guard-banner {
+  border-color: #fecdd3;
+  background: #fff1f2;
+  color: #9f1239;
+}
+
+.wb-guard-file-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  padding: 5px 9px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+html[data-theme='light'] .wb-guard-file-row {
+  background: #ffffff;
+  border: 1px solid #ffe4e6;
+  color: #18181b;
 }

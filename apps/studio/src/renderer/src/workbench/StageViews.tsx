@@ -20,16 +20,9 @@ function DiffGuardBanner(): React.JSX.Element | null {
   const latestCp = checkpoints[0];
 
   return (
-    <div
-      className="wb-card"
-      style={{
-        borderColor: 'rgba(244, 63, 94, 0.35)',
-        background: 'rgba(244, 63, 94, 0.10)',
-        color: '#fda4af',
-      }}
-    >
+    <div className="wb-card wb-guard-banner">
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
-        <div style={{ fontWeight: 600 }}>代码防误删告警：{diffReport.summary}</div>
+        <div style={{ fontWeight: 600 }}>Diff Guard Alert: {diffReport.summary}</div>
         <div style={{ display: 'flex', gap: 6 }}>
           {latestCp && (
             <button
@@ -37,14 +30,14 @@ function DiffGuardBanner(): React.JSX.Element | null {
               className="wb-btn-danger"
               onClick={async () => {
                 const res = await revertCheckpoint(latestCp.id);
-                setNotice(res.ok ? `已一键撤销本轮改动（快照 ${latestCp.ref.slice(0, 8)}）` : res.error ?? '回滚失败');
+                setNotice(res.ok ? `Reverted last turn (checkpoint ${latestCp.ref.slice(0, 8)})` : res.error ?? 'Revert failed');
               }}
             >
-              一键撤销本轮改动
+              Undo Last Turn
             </button>
           )}
           <button type="button" className="wb-btn-secondary" onClick={() => void refreshDiff()}>
-            重新检测
+            Re-check
           </button>
         </div>
       </div>
@@ -52,24 +45,12 @@ function DiffGuardBanner(): React.JSX.Element | null {
         {diffReport.files
           .filter((file) => file.status !== 'ok')
           .map((file) => (
-            <div
-              key={file.path}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 8,
-                fontSize: 11.5,
-                padding: '4px 8px',
-                borderRadius: 6,
-                background: 'rgba(255,255,255,0.75)',
-              }}
-            >
+            <div key={file.path} className="wb-guard-file-row">
               <div>
                 <span className="wb-mono" style={{ fontWeight: 600 }}>
                   {file.path}
                 </span>{' '}
-                <span>（+{file.added} / -{file.deleted}）</span>
+                <span>(+{file.added} / -{file.deleted})</span>
                 {file.reason ? <span> — {file.reason}</span> : null}
               </div>
               {latestCp && (
@@ -78,10 +59,10 @@ function DiffGuardBanner(): React.JSX.Element | null {
                   className="wb-btn-danger"
                   onClick={async () => {
                     const res = await revertCheckpoint(latestCp.id, file.path);
-                    setNotice(res.ok ? `已单独回滚 ${file.path}` : res.error ?? '回滚失败');
+                    setNotice(res.ok ? `Reverted ${file.path}` : res.error ?? 'Revert failed');
                   }}
                 >
-                  仅回滚此文件
+                  Revert File
                 </button>
               )}
             </div>
@@ -127,7 +108,7 @@ function DemandStageView(): React.JSX.Element {
     if (summary.trim()) {
       const acLines = criteria.map((c, idx) => `${idx + 1}. [${c.target}] ${c.text}`).join('\n');
       void submitChatPrompt({
-        text: `基于以下需求在画布中生成可交互双端原型（桌面 1440×900 与移动 390×844）：\n\n${summary.trim()}${acLines ? `\n\n验收条件：\n${acLines}` : ''}`,
+        text: `Generate an interactive desktop (1440×900) and mobile (390×844) prototype on the canvas based on the following requirements:\n\n${summary.trim()}${acLines ? `\n\nAcceptance Criteria:\n${acLines}` : ''}`,
       });
     }
   };
@@ -137,55 +118,55 @@ function DemandStageView(): React.JSX.Element {
       <div className="wb-stage-inner">
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
           <div>
-            <div style={{ fontSize: 16, fontWeight: 650 }}>需求规格与项目约束</div>
+            <div style={{ fontSize: 16, fontWeight: 650 }}>Requirements & Project Constraints</div>
             <div style={{ color: 'var(--color-text-secondary)', marginTop: 2 }}>
-              定义目标与验收条件后，直接交由右侧同一条 Project Chat 在「设计」画布中生成可交互双端 Demo。
+              Define goals and acceptance criteria, then hand off directly to Project Chat to generate an interactive prototype on the Design canvas.
             </div>
           </div>
           <div style={{ display: 'flex', gap: 8 }}>
             <button type="button" className="wb-btn-secondary" onClick={() => openSettingsModal('project')}>
-              分支与保护设置
+              Branch & Guard
             </button>
             <button type="button" className="wb-btn-primary" onClick={() => void handleSendToDesign()}>
-              生成设计画布 →
+              Generate Design Canvas →
             </button>
           </div>
         </div>
 
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 10 }}>
           <div className="wb-card">
-            <span style={{ color: 'var(--color-text-secondary)' }}>绑定仓库与分支</span>
+            <span style={{ color: 'var(--color-text-secondary)' }}>Repository & Branch</span>
             <span className="wb-mono" style={{ fontWeight: 600 }}>
-              {workspace?.sourceRepoName ?? '未命名'} @ {workspace?.branchName || 'local'}
+              {workspace?.sourceRepoName ?? 'Untitled'} @ {workspace?.branchName || 'local'}
             </span>
           </div>
           <div className="wb-card">
-            <span style={{ color: 'var(--color-text-secondary)' }}>设计阶段代码保护</span>
+            <span style={{ color: 'var(--color-text-secondary)' }}>Code Protection</span>
             <span className="wb-badge wb-badge-ok" style={{ alignSelf: 'flex-start' }}>
               {profile?.designWritePolicy === 'sandbox'
-                ? '沙箱隔离（不覆写旧业务页）'
+                ? 'Sandbox Isolation (Safe)'
                 : profile?.designWritePolicy === 'targeted'
-                  ? '局部精修模式'
-                  : '自由探索模式'}
+                  ? 'Targeted Edits'
+                  : 'Free Rewrite'}
             </span>
           </div>
           <div className="wb-card">
-            <span style={{ color: 'var(--color-text-secondary)' }}>绑定设计规范</span>
+            <span style={{ color: 'var(--color-text-secondary)' }}>Design System Spec</span>
             <span className="wb-mono" style={{ fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {profile?.designSpecPath || '未绑定（可在项目配置中指定）'}
+              {profile?.designSpecPath || 'Not bound (configure in Project Settings)'}
             </span>
           </div>
         </div>
 
         <div className="wb-card">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={{ fontWeight: 600 }}>业务目标说明</span>
+            <span style={{ fontWeight: 600 }}>Objective & Scope</span>
             <button
               type="button"
               className="wb-btn-secondary"
               onClick={() => void saveProfile({ requirementSummary: summary })}
             >
-              保存说明
+              Save Notes
             </button>
           </div>
           <textarea
@@ -193,12 +174,12 @@ function DemandStageView(): React.JSX.Element {
             rows={5}
             value={summary}
             onChange={(e) => setSummary(e.target.value)}
-            placeholder="例如：新增多箱发货称重界面，仓库逐箱录入毛重后实时汇总总重量，同时适配桌面端 1440×900 与移动端 390×844…"
+            placeholder="Describe the user workflow, key fields, and layout requirements for Desktop (1440×900) and Mobile (390×844)…"
           />
         </div>
 
         <div className="wb-card">
-          <div style={{ fontWeight: 600 }}>可验证验收条件（AC · 测试阶段逐条核验）</div>
+          <div style={{ fontWeight: 600 }}>Acceptance Criteria (verified in Test stage)</div>
           <div style={{ display: 'flex', gap: 8 }}>
             <input
               className="wb-input"
@@ -208,24 +189,24 @@ function DemandStageView(): React.JSX.Element {
               onKeyDown={(e) => {
                 if (e.key === 'Enter') void handleAddCriterion();
               }}
-              placeholder="新增一条验收条件，如：删除第二箱后总重量立即更新且移动端零横向溢出"
+              placeholder="Add an acceptance criterion, e.g. Total weight recalculates live and mobile has zero horizontal overflow"
             />
             <select
               className="wb-select"
-              style={{ width: 110 }}
+              style={{ width: 118 }}
               value={newTarget}
               onChange={(e) => setNewTarget(e.target.value as 'both' | 'desktop' | 'mobile')}
             >
-              <option value="both">双端</option>
-              <option value="desktop">桌面端</option>
-              <option value="mobile">移动端</option>
+              <option value="both">Desktop + Mobile</option>
+              <option value="desktop">Desktop</option>
+              <option value="mobile">Mobile</option>
             </select>
             <button type="button" className="wb-btn-primary" onClick={() => void handleAddCriterion()}>
-              + 添加
+              + Add
             </button>
           </div>
           {criteria.length === 0 ? (
-            <div style={{ color: 'var(--color-text-secondary)' }}>暂无验收条件，可在上方添加。</div>
+            <div style={{ color: 'var(--color-text-secondary)' }}>No acceptance criteria yet. Add one above to track verification.</div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
               {criteria.map((item) => (
@@ -244,7 +225,7 @@ function DemandStageView(): React.JSX.Element {
                   <span>{item.text}</span>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                     <span className="wb-badge wb-badge-neutral">
-                      {item.target === 'both' ? '双端' : item.target === 'desktop' ? '桌面' : '移动'}
+                      {item.target === 'both' ? 'Both' : item.target === 'desktop' ? 'Desktop' : 'Mobile'}
                     </span>
                     <button
                       type="button"
@@ -255,7 +236,7 @@ function DemandStageView(): React.JSX.Element {
                         })
                       }
                     >
-                      移除
+                      Remove
                     </button>
                   </div>
                 </div>
@@ -293,25 +274,25 @@ function DevelopStageView(): React.JSX.Element {
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <span style={{ fontWeight: 600 }}>源码开发与变更保护</span>
+          <span style={{ fontWeight: 600 }}>Source Code & Diff Guard</span>
           <span className={diffReport?.hasRisk ? 'wb-badge wb-badge-danger' : 'wb-badge wb-badge-ok'}>
-            {diffReport?.summary ?? '正在分析工作区变更…'}
+            {diffReport?.summary ?? 'Analyzing workspace diff…'}
           </span>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
           <button type="button" className="wb-btn-secondary" onClick={() => void refreshDiff()}>
-            刷新 Diff
+            Refresh Diff
           </button>
-          <button type="button" className="wb-btn-secondary" onClick={() => void createCheckpoint('开发阶段手动快照')}>
-            保存快照
+          <button type="button" className="wb-btn-secondary" onClick={() => void createCheckpoint('Manual build checkpoint')}>
+            Save Snapshot
           </button>
           {latestCp && (
             <button type="button" className="wb-btn-danger" onClick={() => void revertCheckpoint(latestCp.id)}>
-              撤销本轮改动
+              Undo Last Turn
             </button>
           )}
           <button type="button" className="wb-btn-primary" onClick={() => void setStage('preview')}>
-            去双端预览 →
+            Open Preview →
           </button>
         </div>
       </div>
@@ -347,40 +328,40 @@ function PreviewStageView(): React.JSX.Element {
       <div style={{ maxWidth: 1240, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 14 }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
           <div>
-            <div style={{ fontSize: 16, fontWeight: 650 }}>双端纯净交互预览</div>
+            <div style={{ fontSize: 16, fontWeight: 650 }}>Dual-Viewport Live Preview</div>
             <div style={{ color: 'var(--color-text-secondary)', marginTop: 2 }}>
-              复用当前 Onlook Dev Server（{previewUrl || '尚未启动本地预览服务'}），同屏对照桌面端与移动端实机效果。
+              Reuses the active Onlook Dev Server ({previewUrl || 'No local server running'}) to compare desktop and mobile side by side.
             </div>
           </div>
           <div style={{ display: 'flex', gap: 8 }}>
             <button type="button" className="wb-btn-secondary" onClick={() => void setStage('design')}>
-              返回画布点选修改
+              Back to Design Canvas
             </button>
             <button type="button" className="wb-btn-primary" onClick={() => void setStage('test')}>
-              进入测试校验 →
+              Run Verification →
             </button>
           </div>
         </div>
 
         {!previewUrl ? (
           <div className="wb-card" style={{ alignItems: 'center', padding: 36, textAlign: 'center' }}>
-            <div style={{ fontWeight: 600 }}>当前项目尚未运行本地预览服务</div>
+            <div style={{ fontWeight: 600 }}>No Local Preview Server Running</div>
             <div style={{ color: 'var(--color-text-secondary)' }}>
-              请切回「设计」画布底部工具条点击启动服务，或在右侧 Project Chat 让 AI 启动本地 Dev Server。
+              Switch to the Design canvas to start the dev server from the bottom toolbar, or ask Project Chat to start it.
             </div>
           </div>
         ) : (
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 18, alignItems: 'flex-start' }}>
             <div className="wb-card" style={{ flex: '1 1 640px', minWidth: 320, padding: 10 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontWeight: 600 }}>桌面端视图（1440×900 比例）</span>
+                <span style={{ fontWeight: 600 }}>Desktop Viewport (1440×900)</span>
                 <span className="wb-mono" style={{ fontSize: 11, color: 'var(--color-text-secondary)' }}>
                   {previewUrl}
                 </span>
               </div>
               <iframe
                 src={previewUrl}
-                title="桌面端预览"
+                title="Desktop Preview"
                 style={{
                   width: '100%',
                   height: 540,
@@ -393,12 +374,12 @@ function PreviewStageView(): React.JSX.Element {
 
             <div className="wb-card" style={{ width: 412, flex: '0 0 auto', padding: 10 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontWeight: 600 }}>移动端实机宽度（390×844）</span>
+                <span style={{ fontWeight: 600 }}>Mobile Viewport (390×844)</span>
                 <span className="wb-badge wb-badge-info">390px</span>
               </div>
               <iframe
                 src={previewUrl}
-                title="移动端预览"
+                title="Mobile Preview"
                 style={{
                   width: 390,
                   height: 540,
@@ -429,7 +410,7 @@ function TestStageView(): React.JSX.Element {
   const handleSendFailureToAi = (): void => {
     if (!verifyResult || verifyResult.ok) return;
     void submitChatPrompt({
-      text: `校验命令 \`${verifyResult.command}\` 执行失败（退出码 ${verifyResult.exitCode}），请定位并修复报错，注意保留既有业务逻辑：\n\n\`\`\`\n${verifyResult.output.slice(0, 2400)}\n\`\`\``,
+      text: `Verification command \`${verifyResult.command}\` failed (exit code ${verifyResult.exitCode}). Diagnose and fix the errors while preserving existing business logic:\n\n\`\`\`\n${verifyResult.output.slice(0, 2400)}\n\`\`\``,
     });
   };
 
@@ -438,9 +419,9 @@ function TestStageView(): React.JSX.Element {
       <div className="wb-stage-inner">
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
           <div>
-            <div style={{ fontSize: 16, fontWeight: 650 }}>自动化校验与代码防误删核验</div>
+            <div style={{ fontSize: 16, fontWeight: 650 }}>Automated Checks & Diff Guard</div>
             <div style={{ color: 'var(--color-text-secondary)', marginTop: 2 }}>
-              执行类型检查/构建命令、复核受保护文件与删减比例，并逐条签收验收条件。
+              Run typecheck/test commands, verify protected files and deletion ratios, and sign off acceptance criteria.
             </div>
           </div>
           <div style={{ display: 'flex', gap: 8 }}>
@@ -453,10 +434,10 @@ function TestStageView(): React.JSX.Element {
                 await runVerify();
               }}
             >
-              {isVerifying ? '校验运行中…' : '运行全部校验'}
+              {isVerifying ? 'Running Checks…' : 'Run All Checks'}
             </button>
             <button type="button" className="wb-btn-primary" onClick={() => void setStage('release')}>
-              进入发布交付 →
+              Proceed to Release →
             </button>
           </div>
         </div>
@@ -465,22 +446,22 @@ function TestStageView(): React.JSX.Element {
 
         <div className="wb-card">
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <span style={{ fontWeight: 600 }}>命令校验结果</span>
+            <span style={{ fontWeight: 600 }}>Command Output</span>
             <span className="wb-mono" style={{ fontSize: 11.5, color: 'var(--color-text-secondary)' }}>
               {profile?.verifyCommand || 'npx tsc --noEmit'}
             </span>
           </div>
           {!verifyResult ? (
-            <div style={{ color: 'var(--color-text-secondary)' }}>尚未运行本轮校验，点击右上角「运行全部校验」立即检测。</div>
+            <div style={{ color: 'var(--color-text-secondary)' }}>No checks run yet. Click &ldquo;Run All Checks&rdquo; to verify the workspace.</div>
           ) : (
             <>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                 <span className={verifyResult.ok ? 'wb-badge wb-badge-ok' : 'wb-badge wb-badge-danger'}>
-                  {verifyResult.ok ? `校验通过（${verifyResult.durationMs}ms）` : `校验失败（退出码 ${verifyResult.exitCode}）`}
+                  {verifyResult.ok ? `Passed (${verifyResult.durationMs}ms)` : `Failed (exit code ${verifyResult.exitCode})`}
                 </span>
                 {!verifyResult.ok && (
                   <button type="button" className="wb-btn-primary" onClick={handleSendFailureToAi}>
-                    一键交给右侧 AI 修复
+                    Send Error to AI
                   </button>
                 )}
               </div>
@@ -504,9 +485,9 @@ function TestStageView(): React.JSX.Element {
         </div>
 
         <div className="wb-card">
-          <div style={{ fontWeight: 600 }}>验收条件核对（{criteria.length}）</div>
+          <div style={{ fontWeight: 600 }}>Acceptance Criteria ({criteria.length})</div>
           {criteria.length === 0 ? (
-            <div style={{ color: 'var(--color-text-secondary)' }}>可在「需求」阶段添加验收条件，在此逐条标记通过或失败。</div>
+            <div style={{ color: 'var(--color-text-secondary)' }}>Add acceptance criteria in the Requirements stage to track pass/fail sign-off here.</div>
           ) : (
             criteria.map((item) => (
               <div
@@ -524,7 +505,7 @@ function TestStageView(): React.JSX.Element {
                 <span>{item.text}</span>
                 <select
                   className="wb-select"
-                  style={{ width: 100, height: 28 }}
+                  style={{ width: 108, height: 28 }}
                   value={item.status}
                   onChange={(e) =>
                     void saveProfile({
@@ -534,9 +515,9 @@ function TestStageView(): React.JSX.Element {
                     })
                   }
                 >
-                  <option value="pending">待核验</option>
-                  <option value="passed">已通过</option>
-                  <option value="failed">未通过</option>
+                  <option value="pending">Pending</option>
+                  <option value="passed">Passed</option>
+                  <option value="failed">Failed</option>
                 </select>
               </div>
             ))
@@ -567,11 +548,11 @@ function ReleaseStageView(): React.JSX.Element {
         push,
       });
       if (res.ok) {
-        setResultText(res.message ?? '提交成功');
+        setResultText(res.message ?? 'Committed successfully.');
         setCommitMessage('');
         await refreshDiff();
       } else {
-        setResultText(`提交失败：${res.error ?? '未知错误'}`);
+        setResultText(`Commit failed: ${res.error ?? 'Unknown error'}`);
       }
     } finally {
       setCommitting(false);
@@ -583,11 +564,11 @@ function ReleaseStageView(): React.JSX.Element {
     setSavingAsset(true);
     setResultText(null);
     try {
-      const created = await studio().artifactCreate({ title: `${workspace.workspaceName} · 设计资产` });
+      const created = await studio().artifactCreate({ title: `${workspace.workspaceName} · Design Asset` });
       if ('ok' in created && created.ok) {
-        setResultText(`已沉淀新设计资产条目（ID: ${created.artifact.id}），可在「设计 → 样稿库」跨项目复用。`);
+        setResultText(`Saved design asset (ID: ${created.artifact.id}). Reusable across projects in Design → Samples.`);
       } else {
-        setResultText('沉淀设计资产失败，请检查当前画布状态。');
+        setResultText('Failed to save design asset. Check the active canvas state.');
       }
     } finally {
       setSavingAsset(false);
@@ -598,9 +579,9 @@ function ReleaseStageView(): React.JSX.Element {
     <div className="wb-stage-scroll">
       <div className="wb-stage-inner">
         <div>
-          <div style={{ fontSize: 16, fontWeight: 650 }}>发布交付与设计资产沉淀</div>
+          <div style={{ fontSize: 16, fontWeight: 650 }}>Release & Design Assets</div>
           <div style={{ color: 'var(--color-text-secondary)', marginTop: 2 }}>
-            核对最终变更文件，提交到当前绑定分支，并将定版界面沉淀到全局设计资产库。
+            Review changed files, commit and push to the bound branch, and save finalized screens to the global Design Assets library.
           </div>
         </div>
 
@@ -608,16 +589,16 @@ function ReleaseStageView(): React.JSX.Element {
 
         <div className="wb-card">
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <span style={{ fontWeight: 600 }}>1. 提交代码到绑定分支</span>
+            <span style={{ fontWeight: 600 }}>1. Commit Changes to Bound Branch</span>
             <span className="wb-badge wb-badge-neutral wb-mono">
-              {diffReport?.branch || workspace?.branchName || 'main'} · {diffReport?.files.length ?? 0} 个文件改动
+              {diffReport?.branch || workspace?.branchName || 'main'} · {diffReport?.files.length ?? 0} changed files
             </span>
           </div>
           <input
             className="wb-input"
             value={commitMessage}
             onChange={(e) => setCommitMessage(e.target.value)}
-            placeholder={`例如：feat(${workspace?.sourceRepoName ?? 'studio'}): 完成双端界面设计与开发闭环`}
+            placeholder={`e.g. feat(${workspace?.sourceRepoName ?? 'studio'}): ship desktop and mobile UI`}
           />
           <div style={{ display: 'flex', gap: 8 }}>
             <button
@@ -626,7 +607,7 @@ function ReleaseStageView(): React.JSX.Element {
               disabled={committing}
               onClick={() => void handleCommit(true)}
             >
-              {committing ? '提交中…' : '提交并推送远端'}
+              {committing ? 'Committing…' : 'Commit & Push'}
             </button>
             <button
               type="button"
@@ -634,15 +615,15 @@ function ReleaseStageView(): React.JSX.Element {
               disabled={committing}
               onClick={() => void handleCommit(false)}
             >
-              仅本地提交
+              Commit Locally
             </button>
           </div>
         </div>
 
         <div className="wb-card">
-          <div style={{ fontWeight: 600 }}>2. 沉淀设计资产到全局 Samples 库</div>
+          <div style={{ fontWeight: 600 }}>2. Save to Global Design Assets (Samples)</div>
           <div style={{ color: 'var(--color-text-secondary)', lineHeight: 1.5 }}>
-            独立于单个仓库 Git 历史保存，后续在任意项目的「设计」画布中都可直接拖入参考或复用。
+            Stored independently of individual repository Git history so any project can reuse these screens on the Design canvas.
           </div>
           <div>
             <button
@@ -651,7 +632,7 @@ function ReleaseStageView(): React.JSX.Element {
               disabled={savingAsset}
               onClick={() => void handleSaveAsset()}
             >
-              {savingAsset ? '沉淀中…' : '一键沉淀为设计资产'}
+              {savingAsset ? 'Saving…' : 'Save as Design Asset'}
             </button>
           </div>
         </div>

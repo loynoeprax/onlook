@@ -31,12 +31,12 @@ import '../workbench/workbench.css';
 import './chrome.css';
 
 const WORKBENCH_STAGE_LABELS: Record<WorkbenchStage, string> = {
-  demand: '需求',
-  design: '设计',
-  develop: '开发',
-  preview: '预览',
-  test: '测试',
-  release: '发布',
+  demand: 'Requirements',
+  design: 'Design',
+  develop: 'Build',
+  preview: 'Preview',
+  test: 'Test',
+  release: 'Release',
 };
 
 const WORKBENCH_STATUS_COLORS = {
@@ -374,7 +374,7 @@ export function TopBarView({
             <HStack align="center" style={{ gap: 6, flex: '0 0 auto' }}>
               <BandIconButton
                 icon={ProjectsIcon}
-                label={slots.workbench.projectsRailOpen ? '收起项目切换栏' : '展开项目切换栏'}
+                label={slots.workbench.projectsRailOpen ? 'Hide project switcher' : 'Show project switcher'}
                 testId="topbar-projects-rail"
                 isSelected={slots.workbench.projectsRailOpen === true}
                 onPress={() => onToggleProjectsRail?.()}
@@ -392,7 +392,7 @@ export function TopBarView({
                 className="region-no-drag wb-top-pill"
                 data-testid="topbar-branch-pill"
                 onClick={() => onOpenSettings?.('project')}
-                title="管理绑定分支与仓库配置"
+                title="Manage bound branch & repository settings"
                 style={{ maxWidth: 280 }}
               >
                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0, opacity: 0.72 }} aria-hidden="true">
@@ -434,7 +434,7 @@ export function TopBarView({
             justify="center"
             style={{ flex: '1 1 auto', minWidth: 0, height: '100%' }}
           >
-            <nav className="wb-stage-strip region-no-drag" aria-label="研发阶段切换" data-testid="topbar-stage-strip">
+            <nav className="wb-stage-strip region-no-drag" aria-label="Pipeline stages" data-testid="topbar-stage-strip">
               {WORKBENCH_STAGES.map((stageKey) => {
                 const isActive = slots.workbench?.stage === stageKey;
                 const status = slots.workbench?.stageStatuses?.[stageKey] ?? (isActive ? 'active' : 'idle');
@@ -496,9 +496,9 @@ export function TopBarView({
             className="region-no-drag wb-badge wb-badge-danger"
             onClick={() => onSelectStage?.('test')}
             style={{ border: 0, cursor: 'pointer', height: 24 }}
-            title="检测到大幅代码删减或核心入口改动，点击查看或回滚"
+            title="Detected significant code deletion or protected entry change — click to inspect or revert"
           >
-            防误删告警
+            Diff Guard
           </button>
         )}
         {slots.workbench !== undefined && (
@@ -507,7 +507,7 @@ export function TopBarView({
             className="region-no-drag wb-top-pill"
             data-testid="topbar-ai-pill"
             onClick={() => onOpenSettings?.('ai')}
-            title="配置 AI 引擎、模型与 MCP"
+            title="Configure AI engines, models & MCP"
           >
             <span className="wb-stage-dot" style={{ background: '#059669' }} />
             <span className="wb-mono">{slots.workbench.aiLabel}</span>
@@ -519,7 +519,7 @@ export function TopBarView({
             className="region-no-drag wb-top-pill"
             data-testid="topbar-theme-toggle"
             onClick={onToggleTheme}
-            title={themeMode === 'light' ? '切换到深色外观' : '切换到白色极简外观'}
+            title={themeMode === 'light' ? 'Switch to Dark Mode' : 'Switch to Light Mode'}
             style={{ width: 26, padding: 0, justifyContent: 'center' }}
           >
             {themeMode === 'light' ? (

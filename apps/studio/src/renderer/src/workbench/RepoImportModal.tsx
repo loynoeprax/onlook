@@ -54,7 +54,7 @@ export function RepoImportModal({
         setPolicy(res.isGitRepo ? 'sandbox' : 'free');
       }
     } catch (error) {
-      setInspectError(error instanceof Error ? error.message : '探测仓库失败');
+      setInspectError(error instanceof Error ? error.message : 'Failed to inspect repository');
     } finally {
       setInspecting(false);
     }
@@ -62,8 +62,8 @@ export function RepoImportModal({
 
   const handleBrowseFolder = async (): Promise<void> => {
     const picked = await studio().pickFolder({
-      title: '选择本地代码仓库',
-      buttonLabel: '选择目录',
+      title: 'Select Local Repository',
+      buttonLabel: 'Select Folder',
     });
     const folderPath = picked.folder?.path;
     if (picked.canceled || !folderPath) return;
@@ -106,7 +106,7 @@ export function RepoImportModal({
       const opened = await openCreated(res.workspace);
       if (opened.kind === 'ready') onImported?.(opened.workspace);
     } catch (error) {
-      setInspectError(error instanceof Error ? error.message : '导入仓库失败');
+      setInspectError(error instanceof Error ? error.message : 'Failed to import repository');
     } finally {
       setImporting(false);
     }
@@ -127,19 +127,19 @@ export function RepoImportModal({
       maxHeight="84vh"
       padding={0}
       style={{ height: 590 }}
-      aria-label="导入代码仓库与新建项目"
+      aria-label="Import Repository or New Project"
       data-testid="workbench-import-modal"
     >
       <div className="wb-modal-shell">
         <div className="wb-modal-head">
           <div>
-            <div style={{ fontSize: 14, fontWeight: 650 }}>导入代码仓库 / 新建项目</div>
+            <div style={{ fontSize: 14, fontWeight: 650 }}>Import Repository / New Project</div>
             <div style={{ fontSize: 11.5, color: 'var(--color-text-secondary)', marginTop: 2 }}>
-              支持本地目录挂载、Git 远程克隆与分支绑定，自动配置防误删保护与设计规范。
+              Mount a local repo, clone via Git, bind a branch, and configure code-protection guardrails.
             </div>
           </div>
           <button type="button" className="wb-btn-secondary" onClick={closeImportModal}>
-            关闭
+            Close
           </button>
         </div>
 
@@ -155,9 +155,9 @@ export function RepoImportModal({
         >
           {(
             [
-              ['local', '本地代码仓库'],
-              ['git-url', 'GitHub / Git 远程克隆'],
-              ['blank', '空白可交互 Demo'],
+              ['local', 'Local Repository'],
+              ['git-url', 'GitHub / Git Remote'],
+              ['blank', 'Blank Interactive Demo'],
             ] as const
           ).map(([key, label]) => (
             <button
@@ -187,16 +187,16 @@ export function RepoImportModal({
         <div className="wb-modal-body">
           {tab === 'blank' ? (
             <div className="wb-card">
-              <div style={{ fontWeight: 600 }}>创建空白可交互画布 Demo</div>
+              <div style={{ fontWeight: 600 }}>Create Blank Interactive Demo</div>
               <div style={{ color: 'var(--color-text-secondary)', lineHeight: 1.55 }}>
-                立即初始化独立的 React + Vite 可交互沙箱项目，启动本地 Dev Server 并在 Onlook 画布中直接设计与体验，不触碰任何现有业务仓库。
+                Initialize a standalone React + Vite sandbox with a live dev server on the Onlook canvas without touching any existing repository.
               </div>
             </div>
           ) : (
             <>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                 <label style={{ fontWeight: 600 }}>
-                  {tab === 'local' ? '本地仓库目录' : 'Git / GitHub 仓库地址'}
+                  {tab === 'local' ? 'Local Repository Path' : 'Git / GitHub Repository URL'}
                 </label>
                 <div style={{ display: 'flex', gap: 8 }}>
                   <input
@@ -207,7 +207,7 @@ export function RepoImportModal({
                   />
                   {tab === 'local' && (
                     <button type="button" className="wb-btn-secondary" onClick={() => void handleBrowseFolder()}>
-                      浏览
+                      Browse
                     </button>
                   )}
                   <button
@@ -216,19 +216,19 @@ export function RepoImportModal({
                     disabled={inspecting}
                     onClick={() => void handleInspect()}
                   >
-                    {inspecting ? '探测中…' : '探测分支'}
+                    {inspecting ? 'Inspecting…' : 'Detect Branches'}
                   </button>
                 </div>
                 {inspected && (
                   <div style={{ fontSize: 11.5, color: '#047857' }}>
-                    已识别仓库：{inspected.repoName}（当前分支 {inspected.branches.current}，本地共 {inspected.branches.local.length} 个分支）
+                    Detected {inspected.repoName} (current branch: {inspected.branches.current}, {inspected.branches.local.length} local branches)
                   </div>
                 )}
               </div>
 
               {tab === 'git-url' && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  <label style={{ fontWeight: 600 }}>克隆落盘父目录</label>
+                  <label style={{ fontWeight: 600 }}>Clone Target Directory</label>
                   <input
                     className="wb-input wb-mono"
                     value={cloneDir}
@@ -239,7 +239,7 @@ export function RepoImportModal({
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                  <label style={{ fontWeight: 600 }}>绑定分支</label>
+                  <label style={{ fontWeight: 600 }}>Bound Branch</label>
                   <select className="wb-select wb-mono" value={branch} onChange={(e) => setBranch(e.target.value)}>
                     {branchOptions.map((item) => (
                       <option key={item} value={item}>
@@ -249,45 +249,45 @@ export function RepoImportModal({
                   </select>
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                  <label style={{ fontWeight: 600 }}>工作区写入模式</label>
+                  <label style={{ fontWeight: 600 }}>Workspace Mode</label>
                   <select
                     className="wb-select"
                     value={mode}
                     onChange={(e) => setMode(e.target.value as 'in-place' | 'worktree')}
                   >
-                    <option value="in-place">原地直连分支（可直接切换 main / 其他分支）</option>
-                    <option value="worktree">隔离 Worktree 沙箱（独立副本）</option>
+                    <option value="in-place">In-Place Branch (switch main / any branch directly)</option>
+                    <option value="worktree">Isolated Worktree Sandbox (separate copy)</option>
                   </select>
                 </div>
               </div>
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                  <label style={{ fontWeight: 600 }}>代码防误删保护策略</label>
+                  <label style={{ fontWeight: 600 }}>Code Protection Policy</label>
                   <select
                     className="wb-select"
                     value={policy}
                     onChange={(e) => setPolicy(e.target.value as DesignWritePolicy)}
                   >
-                    <option value="sandbox">沙箱原型隔离（推荐：设计态不覆写既有业务页）</option>
-                    <option value="targeted">局部精修（仅改选中组件，保留其余逻辑）</option>
-                    <option value="free">自由改写（适合全新空白项目）</option>
+                    <option value="sandbox">Sandbox Preview Isolation (Recommended: never overwrite existing pages)</option>
+                    <option value="targeted">Targeted Edits (modify selected components only)</option>
+                    <option value="free">Free Rewrite (best for blank projects)</option>
                   </select>
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                  <label style={{ fontWeight: 600 }}>项目显示名称</label>
+                  <label style={{ fontWeight: 600 }}>Project Display Name</label>
                   <input
                     className="wb-input"
                     value={displayName}
                     onChange={(e) => setDisplayName(e.target.value)}
-                    placeholder="留空则默认使用目录名"
+                    placeholder="Defaults to folder name"
                   />
                 </div>
               </div>
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                  <label style={{ fontWeight: 600 }}>Dev Server 启动命令</label>
+                  <label style={{ fontWeight: 600 }}>Dev Server Command</label>
                   <input
                     className="wb-input wb-mono"
                     value={devCommand}
@@ -296,7 +296,7 @@ export function RepoImportModal({
                   />
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                  <label style={{ fontWeight: 600 }}>自动校验命令（测试阶段）</label>
+                  <label style={{ fontWeight: 600 }}>Verification Command (Test Stage)</label>
                   <input
                     className="wb-input wb-mono"
                     value={verifyCommand}
@@ -307,7 +307,7 @@ export function RepoImportModal({
               </div>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                <label style={{ fontWeight: 600 }}>绑定设计系统规范（自动注入 AI 对话）</label>
+                <label style={{ fontWeight: 600 }}>Design System Spec (auto-injected into AI chat)</label>
                 <input
                   className="wb-input wb-mono"
                   value={designSpecPath}
@@ -327,11 +327,11 @@ export function RepoImportModal({
 
         <div className="wb-modal-foot">
           <span style={{ fontSize: 11.5, color: 'var(--color-text-secondary)' }}>
-            导入后自动加入左侧项目栏并开启每轮对话前自动快照保护
+            Auto-snapshots before every AI prompt are enabled on import
           </span>
           <div style={{ display: 'flex', gap: 8 }}>
             <button type="button" className="wb-btn-secondary" onClick={closeImportModal}>
-              取消
+              Cancel
             </button>
             <button
               type="button"
@@ -339,7 +339,7 @@ export function RepoImportModal({
               disabled={importing}
               onClick={() => void handleConfirmImport()}
             >
-              {importing ? '导入中…' : tab === 'blank' ? '创建空白 Demo' : '确认导入并打开'}
+              {importing ? 'Importing…' : tab === 'blank' ? 'Create Blank Demo' : 'Import & Open'}
             </button>
           </div>
         </div>

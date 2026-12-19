@@ -44,23 +44,23 @@ export function ProjectSwitcherRail(): React.JSX.Element | null {
   };
 
   return (
-    <aside className="wb-rail" aria-label="项目切换栏" data-testid="workbench-projects-rail">
+    <aside className="wb-rail" aria-label="Project Switcher" data-testid="workbench-projects-rail">
       <div className="wb-rail-head">
-        <span className="wb-rail-title">项目与仓库</span>
+        <span className="wb-rail-title">Projects</span>
         <button
           type="button"
           className="wb-btn-primary"
           data-testid="wb-open-import-btn"
           onClick={openImportModal}
         >
-          + 导入 / 新建
+          + Import
         </button>
       </div>
 
       <div className="wb-rail-body">
         {groups.length === 0 ? (
           <div style={{ padding: '14px 8px', color: 'var(--color-text-secondary)', lineHeight: 1.5 }}>
-            暂无已导入项目。点击上方「+ 导入 / 新建」挂载本地仓库、克隆远程仓库或创建交互 Demo。
+            No projects yet. Click &ldquo;+ Import&rdquo; above to mount a local repo, clone from Git, or start an interactive demo.
           </div>
         ) : (
           groups.map((group) => (
@@ -80,12 +80,12 @@ export function ProjectSwitcherRail(): React.JSX.Element | null {
                     className="wb-proj-btn"
                     data-active={isActive ? 'true' : undefined}
                     onClick={() => handleSelectProject(project.workspacePath)}
-                    title={project.workspacePath}
+                    title={`${project.name} (${project.branchName || 'local'}) — ${project.workspacePath}`}
                   >
                     <span className="wb-proj-name">{project.name}</span>
                     <span className="wb-proj-meta">
-                      <span>{project.branchName || 'local'}</span>
-                      <span>{isActive ? '当前' : '切换'}</span>
+                      <span className="wb-proj-branch">{project.branchName || 'local'}</span>
+                      {isActive && <span className="wb-proj-tag">Active</span>}
                     </span>
                   </button>
                 );
@@ -108,7 +108,7 @@ export function ProjectSwitcherRail(): React.JSX.Element | null {
               <path d="m2 17 10 5 10-5" />
               <path d="m2 12 10 5 10-5" />
             </svg>
-            <span>全局设计资产库</span>
+            <span>Design Assets</span>
           </span>
           <span className="wb-mono">{artifacts?.length ?? 0}</span>
         </button>
@@ -123,7 +123,7 @@ export function ProjectSwitcherRail(): React.JSX.Element | null {
               <circle cx="12" cy="12" r="3" />
               <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
             </svg>
-            <span>AI 工具与项目配置</span>
+            <span>AI & Settings</span>
           </span>
           <span className="wb-stage-dot" style={{ background: '#059669' }} />
         </button>

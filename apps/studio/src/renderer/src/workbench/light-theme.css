@@ -35,8 +35,9 @@
     /* Focal Obsidian accent */
     --color-accent: #18181b;
     --color-accent-muted: #f4f4f5;
-    --color-on-dark: #ffffff;
-    --color-on-light: #18181b;
+    /* Onlook's studio.css maps banners, menu hover & bright labels to --color-on-dark and inverted button text to --color-on-light. */
+    --color-on-dark: #18181b;
+    --color-on-light: #fafafa;
     --color-on-accent: #fafafa;
     --studio-on-accent-muted: #18181b;
     --studio-accent-dim: #f4f4f5;
@@ -132,6 +133,40 @@
 
   html[data-theme='light'] .react-flow {
     background-color: #f1f3f5 !important;
+  }
+
+  /* Fix Astryx buttons & banners under light mode so headings & CTAs always keep crisp contrast */
+  html[data-theme='light'] .astryx-banner {
+    background-color: #ffffff;
+    border: 1px solid #e4e4e7;
+    --color-text-primary: #18181b;
+    --color-text-secondary: #52525b;
+    box-shadow: 0 1px 2px rgba(24, 24, 27, 0.04);
+  }
+
+  html[data-theme='light'] .astryx-button.primary {
+    background-color: #18181b;
+    color: #fafafa;
+  }
+
+  html[data-theme='light'] .astryx-button.secondary {
+    background-color: #f4f4f5;
+    color: #18181b;
+    border: 1px solid #e4e4e7;
+  }
+
+  html[data-theme='light'] .astryx-button.secondary:hover:not(:disabled) {
+    background-color: #e4e4e7;
+  }
+
+  html[data-theme='light'] .astryx-button.ghost {
+    --color-overlay-hover: rgba(24, 24, 27, 0.06);
+    --color-overlay-pressed: rgba(24, 24, 27, 0.11);
+    color: #52525b;
+  }
+
+  html[data-theme='light'] .astryx-button.ghost:hover {
+    color: #18181b;
   }
 
   /* Fix hardcoded dark-only white text rules in styles.css */

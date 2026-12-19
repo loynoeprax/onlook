@@ -62,11 +62,11 @@ export function WorkbenchSettingsModal(): React.JSX.Element {
         createIfMissing,
       });
       if (!res.ok) {
-        setStatusMessage(`切换分支失败：${res.error}`);
+        setStatusMessage(`Failed to switch branch: ${res.error}`);
       } else {
         setSelectedBranch(res.branch);
         setNewBranchName('');
-        setStatusMessage(`已切换到分支 ${res.branch}`);
+        setStatusMessage(`Switched to branch ${res.branch}`);
         const refreshed = await studio().workbenchInspectRepo({ pathOrUrl: workspace.workspacePath });
         if (refreshed.ok) setBranchInfo(refreshed.branches);
       }
@@ -85,7 +85,7 @@ export function WorkbenchSettingsModal(): React.JSX.Element {
         deployCommand: deployCommand.trim(),
         designWritePolicy: policy,
       });
-      setStatusMessage('项目配置与代码保护策略已保存生效。');
+      setStatusMessage('Project configuration and code-protection policy saved.');
     } finally {
       setBusy(false);
     }
@@ -104,21 +104,21 @@ export function WorkbenchSettingsModal(): React.JSX.Element {
       maxHeight="86vh"
       padding={0}
       style={{ height: 620 }}
-      aria-label="AI 工具与项目配置中心"
+      aria-label="AI & Project Settings"
       data-testid="workbench-settings-modal"
     >
       <div className="wb-modal-shell">
         <div className="wb-modal-head">
-          <div style={{ fontSize: 14, fontWeight: 650 }}>AI 工具与项目配置中心</div>
+          <div style={{ fontSize: 14, fontWeight: 650 }}>AI & Project Settings</div>
           <button type="button" className="wb-btn-secondary" onClick={closeSettingsModal}>
-            关闭
+            Close
           </button>
         </div>
 
         <div style={{ display: 'flex', flex: '1 1 auto', minHeight: 0, overflow: 'hidden' }}>
           <nav
             style={{
-              width: 184,
+              width: 196,
               flexShrink: 0,
               borderRight: '1px solid var(--color-border, #e4e4e7)',
               padding: 10,
@@ -134,7 +134,7 @@ export function WorkbenchSettingsModal(): React.JSX.Element {
               data-active={shownTab === 'ai' ? 'true' : undefined}
               onClick={() => openSettingsModal('ai')}
             >
-              <span className="wb-proj-name">AI 引擎、模型与 MCP</span>
+              <span className="wb-proj-name">AI Engines, Models & MCP</span>
             </button>
             {workspace && (
               <button
@@ -143,7 +143,7 @@ export function WorkbenchSettingsModal(): React.JSX.Element {
                 data-active={shownTab === 'project' ? 'true' : undefined}
                 onClick={() => openSettingsModal('project')}
               >
-                <span className="wb-proj-name">当前项目、分支与快照</span>
+                <span className="wb-proj-name">Branch, Guard & Snapshots</span>
               </button>
             )}
           </nav>
@@ -154,7 +154,7 @@ export function WorkbenchSettingsModal(): React.JSX.Element {
             ) : (
               <>
                 <div className="wb-card">
-                  <div style={{ fontWeight: 600 }}>绑定分支管理（可自由切换 main 或其他分支）</div>
+                  <div style={{ fontWeight: 600 }}>Bound Branch Management (switch main or any branch)</div>
                   <div className="wb-mono" style={{ fontSize: 11.5, color: 'var(--color-text-secondary)' }}>
                     {workspace?.workspacePath}
                   </div>
@@ -177,13 +177,13 @@ export function WorkbenchSettingsModal(): React.JSX.Element {
                       disabled={busy || !selectedBranch || selectedBranch === branchInfo?.current}
                       onClick={() => void handleSwitchBranch(selectedBranch, false)}
                     >
-                      切换分支
+                      Switch Branch
                     </button>
                   </div>
                   <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                     <input
                       className="wb-input wb-mono"
-                      placeholder="或输入新分支名直接创建并切换…"
+                      placeholder="Or enter a new branch name to create & switch…"
                       value={newBranchName}
                       onChange={(e) => setNewBranchName(e.target.value)}
                     />
@@ -193,27 +193,27 @@ export function WorkbenchSettingsModal(): React.JSX.Element {
                       disabled={busy || !newBranchName.trim()}
                       onClick={() => void handleSwitchBranch(newBranchName, true)}
                     >
-                      新建并切换
+                      Create & Switch
                     </button>
                   </div>
                 </div>
 
                 <div className="wb-card">
-                  <div style={{ fontWeight: 600 }}>代码防误删保护与运行命令</div>
+                  <div style={{ fontWeight: 600 }}>Code Protection Policy & Commands</div>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                    <label style={{ fontWeight: 500 }}>设计阶段写入策略</label>
+                    <label style={{ fontWeight: 500 }}>Design-Stage Write Policy</label>
                     <select
                       className="wb-select"
                       value={policy}
                       onChange={(e) => setPolicy(e.target.value as DesignWritePolicy)}
                     >
-                      <option value="sandbox">沙箱原型隔离（默认：设计探索写隔离目录，不覆盖原有前端页面）</option>
-                      <option value="targeted">局部精修（只改选中组件，保留业务接口与路由）</option>
-                      <option value="free">自由改写（适合全新空白项目）</option>
+                      <option value="sandbox">Sandbox Preview Isolation (Default: isolate design explorations)</option>
+                      <option value="targeted">Targeted Edits (modify selected components, preserve routes/API)</option>
+                      <option value="free">Free Rewrite (suitable for new blank prototypes)</option>
                     </select>
                   </div>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                    <label style={{ fontWeight: 500 }}>设计系统规范路径（DESIGN.md）</label>
+                    <label style={{ fontWeight: 500 }}>Design System Spec Path (DESIGN.md)</label>
                     <input
                       className="wb-input wb-mono"
                       value={designSpecPath}
@@ -222,7 +222,7 @@ export function WorkbenchSettingsModal(): React.JSX.Element {
                   </div>
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                      <label style={{ fontWeight: 500 }}>Dev Server 启动命令</label>
+                      <label style={{ fontWeight: 500 }}>Dev Server Command</label>
                       <input
                         className="wb-input wb-mono"
                         value={devCommand}
@@ -230,7 +230,7 @@ export function WorkbenchSettingsModal(): React.JSX.Element {
                       />
                     </div>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                      <label style={{ fontWeight: 500 }}>测试校验命令</label>
+                      <label style={{ fontWeight: 500 }}>Verification Command</label>
                       <input
                         className="wb-input wb-mono"
                         value={verifyCommand}
@@ -239,12 +239,12 @@ export function WorkbenchSettingsModal(): React.JSX.Element {
                     </div>
                   </div>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                    <label style={{ fontWeight: 500 }}>发布部署命令（可选）</label>
+                    <label style={{ fontWeight: 500 }}>Deploy Command (Optional)</label>
                     <input
                       className="wb-input wb-mono"
                       value={deployCommand}
                       onChange={(e) => setDeployCommand(e.target.value)}
-                      placeholder="例如增量构建与健康检查脚本"
+                      placeholder="e.g. incremental build & health-check script"
                     />
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
@@ -254,25 +254,25 @@ export function WorkbenchSettingsModal(): React.JSX.Element {
                       disabled={busy}
                       onClick={() => void handleSaveProjectConfig()}
                     >
-                      保存项目配置
+                      Save Settings
                     </button>
                   </div>
                 </div>
 
                 <div className="wb-card">
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                    <span style={{ fontWeight: 600 }}>对话前自动快照（一键撤销防误删）</span>
+                    <span style={{ fontWeight: 600 }}>Pre-Turn Checkpoints (1-Click Undo)</span>
                     <button
                       type="button"
                       className="wb-btn-secondary"
-                      onClick={() => void createCheckpoint('手动保存安全快照')}
+                      onClick={() => void createCheckpoint('Manual safety checkpoint')}
                     >
-                      立即打快照
+                      Create Snapshot
                     </button>
                   </div>
                   {checkpoints.length === 0 ? (
                     <div style={{ color: 'var(--color-text-secondary)' }}>
-                      每次在 Project Chat 发出指令前会自动创建不污染 Git 历史的快照，随时可一键还原。
+                      Before every AI prompt in Project Chat, a silent snapshot is recorded without polluting Git history so you can undo anytime.
                     </div>
                   ) : (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -302,10 +302,10 @@ export function WorkbenchSettingsModal(): React.JSX.Element {
                             className="wb-btn-danger"
                             onClick={async () => {
                               const res = await revertCheckpoint(cp.id);
-                              setStatusMessage(res.ok ? `已还原到快照 ${cp.ref.slice(0, 8)}` : `还原失败：${res.error ?? ''}`);
+                              setStatusMessage(res.ok ? `Restored checkpoint ${cp.ref.slice(0, 8)}` : `Restore failed: ${res.error ?? ''}`);
                             }}
                           >
-                            还原到此快照
+                            Restore
                           </button>
                         </div>
                       ))}

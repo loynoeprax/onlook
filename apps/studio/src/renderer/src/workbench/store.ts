@@ -63,7 +63,7 @@ export const useWorkbenchStore = create<WorkbenchStoreState>()((set, get) => ({
     } catch (error) {
       set({
         isLoading: false,
-        lastError: error instanceof Error ? error.message : '加载工作台配置失败',
+        lastError: error instanceof Error ? error.message : 'Failed to load workbench profile',
       });
     }
   },
@@ -81,7 +81,7 @@ export const useWorkbenchStore = create<WorkbenchStoreState>()((set, get) => ({
         void get().refreshCheckpoints(saved.workspacePath);
       }
     } catch (error) {
-      set({ lastError: error instanceof Error ? error.message : '切换阶段保存失败' });
+      set({ lastError: error instanceof Error ? error.message : 'Failed to save stage change' });
     }
   },
 
@@ -94,7 +94,7 @@ export const useWorkbenchStore = create<WorkbenchStoreState>()((set, get) => ({
       const saved = await studio().workbenchSaveProfile(next);
       set({ profile: saved });
     } catch (error) {
-      set({ lastError: error instanceof Error ? error.message : '保存项目配置失败' });
+      set({ lastError: error instanceof Error ? error.message : 'Failed to save project settings' });
     }
   },
 
@@ -141,7 +141,7 @@ export const useWorkbenchStore = create<WorkbenchStoreState>()((set, get) => ({
 
   revertCheckpoint: async (checkpointId, filePath) => {
     const target = get().profile?.workspacePath;
-    if (!target) return { ok: false, error: '当前未打开项目' };
+    if (!target) return { ok: false, error: 'No active project open' };
     const result = await studio().workbenchRevertCheckpoint({
       workspacePath: target,
       checkpointId,
@@ -169,7 +169,7 @@ export const useWorkbenchStore = create<WorkbenchStoreState>()((set, get) => ({
     } catch (error) {
       set({
         isVerifying: false,
-        lastError: error instanceof Error ? error.message : '执行校验命令失败',
+        lastError: error instanceof Error ? error.message : 'Verification command failed',
       });
       return null;
     }
