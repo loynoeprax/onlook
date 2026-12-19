@@ -420,3 +420,75 @@ export interface TestStreamEvent {
   durationMs?: number;
   ts: string;
 }
+
+export interface ReleaseCommitItem {
+  sha: string;
+  subject: string;
+  relativeDate: string;
+  author: string;
+  refs?: string;
+}
+
+export interface ReleaseWorkflowRun {
+  id: number;
+  name: string;
+  displayTitle: string;
+  status: string;
+  conclusion: string;
+  branch: string;
+  event: string;
+  url: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ReleaseOverviewResult {
+  workspacePath: string;
+  repoSlug?: string;
+  remoteUrl?: string;
+  branch: string;
+  ahead: number;
+  behind: number;
+  ghAuthed: boolean;
+  pagesUrl?: string;
+  workflows: ReleaseWorkflowRun[];
+  recentCommits: ReleaseCommitItem[];
+  tags: string[];
+  inspectedAt: string;
+  warning?: string;
+}
+
+export interface ReleaseTagRequest {
+  workspacePath: string;
+  tag: string;
+  message?: string;
+  push?: boolean;
+}
+
+export type ReleaseTagResult =
+  | { ok: true; tag: string; pushed: boolean }
+  | { ok: false; error: string };
+
+export interface DeployLogRequest {
+  workspacePath: string;
+  kind: 'command' | 'gh-run-watch' | 'gh-run-log';
+  command?: string;
+  repoSlug?: string;
+  runId?: number;
+  failedOnly?: boolean;
+}
+
+export interface DeployStreamEvent {
+  streamId: string;
+  workspacePath: string;
+  kind: 'start' | 'chunk' | 'done';
+  source: 'command' | 'gh-run-watch' | 'gh-run-log';
+  label?: string;
+  runId?: number;
+  chunk?: string;
+  stream?: 'stdout' | 'stderr';
+  ok?: boolean;
+  exitCode?: number;
+  durationMs?: number;
+  ts: string;
+}

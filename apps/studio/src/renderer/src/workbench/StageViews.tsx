@@ -16,12 +16,11 @@ import { LivingSpecStudio } from './LivingSpecStudio.js';
 import { BuildProductionCockpit } from './BuildProductionCockpit.js';
 import { BuildBlueprintStudio } from './BuildBlueprintStudio.js';
 import { TestWorkbenchStudio } from './TestWorkbenchStudio.js';
+import { ReleaseWorkbenchStudio } from './ReleaseWorkbenchStudio.js';
 import { RailActivityGlyph, RailBlueprintGlyph } from './RailGlyphs.js';
 import { useProductionStore } from './productionStore.js';
 import { useCanvasStore } from '../canvas/store.js';
-import { useWorkspaceStore } from '../workspace/store.js';
 import { useServerStore } from '../server/store.js';
-import { studio } from '../bridge.js';
 import { useWorkbenchStore } from './store.js';
 import './workbench.css';
 
@@ -360,122 +359,7 @@ function TestStageView(): React.JSX.Element {
 }
 
 function ReleaseStageView(): React.JSX.Element {
-  const workspace = useWorkspaceStore((s) => s.workspace);
-  const diffReport = useWorkbenchStore((s) => s.diffReport);
-  const refreshDiff = useWorkbenchStore((s) => s.refreshDiff);
-  const [commitMessage, setCommitMessage] = useState('');
-  const [committing, setCommitting] = useState(false);
-  const [resultText, setResultText] = useState<string | null>(null);
-  const [savingAsset, setSavingAsset] = useState(false);
-
-  const handleCommit = async (push: boolean): Promise<void> => {
-    if (!workspace) return;
-    setCommitting(true);
-    setResultText(null);
-    try {
-      const res = await studio().workbenchCommit({
-        workspacePath: workspace.workspacePath,
-        message: commitMessage.trim() || `feat: update ${workspace.workspaceName}`,
-        push,
-      });
-      if (res.ok) {
-        setResultText(res.message ?? 'Committed successfully.');
-        setCommitMessage('');
-        await refreshDiff();
-      } else {
-        setResultText(`Commit failed: ${res.error ?? 'Unknown error'}`);
-      }
-    } finally {
-      setCommitting(false);
-    }
-  };
-
-  const handleSaveAsset = async (): Promise<void> => {
-    if (!workspace) return;
-    setSavingAsset(true);
-    setResultText(null);
-    try {
-      const created = await studio().artifactCreate({ title: `${workspace.workspaceName} · Design Asset` });
-      if ('ok' in created && created.ok) {
-        setResultText(`Saved design asset (ID: ${created.artifact.id}). Reusable across projects in Design → Samples.`);
-      } else {
-        setResultText('Failed to save design asset. Check the active canvas state.');
-      }
-    } finally {
-      setSavingAsset(false);
-    }
-  };
-
-  return (
-    <div className="wb-stage-scroll">
-      <div className="wb-stage-inner">
-        <div>
-          <div style={{ fontSize: 16, fontWeight: 650 }}>Release & Design Assets</div>
-          <div style={{ color: 'var(--color-text-secondary)', marginTop: 2 }}>
-            Review changed files, commit and push to the bound branch, and save finalized screens to the global Design Assets library.
-          </div>
-        </div>
-
-        <DiffGuardBanner />
-
-        <div className="wb-card">
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <span style={{ fontWeight: 600 }}>1. Commit Changes to Bound Branch</span>
-            <span className="wb-badge wb-badge-neutral wb-mono">
-              {diffReport?.branch || workspace?.branchName || 'main'} · {diffReport?.files.length ?? 0} changed files
-            </span>
-          </div>
-          <input
-            className="wb-input"
-            value={commitMessage}
-            onChange={(e) => setCommitMessage(e.target.value)}
-            placeholder={`e.g. feat(${workspace?.sourceRepoName ?? 'studio'}): ship desktop and mobile UI`}
-          />
-          <div style={{ display: 'flex', gap: 8 }}>
-            <button
-              type="button"
-              className="wb-btn-primary"
-              disabled={committing}
-              onClick={() => void handleCommit(true)}
-            >
-              {committing ? 'Committing…' : 'Commit & Push'}
-            </button>
-            <button
-              type="button"
-              className="wb-btn-secondary"
-              disabled={committing}
-              onClick={() => void handleCommit(false)}
-            >
-              Commit Locally
-            </button>
-          </div>
-        </div>
-
-        <div className="wb-card">
-          <div style={{ fontWeight: 600 }}>2. Save to Global Design Assets (Samples)</div>
-          <div style={{ color: 'var(--color-text-secondary)', lineHeight: 1.5 }}>
-            Stored independently of individual repository Git history so any project can reuse these screens on the Design canvas.
-          </div>
-          <div>
-            <button
-              type="button"
-              className="wb-btn-secondary"
-              disabled={savingAsset}
-              onClick={() => void handleSaveAsset()}
-            >
-              {savingAsset ? 'Saving…' : 'Save as Design Asset'}
-            </button>
-          </div>
-        </div>
-
-        {resultText && (
-          <div className="wb-badge wb-badge-info" style={{ padding: '8px 12px', whiteSpace: 'normal' }}>
-            {resultText}
-          </div>
-        )}
-      </div>
-    </div>
-  );
+  return <ReleaseWorkbenchStudio diffBanner={<DiffGuardBanner />} />;
 }
 
 export function WorkbenchStageOverlay({ stage }: { stage: WorkbenchStage }): React.JSX.Element | null {

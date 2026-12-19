@@ -19,6 +19,14 @@ import {
 } from './spec-store.js';
 import { setSpecChangeListener, stopAllSpecWatchers } from './spec-watcher.js';
 import {
+  createReleaseTag,
+  inspectWorkspaceRelease,
+  setDeployStreamListener,
+  startDeployLogStream,
+  stopAllDeployLogs,
+  stopDeployLogStream,
+} from './release-ops.js';
+import {
   discoverWorkspaceTests,
   runWorkspaceTestStream,
   setTestStreamListener,
@@ -38,9 +46,13 @@ export function registerWorkbenchHandlers(): void {
   setTestStreamListener((event) => {
     broadcastToRenderers(IPC_EMIT.workbenchTestStream, event);
   });
+  setDeployStreamListener((event) => {
+    broadcastToRenderers(IPC_EMIT.workbenchDeployStream, event);
+  });
   app.once('will-quit', () => {
     stopAllSpecWatchers();
     stopAllTests();
+    stopAllDeployLogs();
   });
 
   handle(IPC_INVOKE.workbenchGetProfile, (_event, request) =>
@@ -93,5 +105,17 @@ export function registerWorkbenchHandlers(): void {
   );
   handle(IPC_INVOKE.workbenchStopTest, (_event, request) =>
     stopWorkspaceTest(request.workspacePath),
+  );
+  handle(IPC_INVOKE.workbenchInspectRelease, (_event, request) =>
+    inspectWorkspaceRelease(request.workspacePath),
+  );
+  handle(IPC_INVOKE.workbenchCreateTag, (_event, request) =>
+    createReleaseTag(request),
+  );
+  handle(IPC_INVOKE.workbenchStartDeployLog, (_event, request) =>
+    startDeployLogStream(request),
+  );
+  handle(IPC_INVOKE.workbenchStopDeployLog, (_event, request) =>
+    stopDeployLogStream(request.workspacePath),
   );
 }

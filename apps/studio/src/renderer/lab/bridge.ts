@@ -469,6 +469,20 @@ const answers: Omit<StudioBridge, Inert> & Partial<Pick<StudioBridge, Inert>> = 
     ranAt: new Date().toISOString(),
   }),
   workbenchStopTest: async () => false,
+  workbenchInspectRelease: async ({ workspacePath }) => ({
+    workspacePath,
+    branch: 'main',
+    ahead: 0,
+    behind: 0,
+    ghAuthed: false,
+    workflows: [],
+    recentCommits: [],
+    tags: [],
+    inspectedAt: new Date().toISOString(),
+  }),
+  workbenchCreateTag: async () => ({ ok: false, error: 'lab mode' }),
+  workbenchStartDeployLog: async () => ({ ok: false, streamId: 'lab', error: 'lab mode' }),
+  workbenchStopDeployLog: async () => false,
 };
 
 window.studio = { ...inertMethods(), ...answers };

@@ -1,0 +1,1017 @@
+import { Tooltip } from '@astryxdesign/core/Tooltip';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type {
+  DeployStreamEvent,
+  ReleaseOverviewResult,
+  ReleaseWorkflowRun,
+} from '@studio/events';
+import {
+  GlyphBranch,
+  GlyphCode,
+  GlyphLoadingCircle,
+  GlyphPlay,
+  GlyphReload,
+  GlyphSparkles,
+  GlyphStageTest,
+  GlyphStopCircle,
+} from '../icons/glyphs.js';
+import { useCodeStore } from '../code/store.js';
+import { useWorkspaceStore } from '../workspace/store.js';
+import { useGitStatusStore } from '../git-status/store.js';
+import {
+  primeArtifactListing,
+  refreshArtifactListing,
+  useArtifactListing,
+} from '../canvas/sample/listing.js';
+import { submitChatPrompt } from '../chat/submitRegistry.js';
+import { studio } from '../bridge.js';
+import { RailActivityGlyph, RailComponentsGlyph } from './RailGlyphs.js';
+import { useWorkbenchStore } from './store.js';
+import './workbench.css';
+
+type ReleaseLens = 'ship' | 'deployments' | 'assets';
+
+const LOG_CHAR_CAP = 120_000;
+
+function formatRelative(iso: string): string {
+  const ts = Date.parse(iso);
+  if (Number.isNaN(ts)) return iso;
+  const diffSec = Math.max(0, Math.round((Date.now() - ts) / 1000));
+  if (diffSec < 60) return `${diffSec}s ago`;
+  if (diffSec < 3600) return `${Math.round(diffSec / 60)}m ago`;
+  if (diffSec < 86400) return `${Math.round(diffSec / 3600)}h ago`;
+  return `${Math.round(diffSec / 86400)}d ago`;
+}
+
+function runBadgeClass(run: ReleaseWorkflowRun): string {
+  if (run.status === 'in_progress' || run.status === 'queued') return 'wb-badge wb-badge-info';
+  if (run.conclusion === 'success') return 'wb-badge wb-badge-ok';
+  if (run.conclusion === 'failure' || run.conclusion === 'timed_out') return 'wb-badge wb-badge-danger';
+  return 'wb-badge wb-badge-neutral';
+}
+
+function runStatusLabel(run: ReleaseWorkflowRun): string {
+  if (run.status === 'in_progress') return 'In Progress';
+  if (run.status === 'queued') return 'Queued';
+  if (run.conclusion === 'success') return 'Success';
+  if (run.conclusion === 'failure') return 'Failure';
+  if (run.conclusion === 'cancelled') return 'Cancelled';
+  if (run.conclusion === 'skipped') return 'Skipped';
+  return run.conclusion || run.status;
+}
+
+export function ReleaseWorkbenchStudio({
+  diffBanner,
+}: {
+  diffBanner?: React.ReactNode;
+}): React.JSX.Element {
+  const workspace = useWorkspaceStore((s) => s.workspace);
+  const profile = useWorkbenchStore((s) => s.profile);
+  const diffReport = useWorkbenchStore((s) => s.diffReport);
+  const refreshDiff = useWorkbenchStore((s) => s.refreshDiff);
+  const saveProfile = useWorkbenchStore((s) => s.saveProfile);
+  const setStage = useWorkbenchStore((s) => s.setStage);
+  const setBuildView = useWorkbenchStore((s) => s.setBuildView);
+  const selectLeftNavTab = useWorkbenchStore((s) => s.selectLeftNavTab);
+
+  const gitRow = useGitStatusStore((s) =>
+    workspace?.workspacePath ? s.rows[workspace.workspacePath] : undefined,
+  );
+  const artifactRecords = useArtifactListing((s) => s.records);
+  const artifactError = useArtifactListing((s) => s.error);
+
+  const workspacePath = workspace?.workspacePath ?? profile?.workspacePath ?? '';
+
+  const [lens, setLens] = useState<ReleaseLens>('ship');
+  const [overview, setOverview] = useState<ReleaseOverviewResult | null>(null);
+  const [loadingOverview, setLoadingOverview] = useState(false);
+
+  // Ship state
+  const [commitMessage, setCommitMessage] = useState('');
+  const [committing, setCommitting] = useState(false);
+  const [shipNotice, setShipNotice] = useState<{ tone: 'info' | 'ok' | 'danger'; text: string } | null>(null);
+  const [tagName, setTagName] = useState('');
+  const [tagMessage, setTagMessage] = useState('');
+  const [tagging, setTagging] = useState(false);
+
+  // Live deployment log stream state
+  const [deployDraft, setDeployDraft] = useState(profile?.deployCommand ?? '');
+  const [isStreamingLog, setIsStreamingLog] = useState(false);
+  const [streamLabel, setStreamLabel] = useState('');
+  const [streamSource, setStreamSource] = useState<'command' | 'gh-run-watch' | 'gh-run-log' | null>(null);
+  const [streamRunId, setStreamRunId] = useState<number | null>(null);
+  const [streamLog, setStreamLog] = useState('');
+  const [streamDone, setStreamDone] = useState<{ ok: boolean; exitCode: number; durationMs: number } | null>(null);
+  const logRef = useRef<HTMLPreElement | null>(null);
+
+  // Assets state
+  const [assetTitle, setAssetTitle] = useState('');
+  const [savingAsset, setSavingAsset] = useState(false);
+  const [assetNotice, setAssetNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    setDeployDraft(profile?.deployCommand ?? '');
+  }, [profile?.workspacePath, profile?.deployCommand]);
+
+  useEffect(() => {
+    if (workspace?.workspaceName && !assetTitle) {
+      setAssetTitle(`${workspace.workspaceName} · Design Asset`);
+    }
+  }, [workspace?.workspaceName, assetTitle]);
+
+  const loadOverview = useCallback(async () => {
+    if (!workspacePath) {
+      setOverview(null);
+      return;
+    }
+    setLoadingOverview(true);
+    try {
+      const res = await studio().workbenchInspectRelease({ workspacePath });
+      setOverview(res);
+    } catch {
+      // Keep previous overview visible.
+    } finally {
+      setLoadingOverview(false);
+    }
+  }, [workspacePath]);
+
+  useEffect(() => {
+    void loadOverview();
+    void primeArtifactListing();
+  }, [loadOverview]);
+
+  useEffect(() => {
+    if (!workspacePath) return;
+    return studio().onDeployStream((ev: DeployStreamEvent) => {
+      if (ev.workspacePath !== workspacePath) return;
+      if (ev.kind === 'start') {
+        setIsStreamingLog(true);
+        setStreamLabel(ev.label ?? '');
+        setStreamSource(ev.source);
+        setStreamRunId(ev.runId ?? null);
+        setStreamLog('');
+        setStreamDone(null);
+      } else if (ev.kind === 'chunk' && ev.chunk) {
+        setStreamLog((prev) => {
+          const next = prev + ev.chunk!;
+          return next.length > LOG_CHAR_CAP ? next.slice(-LOG_CHAR_CAP) : next;
+        });
+      } else if (ev.kind === 'done') {
+        setIsStreamingLog(false);
+        setStreamDone({
+          ok: ev.ok === true,
+          exitCode: ev.exitCode ?? (ev.ok ? 0 : 1),
+          durationMs: ev.durationMs ?? 0,
+        });
+        if (ev.source === 'gh-run-watch') {
+          void loadOverview();
+        }
+      }
+    });
+  }, [workspacePath, loadOverview]);
+
+  const hasActiveWorkflow = useMemo(
+    () => (overview?.workflows ?? []).some((w) => w.status === 'in_progress' || w.status === 'queued'),
+    [overview],
+  );
+
+  // Auto-poll workflow runs while any CI run is active
+  useEffect(() => {
+    if (!hasActiveWorkflow || !workspacePath) return;
+    const timer = setInterval(() => {
+      void loadOverview();
+    }, 6_000);
+    return () => clearInterval(timer);
+  }, [hasActiveWorkflow, workspacePath, loadOverview]);
+
+  useEffect(() => {
+    if (isStreamingLog && logRef.current) {
+      logRef.current.scrollTop = logRef.current.scrollHeight;
+    }
+  }, [streamLog, isStreamingLog]);
+
+  const branchLabel = overview?.branch || gitRow?.measurement.branch || diffReport?.branch || workspace?.branchName || 'main';
+  const ahead = overview?.ahead ?? gitRow?.measurement.ahead ?? 0;
+  const behind = overview?.behind ?? gitRow?.measurement.behind ?? 0;
+  const repoSlug = overview?.repoSlug || gitRow?.measurement.repo;
+  const latestWorkflow = overview?.workflows[0];
+  const criteria = profile?.acceptanceCriteria ?? [];
+  const passedCriteria = criteria.filter((c) => c.status === 'passed').length;
+  const failedCriteria = criteria.filter((c) => c.status === 'failed').length;
+  const changedCount = diffReport?.files.length ?? 0;
+
+  const handleOpenCode = (filePath: string): void => {
+    void useCodeStore.getState().open(filePath, 1);
+    setBuildView('code');
+    void setStage('develop');
+  };
+
+  const handleCommit = async (push: boolean): Promise<void> => {
+    if (!workspacePath) return;
+    setCommitting(true);
+    setShipNotice(null);
+    try {
+      const res = await studio().workbenchCommit({
+        workspacePath,
+        message: commitMessage.trim() || `feat: update ${workspace?.workspaceName ?? 'project'}`,
+        push,
+      });
+      if (res.ok) {
+        setShipNotice({ tone: 'ok', text: res.message ?? 'Committed successfully.' });
+        setCommitMessage('');
+        await Promise.all([refreshDiff(), loadOverview()]);
+        if (push && repoSlug) {
+          setLens('deployments');
+        }
+      } else {
+        setShipNotice({ tone: 'danger', text: `Commit failed: ${res.error ?? 'Unknown error'}` });
+      }
+    } finally {
+      setCommitting(false);
+    }
+  };
+
+  const handleCreateTag = async (): Promise<void> => {
+    if (!workspacePath || !tagName.trim()) return;
+    setTagging(true);
+    setShipNotice(null);
+    try {
+      const res = await studio().workbenchCreateTag({
+        workspacePath,
+        tag: tagName.trim(),
+        ...(tagMessage.trim() ? { message: tagMessage.trim() } : {}),
+        push: Boolean(repoSlug),
+      });
+      if (res.ok) {
+        setShipNotice({
+          tone: 'ok',
+          text: res.pushed ? `Created and pushed tag ${res.tag}.` : `Created local tag ${res.tag}.`,
+        });
+        setTagName('');
+        setTagMessage('');
+        await loadOverview();
+      } else {
+        setShipNotice({ tone: 'danger', text: res.error });
+      }
+    } finally {
+      setTagging(false);
+    }
+  };
+
+  const handleDraftWithAi = (): void => {
+    const filesSummary = (diffReport?.files ?? [])
+      .slice(0, 12)
+      .map((f) => `- ${f.path} (+${f.added}/-${f.deleted})`)
+      .join('\n');
+    void submitChatPrompt({
+      text: `Draft a concise conventional commit message and 3-bullet release note for branch \`${branchLabel}\`:\n\n${filesSummary || '(working tree clean — summarize recent changes)'}`,
+    });
+  };
+
+  const startGhStream = async (kind: 'gh-run-watch' | 'gh-run-log', run: ReleaseWorkflowRun, failedOnly = false): Promise<void> => {
+    if (!workspacePath || !repoSlug) return;
+    setLens('deployments');
+    setStreamDone(null);
+    setStreamLog('');
+    setStreamLabel(kind === 'gh-run-watch' ? `gh run watch ${run.id}` : failedOnly ? `Failed logs · run ${run.id}` : `Deployment logs · run ${run.id}`);
+    setStreamSource(kind);
+    setStreamRunId(run.id);
+    setIsStreamingLog(true);
+    const res = await studio().workbenchStartDeployLog({
+      workspacePath,
+      kind,
+      repoSlug,
+      runId: run.id,
+      failedOnly,
+    });
+    if (!res.ok) {
+      setIsStreamingLog(false);
+      setStreamLog(res.error ?? 'Failed to start log stream.');
+      setStreamDone({ ok: false, exitCode: 1, durationMs: 0 });
+    }
+  };
+
+  const startCustomDeploy = async (): Promise<void> => {
+    const cmd = deployDraft.trim();
+    if (!workspacePath || !cmd) return;
+    setLens('deployments');
+    if (profile && cmd !== profile.deployCommand) {
+      await saveProfile({ deployCommand: cmd });
+    }
+    setStreamDone(null);
+    setStreamLog('');
+    setStreamLabel(cmd);
+    setStreamSource('command');
+    setStreamRunId(null);
+    setIsStreamingLog(true);
+    const res = await studio().workbenchStartDeployLog({
+      workspacePath,
+      kind: 'command',
+      command: cmd,
+    });
+    if (!res.ok) {
+      setIsStreamingLog(false);
+      setStreamLog(res.error ?? 'Failed to launch deploy command.');
+      setStreamDone({ ok: false, exitCode: 1, durationMs: 0 });
+    }
+  };
+
+  const handleStopStream = async (): Promise<void> => {
+    if (!workspacePath) return;
+    await studio().workbenchStopDeployLog({ workspacePath });
+    setIsStreamingLog(false);
+  };
+
+  const handleSendDeployErrorToAi = (): void => {
+    const tail = streamLog.slice(-3000) || 'No log output captured.';
+    void submitChatPrompt({
+      text: `Deployment log stream "${streamLabel || 'deploy'}" failed${streamRunId ? ` (run #${streamRunId})` : ''}. Diagnose and fix the failure:\n\n\`\`\`\n${tail}\n\`\`\``,
+    });
+  };
+
+  const handleSaveAsset = async (): Promise<void> => {
+    if (!workspace) return;
+    setSavingAsset(true);
+    setAssetNotice(null);
+    try {
+      const title = assetTitle.trim() || `${workspace.workspaceName} · Design Asset`;
+      const created = await studio().artifactCreate({ title });
+      if ('ok' in created && created.ok) {
+        setAssetNotice(`Saved "${created.artifact.title}" (${created.artifact.id.slice(0, 8)}). Reusable in Design → Samples.`);
+        await refreshArtifactListing();
+      } else {
+        setAssetNotice('Failed to save design asset. Verify an active canvas frame exists.');
+      }
+    } finally {
+      setSavingAsset(false);
+    }
+  };
+
+  const handleExportAsset = async (artifactId: string): Promise<void> => {
+    setAssetNotice(null);
+    const res = await studio().artifactExport({ artifactId, format: 'html' });
+    if (res.outcome === 'saved') {
+      setAssetNotice(`Exported ${res.name}${res.location ? ` to ${res.location}` : ''}.`);
+    } else if (res.outcome === 'refused') {
+      setAssetNotice(`Export refused: ${res.reason}`);
+    }
+  };
+
+  const handleCopyUrl = (url: string): void => {
+    void navigator.clipboard?.writeText(url);
+    setShipNotice({ tone: 'info', text: `Copied ${url}` });
+  };
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
+      {/* Unified monochrome top bar matching Build & Test */}
+      <div className="wb-test-topbar">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+          <span style={{ fontWeight: 650, fontSize: 13 }}>Release</span>
+          {isStreamingLog || hasActiveWorkflow ? (
+            <span className="wb-badge wb-badge-info" style={{ gap: 6 }}>
+              <span className="wb-breathe-dot" style={{ width: 5.5, height: 5.5 }} aria-hidden="true" />
+              <span>{isStreamingLog ? 'Streaming Logs…' : 'Deploying…'}</span>
+            </span>
+          ) : (
+            <span className={diffReport?.hasRisk ? 'wb-badge wb-badge-danger' : 'wb-badge wb-badge-neutral'}>
+              {branchLabel} · {changedCount} changed
+            </span>
+          )}
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+          <div className="wb-build-seg" role="tablist" aria-label="Release view">
+            <Tooltip content="Ship — Pre-flight Gate, Diff, Commit & Tag" placement="below">
+              <button
+                type="button"
+                role="tab"
+                className="wb-build-seg-btn"
+                aria-selected={lens === 'ship'}
+                aria-label="Ship"
+                data-active={lens === 'ship' ? 'true' : undefined}
+                data-testid="release-view-ship"
+                onClick={() => setLens('ship')}
+              >
+                <GlyphBranch mode="raw" size={14} color="inherit" />
+              </button>
+            </Tooltip>
+            <Tooltip content="Deployments — Live CI/CD Logs, Endpoint & Commits" placement="below">
+              <button
+                type="button"
+                role="tab"
+                className="wb-build-seg-btn"
+                aria-selected={lens === 'deployments'}
+                aria-label="Deployments"
+                data-active={lens === 'deployments' ? 'true' : undefined}
+                data-testid="release-view-deployments"
+                onClick={() => setLens('deployments')}
+              >
+                <RailActivityGlyph size={14} />
+              </button>
+            </Tooltip>
+            <Tooltip content="Assets — Global Design Asset Library" placement="below">
+              <button
+                type="button"
+                role="tab"
+                className="wb-build-seg-btn"
+                aria-selected={lens === 'assets'}
+                aria-label="Assets"
+                data-active={lens === 'assets' ? 'true' : undefined}
+                data-testid="release-view-assets"
+                onClick={() => setLens('assets')}
+              >
+                <RailComponentsGlyph size={14} />
+              </button>
+            </Tooltip>
+          </div>
+
+          <Tooltip content="Refresh Release Status" placement="below">
+            <button
+              type="button"
+              className="wb-stage-icon-btn"
+              aria-label="Refresh Release Status"
+              disabled={loadingOverview}
+              onClick={() => {
+                void refreshDiff();
+                void loadOverview();
+                void refreshArtifactListing();
+              }}
+            >
+              <GlyphReload mode="raw" size={15} color="inherit" />
+            </button>
+          </Tooltip>
+
+          {isStreamingLog && (
+            <Tooltip content="Stop Live Log Stream" placement="below">
+              <button
+                type="button"
+                className="wb-stage-icon-btn"
+                data-tone="danger"
+                aria-label="Stop Live Log Stream"
+                onClick={() => void handleStopStream()}
+              >
+                <GlyphStopCircle mode="raw" size={15} color="inherit" />
+              </button>
+            </Tooltip>
+          )}
+
+          <Tooltip content="Back to Test" placement="below">
+            <button
+              type="button"
+              className="wb-stage-icon-btn"
+              aria-label="Back to Test"
+              onClick={() => void setStage('test')}
+            >
+              <GlyphStageTest mode="raw" size={15} color="inherit" />
+            </button>
+          </Tooltip>
+        </div>
+      </div>
+
+      {/* Main Scrollable Area */}
+      <div className="wb-stage-scroll">
+        <div className="wb-stage-inner">
+          {diffBanner}
+
+          {/* ===== LENS 1: SHIP ===== */}
+          {lens === 'ship' && (
+            <>
+              <div className="wb-rel-gate-grid">
+                <button
+                  type="button"
+                  className="wb-rel-gate-tile"
+                  onClick={() => setLens('ship')}
+                >
+                  <span className="wb-test-kpi-label">Diff Guard</span>
+                  <span className={diffReport?.hasRisk ? 'wb-rel-gate-val wb-rel-tone-danger' : 'wb-rel-gate-val wb-rel-tone-ok'}>
+                    {diffReport?.hasRisk ? 'Risk Flagged' : changedCount === 0 ? 'Clean' : `${changedCount} changed`}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="wb-rel-gate-tile"
+                  onClick={() => void setStage('test')}
+                >
+                  <span className="wb-test-kpi-label">Test Sign-off</span>
+                  <span className={failedCriteria > 0 ? 'wb-rel-gate-val wb-rel-tone-danger' : 'wb-rel-gate-val'}>
+                    {criteria.length === 0 ? 'Pending' : `${passedCriteria} / ${criteria.length} passed`}
+                  </span>
+                </button>
+                <div className="wb-rel-gate-tile">
+                  <span className="wb-test-kpi-label">Branch Sync</span>
+                  <span className="wb-rel-gate-val wb-mono">
+                    {branchLabel} · ↑{ahead} ↓{behind}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="wb-rel-gate-tile"
+                  onClick={() => setLens('deployments')}
+                >
+                  <span className="wb-test-kpi-label">Latest CI</span>
+                  <span
+                    className={
+                      latestWorkflow?.conclusion === 'success'
+                        ? 'wb-rel-gate-val wb-rel-tone-ok'
+                        : latestWorkflow?.conclusion === 'failure'
+                          ? 'wb-rel-gate-val wb-rel-tone-danger'
+                          : 'wb-rel-gate-val'
+                    }
+                  >
+                    {latestWorkflow ? runStatusLabel(latestWorkflow) : 'None'}
+                  </span>
+                </button>
+              </div>
+
+              <div className="wb-card">
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                  <span style={{ fontWeight: 650 }}>Commit &amp; Push</span>
+                  <button
+                    type="button"
+                    className="wb-btn-secondary"
+                    style={{ height: 26, fontSize: 11, gap: 4 }}
+                    onClick={handleDraftWithAi}
+                  >
+                    <GlyphSparkles mode="raw" size={12} color="inherit" />
+                    <span>Draft with AI</span>
+                  </button>
+                </div>
+                <input
+                  className="wb-input"
+                  value={commitMessage}
+                  onChange={(e) => setCommitMessage(e.target.value)}
+                  placeholder={`e.g. feat(${workspace?.sourceRepoName ?? 'studio'}): ship desktop and mobile UI`}
+                />
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="wb-btn-primary"
+                    disabled={committing}
+                    onClick={() => void handleCommit(true)}
+                  >
+                    {committing ? 'Committing…' : 'Commit & Push'}
+                  </button>
+                  <button
+                    type="button"
+                    className="wb-btn-secondary"
+                    disabled={committing}
+                    onClick={() => void handleCommit(false)}
+                  >
+                    Commit Locally
+                  </button>
+                  {latestWorkflow && (
+                    <button
+                      type="button"
+                      className="wb-btn-secondary"
+                      onClick={() => void startGhStream(hasActiveWorkflow ? 'gh-run-watch' : 'gh-run-log', latestWorkflow)}
+                    >
+                      {hasActiveWorkflow ? 'Watch Live CI Logs' : 'View Latest Deploy Logs'}
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="wb-card">
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                  <span style={{ fontWeight: 650 }}>Changed Files ({changedCount})</span>
+                  <span className="wb-badge wb-badge-neutral wb-mono">{branchLabel}</span>
+                </div>
+                {changedCount === 0 ? (
+                  <div style={{ color: 'var(--color-text-secondary)', fontSize: 12 }}>
+                    Working tree is clean. All local edits are committed.
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                    {(diffReport?.files ?? []).map((file) => (
+                      <div key={file.path} className="wb-test-case-row" style={{ border: '1px solid var(--color-border, #e4e4e7)', borderRadius: 7 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                          <span className="wb-mono" style={{ fontSize: 11.5 }}>{file.path}</span>
+                          {file.isProtected && <span className="wb-badge wb-badge-warn" style={{ fontSize: 10 }}>Protected</span>}
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                          <span className="wb-mono" style={{ fontSize: 11, color: '#047857' }}>+{file.added}</span>
+                          <span className="wb-mono" style={{ fontSize: 11, color: '#be123c' }}>-{file.deleted}</span>
+                          <button
+                            type="button"
+                            className="wb-test-inline-btn"
+                            onClick={() => handleOpenCode(file.path)}
+                          >
+                            <GlyphCode mode="raw" size={12} color="inherit" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="wb-card">
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                  <span style={{ fontWeight: 650 }}>Version Tag</span>
+                  <span style={{ fontSize: 11.5, color: 'var(--color-text-secondary)' }}>
+                    {overview?.tags.length ? `${overview.tags.length} tags` : 'No tags yet'}
+                  </span>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <input
+                    className="wb-input wb-mono"
+                    style={{ width: 150, flex: '0 0 auto' }}
+                    value={tagName}
+                    onChange={(e) => setTagName(e.target.value)}
+                    placeholder="v0.1.0"
+                  />
+                  <input
+                    className="wb-input"
+                    style={{ flex: '1 1 200px' }}
+                    value={tagMessage}
+                    onChange={(e) => setTagMessage(e.target.value)}
+                    placeholder="Release note (optional)"
+                  />
+                  <button
+                    type="button"
+                    className="wb-btn-secondary"
+                    disabled={tagging || !tagName.trim()}
+                    onClick={() => void handleCreateTag()}
+                  >
+                    {tagging ? 'Tagging…' : repoSlug ? 'Tag & Push' : 'Create Tag'}
+                  </button>
+                </div>
+                {overview && overview.tags.length > 0 && (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                    {overview.tags.slice(0, 8).map((tag) => (
+                      <span key={tag} className="wb-badge wb-badge-neutral wb-mono">{tag}</span>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {shipNotice && (
+                <div
+                  className={
+                    shipNotice.tone === 'ok'
+                      ? 'wb-badge wb-badge-ok'
+                      : shipNotice.tone === 'danger'
+                        ? 'wb-badge wb-badge-danger'
+                        : 'wb-badge wb-badge-info'
+                  }
+                  style={{ padding: '8px 12px', whiteSpace: 'normal' }}
+                >
+                  {shipNotice.text}
+                </div>
+              )}
+            </>
+          )}
+
+          {/* ===== LENS 2: DEPLOYMENTS & LIVE LOGS ===== */}
+          {lens === 'deployments' && (
+            <>
+              <div className="wb-card">
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <span style={{ fontWeight: 650 }}>Live Endpoint</span>
+                    {repoSlug && <span className="wb-badge wb-badge-neutral wb-mono">{repoSlug}</span>}
+                  </div>
+                  {overview?.pagesUrl ? (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <span className="wb-badge wb-badge-ok">Pages Live</span>
+                      <button
+                        type="button"
+                        className="wb-btn-secondary"
+                        style={{ height: 26, fontSize: 11 }}
+                        onClick={() => handleCopyUrl(overview.pagesUrl!)}
+                      >
+                        Copy URL
+                      </button>
+                      <button
+                        type="button"
+                        className="wb-btn-primary"
+                        style={{ height: 26, fontSize: 11 }}
+                        onClick={() => window.open(overview.pagesUrl!, '_blank', 'noopener,noreferrer')}
+                      >
+                        Open
+                      </button>
+                    </div>
+                  ) : (
+                    <span className="wb-badge wb-badge-neutral">No Pages endpoint detected</span>
+                  )}
+                </div>
+                {overview?.pagesUrl && (
+                  <div className="wb-mono" style={{ fontSize: 12, color: 'var(--color-text-primary)' }}>
+                    {overview.pagesUrl}
+                  </div>
+                )}
+                {overview?.warning && (
+                  <div style={{ fontSize: 11.5, color: '#b45309' }}>{overview.warning}</div>
+                )}
+              </div>
+
+              {/* GitHub Actions Runs */}
+              <div className="wb-card">
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <span style={{ fontWeight: 650 }}>GitHub Actions Deployments</span>
+                    <span className="wb-badge wb-badge-neutral wb-mono">{overview?.workflows.length ?? 0} runs</span>
+                    {hasActiveWorkflow && (
+                      <span className="wb-badge wb-badge-info" style={{ gap: 5 }}>
+                        <span className="wb-breathe-dot" style={{ width: 5, height: 5 }} />
+                        <span>Auto-polling</span>
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {loadingOverview && !overview ? (
+                  <div style={{ color: 'var(--color-text-secondary)', fontSize: 12 }}>Loading workflow runs…</div>
+                ) : (overview?.workflows ?? []).length === 0 ? (
+                  <div style={{ color: 'var(--color-text-secondary)', fontSize: 12 }}>
+                    No GitHub Actions runs found for this repository. Push changes to trigger CI/CD, or run a custom deploy command below.
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {(overview?.workflows ?? []).map((run) => {
+                      const isActive = run.status === 'in_progress' || run.status === 'queued';
+                      const isFailed = run.conclusion === 'failure' || run.conclusion === 'timed_out';
+                      return (
+                        <div key={run.id} className="wb-rel-run-row" data-active={streamRunId === run.id ? 'true' : undefined}>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0, flex: '1 1 auto' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
+                              <span className={runBadgeClass(run)} style={{ gap: 5, fontSize: 10.5 }}>
+                                {isActive && <span className="wb-breathe-dot" style={{ width: 5, height: 5 }} />}
+                                {runStatusLabel(run)}
+                              </span>
+                              <span style={{ fontWeight: 600, fontSize: 12 }}>{run.name}</span>
+                              <span className="wb-badge wb-badge-neutral wb-mono" style={{ fontSize: 10 }}>
+                                #{run.id}
+                              </span>
+                              <span className="wb-mono" style={{ fontSize: 10.5, color: 'var(--color-text-secondary)' }}>
+                                {run.branch} · {formatRelative(run.updatedAt || run.createdAt)}
+                              </span>
+                            </div>
+                            {run.displayTitle && (
+                              <span style={{ fontSize: 11.5, color: 'var(--color-text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                {run.displayTitle}
+                              </span>
+                            )}
+                          </div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                            {isActive && (
+                              <button
+                                type="button"
+                                className="wb-btn-primary"
+                                style={{ height: 26, fontSize: 11, padding: '0 9px' }}
+                                onClick={() => void startGhStream('gh-run-watch', run)}
+                              >
+                                Watch Live
+                              </button>
+                            )}
+                            {isFailed && (
+                              <button
+                                type="button"
+                                className="wb-btn-secondary"
+                                style={{ height: 26, fontSize: 11, padding: '0 9px', color: '#be123c' }}
+                                onClick={() => void startGhStream('gh-run-log', run, true)}
+                              >
+                                Failed Logs
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="wb-btn-secondary"
+                              style={{ height: 26, fontSize: 11, padding: '0 9px' }}
+                              onClick={() => void startGhStream('gh-run-log', run, false)}
+                            >
+                              View Logs
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Real-time Deployment Log Console */}
+              <div className="wb-card">
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <span style={{ fontWeight: 650 }}>Live Deployment Logs</span>
+                    {isStreamingLog && (
+                      <span className="wb-badge wb-badge-info" style={{ gap: 5 }}>
+                        <GlyphLoadingCircle mode="raw" size={12} color="inherit" />
+                        <span>Live Stream</span>
+                      </span>
+                    )}
+                    {!isStreamingLog && streamDone && (
+                      <span className={streamDone.ok ? 'wb-badge wb-badge-ok' : 'wb-badge wb-badge-danger'}>
+                        {streamDone.ok ? `Finished (${streamDone.durationMs}ms)` : `Failed (exit ${streamDone.exitCode})`}
+                      </span>
+                    )}
+                    {streamSource && (
+                      <span className="wb-badge wb-badge-neutral wb-mono" style={{ fontSize: 10 }}>
+                        {streamSource}
+                      </span>
+                    )}
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    {streamLabel && (
+                      <span className="wb-mono" style={{ fontSize: 11, color: 'var(--color-text-secondary)', maxWidth: 260, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {streamLabel}
+                      </span>
+                    )}
+                    {isStreamingLog && (
+                      <button type="button" className="wb-btn-secondary" style={{ height: 26, fontSize: 11 }} onClick={() => void handleStopStream()}>
+                        Stop
+                      </button>
+                    )}
+                    {streamLog && !isStreamingLog && (
+                      <button
+                        type="button"
+                        className="wb-btn-secondary"
+                        style={{ height: 26, fontSize: 11 }}
+                        onClick={() => {
+                          setStreamLog('');
+                          setStreamDone(null);
+                          setStreamLabel('');
+                          setStreamSource(null);
+                        }}
+                      >
+                        Clear
+                      </button>
+                    )}
+                    {streamDone && !streamDone.ok && !isStreamingLog && (
+                      <button type="button" className="wb-btn-primary" style={{ height: 26, fontSize: 11 }} onClick={handleSendDeployErrorToAi}>
+                        Send Error to AI
+                      </button>
+                    )}
+                  </div>
+                </div>
+                {!streamLog && !isStreamingLog ? (
+                  <div style={{ color: 'var(--color-text-secondary)', fontSize: 12 }}>
+                    Select &ldquo;Watch Live&rdquo; or &ldquo;View Logs&rdquo; on any workflow run above, or execute a custom deploy command below to stream real-time logs here.
+                  </div>
+                ) : (
+                  <pre ref={logRef} className="wb-mono wb-test-log" style={{ maxHeight: 340 }}>
+                    {streamLog || 'Waiting for live deployment log output…'}
+                  </pre>
+                )}
+              </div>
+
+              {/* Custom Deploy Command */}
+              <div className="wb-card">
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                  <span style={{ fontWeight: 650 }}>Custom Deploy Command</span>
+                  <span style={{ fontSize: 11.5, color: 'var(--color-text-secondary)' }}>
+                    Streams stdout/stderr live into the console above
+                  </span>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <input
+                    className="wb-input wb-mono"
+                    value={deployDraft}
+                    onChange={(e) => setDeployDraft(e.target.value)}
+                    placeholder="e.g. npm run deploy or gh workflow run deploy.yml"
+                  />
+                  <button
+                    type="button"
+                    className="wb-btn-secondary"
+                    style={{ flexShrink: 0 }}
+                    onClick={() => void saveProfile({ deployCommand: deployDraft.trim() })}
+                  >
+                    Save
+                  </button>
+                  <button
+                    type="button"
+                    className="wb-btn-primary"
+                    style={{ flexShrink: 0, gap: 5 }}
+                    disabled={isStreamingLog || !deployDraft.trim()}
+                    onClick={() => void startCustomDeploy()}
+                  >
+                    <GlyphPlay mode="raw" size={12} color="inherit" />
+                    <span>Run Deploy</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Recent Commits */}
+              <div className="wb-card">
+                <span style={{ fontWeight: 650 }}>Recent Commits</span>
+                {(overview?.recentCommits ?? []).length === 0 ? (
+                  <div style={{ color: 'var(--color-text-secondary)', fontSize: 12 }}>No commits found.</div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                    {(overview?.recentCommits ?? []).map((commit) => (
+                      <div key={commit.sha} className="wb-test-case-row" style={{ border: '1px solid var(--color-border, #e4e4e7)', borderRadius: 7 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                          <span className="wb-badge wb-badge-neutral wb-mono" style={{ fontSize: 10.5 }}>{commit.sha}</span>
+                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{commit.subject}</span>
+                          {commit.refs && <span className="wb-badge wb-badge-info" style={{ fontSize: 10 }}>{commit.refs}</span>}
+                        </div>
+                        <span style={{ fontSize: 11, color: 'var(--color-text-secondary)', flexShrink: 0 }}>
+                          {commit.relativeDate}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+
+          {/* ===== LENS 3: DESIGN ASSETS ===== */}
+          {lens === 'assets' && (
+            <>
+              <div className="wb-card">
+                <div style={{ fontWeight: 650 }}>Save Current Canvas as Global Design Asset</div>
+                <div style={{ fontSize: 11.5, color: 'var(--color-text-secondary)', lineHeight: 1.5 }}>
+                  Stored independently of individual repository Git history so any project can reuse these screens in Design → Samples.
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <input
+                    className="wb-input"
+                    value={assetTitle}
+                    onChange={(e) => setAssetTitle(e.target.value)}
+                    placeholder="e.g. Precision Calculator · Design Asset"
+                  />
+                  <button
+                    type="button"
+                    className="wb-btn-primary"
+                    style={{ flexShrink: 0 }}
+                    disabled={savingAsset}
+                    onClick={() => void handleSaveAsset()}
+                  >
+                    {savingAsset ? 'Saving…' : 'Save Asset'}
+                  </button>
+                </div>
+                {assetNotice && (
+                  <div className="wb-badge wb-badge-info" style={{ padding: '7px 10px', whiteSpace: 'normal' }}>
+                    {assetNotice}
+                  </div>
+                )}
+              </div>
+
+              <div className="wb-card">
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <span style={{ fontWeight: 650 }}>Saved Design Assets</span>
+                    <span className="wb-badge wb-badge-neutral wb-mono">{artifactRecords?.length ?? 0}</span>
+                  </div>
+                  <button
+                    type="button"
+                    className="wb-btn-secondary"
+                    style={{ height: 26, fontSize: 11 }}
+                    onClick={() => {
+                      selectLeftNavTab('samples');
+                      void setStage('design');
+                    }}
+                  >
+                    Open Samples Library
+                  </button>
+                </div>
+
+                {artifactError ? (
+                  <div style={{ color: '#be123c', fontSize: 12 }}>Unable to read design assets right now.</div>
+                ) : artifactRecords === null ? (
+                  <div style={{ color: 'var(--color-text-secondary)', fontSize: 12 }}>Loading saved design assets…</div>
+                ) : artifactRecords.length === 0 ? (
+                  <div style={{ color: 'var(--color-text-secondary)', fontSize: 12 }}>
+                    No design assets saved yet. Capture the current canvas above to reuse it across projects.
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {artifactRecords.map((asset) => (
+                      <div key={asset.id} className="wb-test-env-row">
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                          <RailComponentsGlyph size={14} />
+                          <span style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {asset.title}
+                          </span>
+                          <span className="wb-badge wb-badge-neutral wb-mono" style={{ fontSize: 10 }}>
+                            {asset.id.slice(0, 8)}
+                          </span>
+                          <span style={{ fontSize: 11, color: 'var(--color-text-secondary)' }}>
+                            {formatRelative(asset.updatedAt)}
+                          </span>
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                          <button
+                            type="button"
+                            className="wb-btn-secondary"
+                            style={{ height: 26, fontSize: 11 }}
+                            onClick={() => void handleExportAsset(asset.id)}
+                          >
+                            Export HTML
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
