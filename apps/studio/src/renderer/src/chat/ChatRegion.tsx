@@ -95,7 +95,7 @@ import { CARD_GLYPHS } from '../agent-setup/glyphs.js';
 import { mappedSetupFor } from '../agent-setup/dialog.js';
 import { makeSetupController, SetupDialogHost, setupStrings, useTerminalFailureToast } from '../agent-setup/SetupDialogHost.js';
 import { accountLink, openAccountLink } from '../agents/accountLinks.js';
-import { isClaudeConnected, isCodexConnected } from '../agents/mapping.js';
+import { isAntigravityConnected, isClaudeConnected, isCodexConnected } from '../agents/mapping.js';
 import { useAgentSetupStore } from '../agent-setup/store.js';
 import { playChime } from './chime.js';
 import { useSettingsStore } from '../settings/store.js';
@@ -726,10 +726,13 @@ export function ChatRegion({
     (picked: HarnessId): void => {
       setRepoCommandStatus(undefined);
       void setGlobalHarness(picked);
+      if (picked === 'antigravity') {
+        void useAgentSetupStore.getState().checkAntigravity(true);
+      }
       if (workspacePath && session.state.harnessId !== undefined && session.state.harnessId !== picked) {
         const ready =
           picked === 'antigravity'
-            ? true
+            ? isAntigravityConnected(useAgentSetupStore.getState().antigravity)
             : picked === 'codex'
               ? isCodexConnected(setupCodex)
               : isClaudeConnected(setupClaude);
@@ -997,14 +1000,174 @@ export function ChatRegion({
   const showsDesignToolsNotice = hasConnectors && showsConnectorsNotice(session.state.connectors, { primed: connectorsNoticePrimed, dismissed: connectorsNoticeDismissed, projectCount, isInvitationAsking });
   const hasComposerStatus = composerStatus !== undefined;
   const isSkillUnsettled = skillComposer.standing === 'gone' || skillComposer.unknown;
+  const setupAntigravity = useAgentSetupStore((s) => s.antigravity);
+  const checkAntigravity = useAgentSetupStore((s) => s.checkAntigravity);
+  useEffect(() => {
+    if (!needsEnginePick && harnessId === 'antigravity' && setupAntigravity.status === 'idle') {
+      void checkAntigravity(false);
+    }
+  }, [needsEnginePick, harnessId, setupAntigravity.status, checkAntigravity]);
+
+  const antigravityIssue = useMemo((): { kind: 'cli_missing' | 'unauthenticated' | 'error'; command: string; title: string; body: string } | null => {
+    if (needsEnginePick || harnessId !== 'antigravity') return null;
+    const connStatus = session.connection.harness === 'antigravity' ? session.connection.status : undefined;
+    const effective =
+      connStatus === 'cli_missing' || setupAntigravity.status === 'cli_missing'
+        ? 'cli_missing'
+        : connStatus === 'unauthenticated' || setupAntigravity.status === 'unauthenticated'
+          ? 'unauthenticated'
+          : connStatus === 'error' || setupAntigravity.status === 'error'
+            ? 'error'
+            : null;
+    if (effective === null) return null;
+    if (effective === 'cli_missing') {
+      return {
+        kind: 'cli_missing',
+        command: setupAntigravity.installCommand,
+        title: 'Antigravity CLI (agy) is not installed',
+        body: 'Desktop Antigravity does not bundle the agy CLI. Install it in Terminal (reuses your desktop Google sign-in automatically):',
+      };
+    }
+    if (effective === 'unauthenticated') {
+      return {
+        kind: 'unauthenticated',
+        command: setupAntigravity.loginCommand,
+        title: 'Antigravity CLI is not signed in',
+        body: 'Sign in via the desktop Antigravity app or run this command in Terminal:',
+      };
+    }
+    return {
+      kind: 'error',
+      command: setupAntigravity.installCommand,
+      title: 'Antigravity ACP connection needs attention',
+      body: session.connection.detail ?? setupAntigravity.detail ?? 'Verify agy CLI installation and login status:',
+    };
+  }, [needsEnginePick, harnessId, session.connection, setupAntigravity]);
+
+  const pendingAutoWorkspacePrompt = useRef<{ cwd: string; text: string } | null>(null);
+  useEffect(() => {
+    const pending = pendingAutoWorkspacePrompt.current;
+    if (
+      pending !== null &&
+      workspacePath === pending.cwd &&
+      session.announcedSessionId !== undefined &&
+      !session.state.isStreaming
+    ) {
+      pendingAutoWorkspacePrompt.current = null;
+      void submitChat({ text: pending.text });
+    }
+  }, [workspacePath, session.announcedSessionId, session.state.isStreaming, submitChat]);
+
   const shownComposerSlots = useMemo<ComposerSlots>(
     () => ({ ...composerSlots, aboveComposer: ({ isComposerHeld, isQuestionOpen }: ComposerFacts) => <div style={{ display: 'flex', width: '100%', flexDirection: 'column', alignItems: 'flex-start', gap: 'var(--spacing-2)' }}>
+      {!workspacePath && !DEV_CWD && (
+        <div
+          data-testid="empty-workspace-chat-notice"
+          style={{
+            width: '100%',
+            padding: '8px 10px',
+            borderRadius: 8,
+            border: '1px solid var(--color-border, #e4e4e7)',
+            background: 'var(--color-background-secondary, #f4f4f5)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 8,
+            fontSize: 11.5,
+          }}
+        >
+          <span style={{ color: 'var(--color-text-secondary, #52525b)', lineHeight: 1.4 }}>
+            No workspace open — send a prompt to auto-create a local project in <code>~/Projects</code>, or open one:
+          </span>
+          <div style={{ display: 'flex', gap: 5, flexShrink: 0 }}>
+            <button
+              type="button"
+              onClick={() => useWorkbenchStore.getState().openImportModal('new-github')}
+              style={{ border: '1px solid var(--color-border, #e4e4e7)', background: '#ffffff', color: '#18181b', borderRadius: 6, padding: '3px 8px', fontSize: 11, fontWeight: 500, cursor: 'pointer' }}
+            >
+              New Repo
+            </button>
+            <button
+              type="button"
+              onClick={() => useWorkbenchStore.getState().openImportModal('local')}
+              style={{ border: '1px solid var(--color-border, #e4e4e7)', background: '#ffffff', color: '#18181b', borderRadius: 6, padding: '3px 8px', fontSize: 11, fontWeight: 500, cursor: 'pointer' }}
+            >
+              Open Folder
+            </button>
+          </div>
+        </div>
+      )}
+      {antigravityIssue !== null && (
+        <div
+          data-testid="antigravity-setup-notice"
+          style={{
+            width: '100%',
+            padding: '10px 12px',
+            borderRadius: 8,
+            border: '1px solid var(--color-border, #e4e4e7)',
+            background: 'var(--color-background-primary, #ffffff)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 7,
+            fontSize: 11.5,
+          }}
+        >
+          <div style={{ fontWeight: 650, color: 'var(--color-text-primary, #18181b)' }}>{antigravityIssue.title}</div>
+          <div style={{ color: 'var(--color-text-secondary, #52525b)', lineHeight: 1.45 }}>{antigravityIssue.body}</div>
+          <code
+            style={{
+              padding: '6px 8px',
+              borderRadius: 6,
+              background: 'var(--color-background-secondary, #f4f4f5)',
+              fontFamily: 'JetBrains Mono, monospace',
+              fontSize: 11,
+              overflowX: 'auto',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {antigravityIssue.command}
+          </code>
+          <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
+            <button
+              type="button"
+              onClick={() => {
+                void navigator.clipboard?.writeText(antigravityIssue.command);
+                showToast({ body: 'Copied command to clipboard.', type: 'info' });
+              }}
+              style={{ border: '1px solid var(--color-border, #e4e4e7)', background: 'transparent', borderRadius: 6, padding: '4px 9px', fontSize: 11, fontWeight: 500, cursor: 'pointer' }}
+            >
+              Copy
+            </button>
+            <button
+              type="button"
+              onClick={() => void studio().openTerminal()}
+              style={{ border: '1px solid var(--color-border, #e4e4e7)', background: 'transparent', borderRadius: 6, padding: '4px 9px', fontSize: 11, fontWeight: 500, cursor: 'pointer' }}
+            >
+              Terminal
+            </button>
+            <button
+              type="button"
+              disabled={setupAntigravity.status === 'checking'}
+              onClick={() => {
+                void checkAntigravity(true).then(() => {
+                  if (workspacePath && useAgentSetupStore.getState().antigravity.status === 'ready') {
+                    session.startSession(workspacePath);
+                  }
+                });
+              }}
+              style={{ border: 0, background: '#18181b', color: '#ffffff', borderRadius: 6, padding: '4px 10px', fontSize: 11, fontWeight: 600, cursor: 'pointer' }}
+            >
+              {setupAntigravity.status === 'checking' ? 'Checking…' : 'Re-check'}
+            </button>
+          </div>
+        </div>
+      )}
       <AppRunNotice />
       <TouchedFilesCard key={`${workspacePath ?? ''}:${session.state.sessionId ?? ''}`} files={session.state.touchedFiles} isStreaming={session.state.isStreaming} turnId={session.state.latestTurnId} scope={workspacePath === undefined ? undefined : `${workspacePath}:${session.state.sessionId ?? ''}`} />
       {showsComposerTipsPill({ isDismissed: isTipsPillDismissed, isHidden: isFootOn, isComposerEmpty, hasStatus: hasComposerStatus, isSkillUnsettled, isComposerHeld, isQuestionOpen }) && <TipsPill />}
     </div>,
     ...(showsDesignToolsNotice ? { overChat: <ConnectorsNotice onOpen={() => openConnectors('notice')} onDismiss={() => { studio().telemetryEvent({ event: 'connector_action', properties: { action: 'dismiss-notice' } }); retireConnectorsNotice(); }} /> } : {}) }),
-    [workspacePath, session.state.sessionId, session.state.latestTurnId, session.state.isStreaming, session.state.touchedFiles, isTipsPillDismissed, isFootOn, isComposerEmpty, hasComposerStatus, isSkillUnsettled, showsDesignToolsNotice, composerSlots, openConnectors, retireConnectorsNotice],
+    [antigravityIssue, setupAntigravity.status, checkAntigravity, showToast, session, workspacePath, session.state.sessionId, session.state.latestTurnId, session.state.isStreaming, session.state.touchedFiles, isTipsPillDismissed, isFootOn, isComposerEmpty, hasComposerStatus, isSkillUnsettled, showsDesignToolsNotice, composerSlots, openConnectors, retireConnectorsNotice],
   );
 
   const hasSetupCard = useMemo(() => setupTurnCards(transcriptStructure).length > 0, [transcriptStructure]);
@@ -1393,6 +1556,46 @@ export function ChatRegion({
                 message: 'Select an AI engine (Antigravity, Codex, or Claude) from the bottom-left icon first.',
               });
               document.querySelector<HTMLButtonElement>('[data-testid="chat-model-effort"]')?.click();
+              return;
+            }
+            if (!workspacePath && !DEV_CWD) {
+              const trimmed = text.trim();
+              if (!trimmed) return;
+              const asciiWords = trimmed
+                .toLowerCase()
+                .replace(/[^a-z0-9]+/g, '-')
+                .replace(/^-+|-+$/g, '')
+                .slice(0, 24)
+                .replace(/-+$/g, '');
+              const suffix = Date.now().toString(36).slice(-4);
+              const autoName = `${asciiWords.length >= 3 ? asciiWords : 'seaotter-project'}-${suffix}`;
+              setRepoCommandStatus({ type: 'warning', message: `Initializing local workspace ~/Projects/${autoName}…` });
+              onSubmitting?.();
+              try {
+                const res = await studio().workbenchCreateGithubRepo({
+                  name: autoName,
+                  description: trimmed.slice(0, 140),
+                  scaffold: 'web-starter',
+                  localOnly: true,
+                  openInStudio: false,
+                });
+                if (!res.ok) {
+                  setRepoCommandStatus({ type: 'error', message: res.error });
+                  useWorkbenchStore.getState().openImportModal('local');
+                  return;
+                }
+                setRepoCommandStatus(undefined);
+                pendingAutoWorkspacePrompt.current = { cwd: res.workspace.workspacePath, text: trimmed };
+                await refreshProjects();
+                const opened = await openCreated(res.workspace);
+                if (opened.kind === 'ready') {
+                  await landProject(opened.workspace);
+                }
+              } catch (error) {
+                const msg = error instanceof Error ? error.message : 'Create or open a project workspace first.';
+                setRepoCommandStatus({ type: 'error', message: msg });
+                useWorkbenchStore.getState().openImportModal('local');
+              }
               return;
             }
             setRepoCommandStatus(undefined);

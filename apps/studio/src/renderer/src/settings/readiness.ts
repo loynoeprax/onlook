@@ -1,4 +1,13 @@
-import { type ClaudeSetupDetail, type ClaudeSetupStatus, claudeDetailNeedsSignIn, type CodexSetupStatus, type HarnessId, type LaunchCheckQueue, NO_LAUNCH_CHECK_QUEUED } from '@studio/events';
+import {
+  type AntigravitySetupStatus,
+  type ClaudeSetupDetail,
+  type ClaudeSetupStatus,
+  claudeDetailNeedsSignIn,
+  type CodexSetupStatus,
+  type HarnessId,
+  type LaunchCheckQueue,
+  NO_LAUNCH_CHECK_QUEUED,
+} from '@studio/events';
 
 export type Readiness = 'ready' | 'not-installed' | 'not-signed-in' | 'sign-in-incomplete' | 'needs-attention' | 'checking';
 
@@ -64,28 +73,48 @@ export function codexReadiness(status: CodexSetupStatus): Readiness {
   }
 }
 
+export function antigravityReadiness(status: AntigravitySetupStatus): Readiness {
+  switch (status) {
+    case 'checking':
+      return 'checking';
+    case 'ready':
+      return 'ready';
+    case 'cli_missing':
+      return 'not-installed';
+    case 'unauthenticated':
+      return 'not-signed-in';
+    case 'idle':
+    case 'error':
+      return 'needs-attention';
+    default:
+      return unknownStatus(status);
+  }
+}
+
 export function readinessByHarness(
   claude: ClaudeSetupStatus,
   codex: CodexSetupStatus,
   claudeDetail?: ClaudeSetupDetail,
   queued: LaunchCheckQueue = NO_LAUNCH_CHECK_QUEUED,
+  antigravity: AntigravitySetupStatus = 'ready',
 ): Record<HarnessId, Readiness> {
   // `idle` before the launch check reaches an agent is nothing looked at yet, not a verdict (ONL-3676).
   return {
     claude: claude === 'idle' && queued.claude ? 'checking' : claudeReadiness(claude, claudeDetail),
     codex: codex === 'idle' && queued.codex ? 'checking' : codexReadiness(codex),
-    antigravity: 'ready',
+    antigravity: antigravityReadiness(antigravity),
   };
 }
 
 export interface AgentSetupFacts {
   claude: { status: ClaudeSetupStatus; detail?: ClaudeSetupDetail };
   codex: { status: CodexSetupStatus };
+  antigravity?: { status: AntigravitySetupStatus };
   launchQueue: LaunchCheckQueue;
 }
 
-export function settingsReadiness({ claude, codex, launchQueue }: AgentSetupFacts): Record<HarnessId, Readiness> {
-  return readinessByHarness(claude.status, codex.status, claude.detail, launchQueue);
+export function settingsReadiness({ claude, codex, antigravity, launchQueue }: AgentSetupFacts): Record<HarnessId, Readiness> {
+  return readinessByHarness(claude.status, codex.status, claude.detail, launchQueue, antigravity?.status ?? 'idle');
 }
 
 export function offersSetUp(readiness: Readiness): boolean {

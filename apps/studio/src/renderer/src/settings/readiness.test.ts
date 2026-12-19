@@ -6,7 +6,7 @@ import {
   type CodexSetupStatus,
 } from '@studio/events';
 import { resetAgentSetupForTesting, useAgentSetupStore } from '../agent-setup/store.js';
-import { claudeReadiness, codexReadiness, offersSetUp, readinessByHarness, settingsReadiness } from './readiness.js';
+import { antigravityReadiness, claudeReadiness, codexReadiness, offersSetUp, readinessByHarness, settingsReadiness } from './readiness.js';
 
 const CODEX_STATUSES = [
   'unsupported',
@@ -160,13 +160,26 @@ describe('an agent the launch check has not reached yet', () => {
 describe('the Agent row Settings draws from the setup store (ONL-3676)', () => {
   it('reads Checking at launch, and the verdict main holds once the launch check releases each agent', () => {
     resetAgentSetupForTesting();
-    expect(settingsReadiness(useAgentSetupStore.getState())).toEqual({ claude: 'checking', codex: 'checking', antigravity: 'ready' });
+    expect(settingsReadiness(useAgentSetupStore.getState())).toEqual({ claude: 'checking', codex: 'checking', antigravity: 'needs-attention' });
     useAgentSetupStore.getState().applyLaunchQueue({ claude: false, codex: true });
-    expect(settingsReadiness(useAgentSetupStore.getState())).toEqual({ claude: 'needs-attention', codex: 'checking', antigravity: 'ready' });
+    expect(settingsReadiness(useAgentSetupStore.getState())).toEqual({ claude: 'needs-attention', codex: 'checking', antigravity: 'needs-attention' });
     useAgentSetupStore.getState().applyLaunchQueue({ claude: false, codex: false });
     const released = settingsReadiness(useAgentSetupStore.getState());
-    expect(released).toEqual({ claude: 'needs-attention', codex: 'not-installed', antigravity: 'ready' });
-    expect(offersSetUp(released.claude) && offersSetUp(released.codex)).toBe(true);
+    expect(released).toEqual({ claude: 'needs-attention', codex: 'not-installed', antigravity: 'needs-attention' });
+    expect(offersSetUp(released.claude) && offersSetUp(released.codex) && offersSetUp(released.antigravity)).toBe(true);
     resetAgentSetupForTesting();
+  });
+
+  it('maps real Antigravity ACP probe states instead of reporting a hardcoded ready verdict', () => {
+    expect(antigravityReadiness('cli_missing')).toBe('not-installed');
+    expect(antigravityReadiness('unauthenticated')).toBe('not-signed-in');
+    expect(antigravityReadiness('checking')).toBe('checking');
+    expect(antigravityReadiness('error')).toBe('needs-attention');
+    expect(antigravityReadiness('ready')).toBe('ready');
+    expect(readinessByHarness('signed-in', 'ready', undefined, undefined, 'cli_missing')).toEqual({
+      claude: 'ready',
+      codex: 'ready',
+      antigravity: 'not-installed',
+    });
   });
 });

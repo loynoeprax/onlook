@@ -8,5 +8,12 @@ import { useAgentSetupStore } from '../agent-setup/store.js';
 export function useConnectedAgents(): HarnessId[] {
   const claude = useAgentSetupStore((store) => isConnected(store, 'claude'));
   const codex = useAgentSetupStore((store) => isConnected(store, 'codex'));
-  return useMemo(() => HARNESSES.filter((harness) => (harness === 'claude' ? claude : codex)), [claude, codex]);
+  const antigravity = useAgentSetupStore((store) => isConnected(store, 'antigravity'));
+  return useMemo(
+    () =>
+      HARNESSES.filter((harness) =>
+        harness === 'claude' ? claude : harness === 'codex' ? codex : antigravity,
+      ),
+    [claude, codex, antigravity],
+  );
 }

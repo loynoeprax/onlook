@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, readdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { checkHealth, resolveCodex } from '../agent-host/appserver/resolve.js';
-import { CODEX_VERSION, codexInstallRoot, codexPlatformTag } from './paths.js';
+import { CODEX_VERSION, codexInstallRoot, codexPlatformTag, codexTargetTriple } from './paths.js';
 import { hostPlatform, isWindows, systemExecutable } from '../env/platform.js';
 import { APP_ENV, startChild } from '../env/child.js';
 import { messageOf } from '../errors/message.js';
@@ -69,7 +69,7 @@ export async function acquireCodex(options: AcquireOptions): Promise<AcquireResu
     'platformTag' in options ? options.platformTag : codexPlatformTag();
   const root = codexInstallRoot(version, options.cacheRoot);
 
-  const existing = checkHealth(resolveCodex(root), root);
+  const existing = checkHealth(resolveCodex(root, codexTargetTriple(platformTag)), root);
   if (!options.force && existing.ok && existing.bin !== undefined) {
     return { outcome: 'ok', root, bin: existing.bin, downloaded: false };
   }

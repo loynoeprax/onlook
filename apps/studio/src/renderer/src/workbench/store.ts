@@ -166,6 +166,7 @@ export const useWorkbenchStore = create<WorkbenchStoreState>()((set, get) => ({
     const current = get().profile;
     const trimmed = title.trim();
     if (!current || !trimmed) return;
+    const prevTitle = (current.tasks ?? []).find((task) => task.id === taskId)?.title;
     const now = new Date().toISOString();
     const nextTasks = (current.tasks ?? []).map((task) =>
       task.id === taskId ? { ...task, title: trimmed, updatedAt: now } : task,
@@ -175,6 +176,17 @@ export const useWorkbenchStore = create<WorkbenchStoreState>()((set, get) => ({
     try {
       const saved = await studio().workbenchSaveProfile(optimistic);
       set({ profile: saved });
+      const spec = await studio().workbenchGetSpec({
+        workspacePath: current.workspacePath,
+        taskId,
+        taskTitle: trimmed,
+      });
+      if (!prevTitle || spec.title === prevTitle || spec.title === 'Main Task') {
+        await studio().workbenchSaveSpec({
+          workspacePath: current.workspacePath,
+          spec: { ...spec, title: trimmed },
+        });
+      }
     } catch (error) {
       set({ lastError: error instanceof Error ? error.message : 'Failed to rename task' });
     }

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import type { ClaudeSetupState, ClaudeStatusRequest, CodexSetupState, DefaultPatch, EffortLevel, HarnessId, ModelChoice } from '@studio/events';
+import type { AntigravitySetupState, ClaudeSetupState, ClaudeStatusRequest, CodexSetupState, DefaultPatch, EffortLevel, HarnessId, ModelChoice } from '@studio/events';
 import { resetAgentSetupForTesting, useAgentSetupStore } from '../agent-setup/store.js';
 import { effortLevelsFor, type SelectedDefaults } from './derive.js';
 import { pickDefaultModel, redetectForSetup, type SetDefault } from './SettingsSurface.js';
@@ -16,6 +16,10 @@ function installBridge(): { calls: string[]; claudeRequests: ClaudeStatusRequest
     codexStatus: (): Promise<CodexSetupState> => {
       calls.push('codexStatus');
       return Promise.resolve(useAgentSetupStore.getState().codex);
+    },
+    antigravityStatus: (): Promise<AntigravitySetupState> => {
+      calls.push('antigravityStatus');
+      return Promise.resolve(useAgentSetupStore.getState().antigravity);
     },
   };
   Object.defineProperty(globalThis, 'window', { value: { studio }, configurable: true, writable: true });
@@ -63,6 +67,12 @@ describe('redetectForSetup', () => {
     await settle();
     expect(bridge.calls).toEqual(['codexStatus']);
     expect(useAgentSetupStore.getState().touched.codex).toBe(true);
+  });
+
+  it('Set up on Antigravity re-probes the agy ACP binary and auth status', async () => {
+    redetectForSetup('antigravity');
+    await settle();
+    expect(bridge.calls).toEqual(['antigravityStatus']);
   });
 });
 

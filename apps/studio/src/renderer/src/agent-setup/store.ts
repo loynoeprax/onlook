@@ -1,7 +1,9 @@
 import { create } from 'zustand';
 import {
+  IDLE_ANTIGRAVITY_SETUP_STATE,
   IDLE_CLAUDE_SETUP_STATE,
   IDLE_CODEX_SETUP_STATE,
+  type AntigravitySetupState,
   type ClaudeSetupState,
   type ClaudeStatusRequest,
   type CodexSetupState,
@@ -38,6 +40,7 @@ export interface AgentSetupState {
   claude: ClaudeSetupState;
   claudeSettled: ClaudeSetupState | undefined;
   codex: CodexSetupState;
+  antigravity: AntigravitySetupState;
   code: string;
   codexSignInAttempted: boolean;
   touched: Record<SetupHarnessId, boolean>;
@@ -51,6 +54,7 @@ export interface AgentSetupState {
 interface AgentSetupStore extends AgentSetupState {
   applyClaude: (next: ClaudeSetupState, viaTap?: boolean) => void;
   applyCodex: (next: CodexSetupState, viaTap?: boolean) => void;
+  applyAntigravity: (next: AntigravitySetupState, viaTap?: boolean) => void;
   applyLaunchQueue: (queue: LaunchCheckQueue) => void;
   tapClaude: (entryPoint: SetupEntryPoint) => Promise<void>;
   signInClaude: (entryPoint: SetupEntryPoint, browserId?: string) => Promise<void>;
@@ -65,6 +69,8 @@ interface AgentSetupStore extends AgentSetupState {
   signInCodex: (entryPoint?: SetupEntryPoint, browserId?: string) => Promise<void>;
   cancelCodex: () => Promise<void>;
   checkCodex: () => Promise<void>;
+  tapAntigravity: () => Promise<void>;
+  checkAntigravity: (fresh?: boolean) => Promise<void>;
   resetTouched: () => void;
   prime: () => Promise<void>;
 }
@@ -85,6 +91,7 @@ const INITIAL: AgentSetupState = {
   claude: IDLE_CLAUDE_SETUP_STATE,
   claudeSettled: undefined,
   codex: IDLE_CODEX_SETUP_STATE,
+  antigravity: IDLE_ANTIGRAVITY_SETUP_STATE,
   code: '',
   codexSignInAttempted: false,
   touched: { claude: false, codex: false },
@@ -182,6 +189,20 @@ export const useAgentSetupStore = create<AgentSetupStore>()((set, get) => {
       return;
     } finally {
       finish('codex', request);
+    }
+  };
+
+  const detectAntigravity = async (fresh: boolean, viaTap: boolean): Promise<void> => {
+    const fn = (studio() as Partial<ReturnType<typeof studio>>).antigravityStatus;
+    if (typeof fn !== 'function') return;
+    if (fresh) {
+      set((state) => ({ antigravity: { ...state.antigravity, status: 'checking' } }));
+    }
+    try {
+      const next = await fn({ fresh });
+      get().applyAntigravity(next, viaTap);
+    } catch {
+      return;
     }
   };
 
@@ -305,6 +326,21 @@ export const useAgentSetupStore = create<AgentSetupStore>()((set, get) => {
       return installCodex('check');
     },
 
+    applyAntigravity: (next, viaTap = false) => {
+      set(() => ({
+        antigravity: next,
+        ...(viaTap && next.status === 'ready' ? { lastConnected: 'antigravity' as const } : {}),
+      }));
+    },
+
+    tapAntigravity: async () => {
+      await detectAntigravity(true, true);
+    },
+
+    checkAntigravity: async (fresh = true) => {
+      await detectAntigravity(fresh, false);
+    },
+
     resetTouched: () => {
       invalidate('claude');
       invalidate('codex');
@@ -317,6 +353,7 @@ export const useAgentSetupStore = create<AgentSetupStore>()((set, get) => {
 
     prime: async () => {
       void readLaunchQueue();
+      void detectAntigravity(false, false);
       await Promise.all([detectClaude({}, undefined, false), detectCodex(undefined, false)]);
     },
   };
@@ -330,19 +367,26 @@ export function primeAgentSetup(): Promise<void> {
 }
 
 export function subscribeToAgentSetup(): () => void {
-  const { applyClaude, applyCodex } = useAgentSetupStore.getState();
+  const { applyClaude, applyCodex, applyAntigravity } = useAgentSetupStore.getState();
   const offClaude = studio().onClaudeState((state) => {
     applyClaude(state);
   });
   const offCodex = studio().onCodexState((state) => {
     applyCodex(state);
   });
+  const onAgy = (studio() as Partial<ReturnType<typeof studio>>).onAntigravityState;
+  const offAntigravity = typeof onAgy === 'function'
+    ? onAgy((state) => {
+        applyAntigravity(state);
+      })
+    : () => {};
   const offLaunchQueue = studio().onLaunchChecksState((queue) => {
     useAgentSetupStore.getState().applyLaunchQueue(queue);
   });
   return () => {
     offClaude();
     offCodex();
+    offAntigravity();
     offLaunchQueue();
   };
 }

@@ -1,6 +1,18 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'bun:test';
+import { antigravityCommandsFor } from '@studio/events';
 import { agyCandidates, resolveAgyBin } from './index.js';
-import { agyModeFor, effortLevelsFromAcp, parseAcpModels, type AcpSessionNewResult } from './session.js';
+import {
+  agyModeFor,
+  effortLevelsFromAcp,
+  isAntigravityAuthFailure,
+  isAntigravityMissingFailure,
+  localAcpMcpServers,
+  parseAcpModels,
+  type AcpSessionNewResult,
+} from './session.js';
 
 const SAMPLE_SESSION_NEW: AcpSessionNewResult = {
   sessionId: 'sess-123',
@@ -82,5 +94,64 @@ describe('Antigravity ACP helpers', () => {
       findOnPath: () => undefined,
       exists: (path) => path === '/Applications/Antigravity.app/Contents/Resources/app/bin/agy',
     })).toBe('/Applications/Antigravity.app/Contents/Resources/app/bin/agy');
+  });
+
+  it('injects local SeaOtter canvas MCP server via HTTP Bearer first and falls back to stdio or empty', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'seaotter-acp-mcp-'));
+    try {
+      const httpFile = join(dir, 'mcp-http.json');
+      writeFileSync(
+        httpFile,
+        JSON.stringify({
+          url: 'http://127.0.0.1:47820/mcp',
+          token: 'tok-secret-123',
+          stdio: { command: '/usr/local/bin/node', args: ['/test-home/mcp-bridge.mjs'] },
+        }),
+      );
+      expect(localAcpMcpServers(httpFile)).toEqual([
+        {
+          type: 'http',
+          name: 'onlook',
+          url: 'http://127.0.0.1:47820/mcp',
+          headers: [{ name: 'Authorization', value: 'Bearer tok-secret-123' }],
+        },
+      ]);
+
+      const stdioFile = join(dir, 'mcp-stdio.json');
+      writeFileSync(
+        stdioFile,
+        JSON.stringify({
+          stdio: { command: '/usr/local/bin/node', args: ['/test-home/mcp-bridge.mjs'] },
+        }),
+      );
+      expect(localAcpMcpServers(stdioFile)).toEqual([
+        {
+          name: 'onlook',
+          command: '/usr/local/bin/node',
+          args: ['/test-home/mcp-bridge.mjs'],
+          env: [],
+        },
+      ]);
+
+      const corruptFile = join(dir, 'mcp-corrupt.json');
+      writeFileSync(corruptFile, '{not-valid-json');
+      expect(localAcpMcpServers(corruptFile)).toEqual([]);
+      expect(localAcpMcpServers(join(dir, 'absent.json'))).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('distinguishes missing agy CLI from unauthenticated ACP errors and maps OS install commands', () => {
+    expect(isAntigravityAuthFailure('Authentication required (-32000)')).toBe(true);
+    expect(isAntigravityAuthFailure('Error: user is not logged in')).toBe(true);
+    expect(isAntigravityAuthFailure('connection reset')).toBe(false);
+
+    expect(isAntigravityMissingFailure('could not start agy: spawn agy ENOENT')).toBe(true);
+    expect(isAntigravityMissingFailure('Authentication required (-32000)')).toBe(false);
+
+    expect(antigravityCommandsFor('darwin').installCommand).toBe('curl -fsSL https://antigravity.google/cli/install.sh | bash');
+    expect(antigravityCommandsFor('win32').installCommand).toBe('irm https://antigravity.google/cli/install.ps1 | iex');
+    expect(antigravityCommandsFor('win32').loginCommand).toBe('agy login');
   });
 });

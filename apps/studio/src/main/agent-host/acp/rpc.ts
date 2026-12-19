@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { isWindows } from '../../env/platform.js';
-import { mergeEnv, userEnvSync } from '../../env/shell-env.js';
+import { mergeEnv, runtimeEnvSync } from '../../env/shell-env.js';
 import { terminateWindowsTree, windowsLaunch } from '../../env/windows.js';
 
 /**
@@ -62,7 +62,7 @@ export class StdioRpc {
     private readonly handlers: RpcHandlers = {},
   ) {
     this.deadlineMs = options.deadlineMs ?? 30_000;
-    const env = mergeEnv(options.env ?? userEnvSync() ?? process.env);
+    const env = mergeEnv(options.env ?? runtimeEnvSync());
     const launch = windowsLaunch(command, [...args], env);
     this.child = spawn(launch.bin, launch.args, {
       ...(options.cwd === undefined ? {} : { cwd: options.cwd }),

@@ -18,6 +18,21 @@ export function codexPlatformTag(
   return undefined;
 }
 
+export function codexTargetTriple(
+  platformTag: string | undefined = codexPlatformTag(),
+): string | undefined {
+  switch (platformTag) {
+    case 'darwin-arm64':
+      return 'aarch64-apple-darwin';
+    case 'darwin-x64':
+      return 'x86_64-apple-darwin';
+    case 'win32-x64':
+      return 'x86_64-pc-windows-msvc';
+    default:
+      return undefined;
+  }
+}
+
 /** Outside the workspace root: a beta reset wipes projects and would re-download 111MB. `app.getPath('cache')` throws. */
 export function machineCodexCacheRoot(): string {
   if (isWindows()) return join(windowsLocalAppData() ?? join(homedir(), 'AppData', 'Local'), 'onlook-studio', 'Cache');

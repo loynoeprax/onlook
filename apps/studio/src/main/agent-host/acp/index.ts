@@ -1,16 +1,29 @@
 import { statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, win32 } from 'node:path';
-import type { AgentConnection } from '@studio/events';
+import {
+  antigravityCommandsFor,
+  IPC_EMIT,
+  IPC_INVOKE,
+  type AgentConnection,
+  type AntigravitySetupState,
+} from '@studio/events';
 import { devSwitches } from '../../env/dev-switches.js';
 import { pathExecutable } from '../../env/executable.js';
 import { executableName, hostPlatform, isMac, isWindows } from '../../env/platform.js';
 import { mergeEnv, runtimeEnvSync, userEnv, type Env } from '../../env/shell-env.js';
 import { withCurrentWindowsPath } from '../../env/windows-path.js';
+import { handle } from '../../ipc/bridge.js';
 import { log } from '../../log/index.js';
+import { broadcastToRenderers } from '../../tabs/broadcast.js';
 import type { AgentBackend } from '../backend.js';
 import { StdioRpc } from './rpc.js';
-import { AcpSession, type AcpSessionOptions } from './session.js';
+import {
+  AcpSession,
+  isAntigravityAuthFailure,
+  isAntigravityMissingFailure,
+  type AcpSessionOptions,
+} from './session.js';
 
 const logger = log('agent-host');
 
@@ -103,26 +116,45 @@ export function agyBin(env?: Env): string | undefined {
   return resolveAgyBin({ env: mergeEnv(env ?? runtimeEnvSync()) });
 }
 
-export async function probeAcpConnection(timeoutMs = 15_000): Promise<AgentConnection> {
+export async function probeAcpConnection(timeoutMs = 15_000, cwd: string = homedir()): Promise<AgentConnection> {
   const base = await userEnv();
   const env = isWindows() ? await withCurrentWindowsPath(base) : base;
   const bin = agyBin(env);
   if (bin === undefined) return { status: 'cli_missing', harness: 'antigravity', detail: 'agy CLI not found' };
 
-  const peer = new StdioRpc(bin, ['acp', '--stdio'], { env, deadlineMs: timeoutMs });
+  const stderrLines: string[] = [];
+  const peer = new StdioRpc(
+    bin,
+    ['acp', '--stdio'],
+    { cwd, env, deadlineMs: timeoutMs },
+    {
+      onStderr: (text) => {
+        if (stderrLines.length < 16) stderrLines.push(text.slice(0, 500));
+      },
+    },
+  );
   try {
     const result = (await peer.request('initialize', {
       protocolVersion: 1,
       clientCapabilities: {},
-      clientInfo: { name: 'onlook-studio', version: '1.0.0' },
+      clientInfo: { name: 'seaotter', version: '2.0.0' },
     })) as { agentInfo?: { name?: string; version?: string } };
+    // Verify authentication via session/new: an unauthenticated agy CLI answers initialize
+    // and only rejects session/new with JSON-RPC -32000 Authentication required.
+    await peer.request('session/new', { cwd, mcpServers: [] });
     logger.info('antigravity acp reachable', { name: result.agentInfo?.name, version: result.agentInfo?.version });
     return { status: 'ok', harness: 'antigravity' };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
+    const combined = [message, ...stderrLines].join('\n');
     logger.warn('antigravity acp unavailable', { error: message });
+    const status = isAntigravityMissingFailure(combined)
+      ? 'cli_missing'
+      : isAntigravityAuthFailure(combined)
+        ? 'unauthenticated'
+        : 'error';
     return {
-      status: message.includes('could not start') ? 'cli_missing' : 'error',
+      status,
       harness: 'antigravity',
       detail: message,
     };
@@ -131,7 +163,83 @@ export async function probeAcpConnection(timeoutMs = 15_000): Promise<AgentConne
   }
 }
 
+let heldAntigravitySetup: AntigravitySetupState = {
+  status: 'idle',
+  ...antigravityCommandsFor(hostPlatform()),
+};
+let inFlightAntigravityCheck: Promise<AntigravitySetupState> | null = null;
+
+function publishAntigravitySetup(
+  next: AntigravitySetupState,
+  onState?: (state: AntigravitySetupState) => void,
+): AntigravitySetupState {
+  heldAntigravitySetup = next;
+  onState?.(next);
+  broadcastToRenderers(IPC_EMIT.antigravityState, next);
+  return next;
+}
+
+export function antigravitySetupState(): AntigravitySetupState {
+  return heldAntigravitySetup;
+}
+
+export async function checkAntigravitySetup(
+  opts: { fresh?: boolean } = {},
+  onState?: (state: AntigravitySetupState) => void,
+): Promise<AntigravitySetupState> {
+  if (!opts.fresh && heldAntigravitySetup.status !== 'idle' && heldAntigravitySetup.status !== 'checking') {
+    return heldAntigravitySetup;
+  }
+  if (inFlightAntigravityCheck !== null) return inFlightAntigravityCheck;
+
+  const commands = antigravityCommandsFor(hostPlatform());
+  publishAntigravitySetup({ status: 'checking', ...commands }, onState);
+
+  inFlightAntigravityCheck = probeAcpConnection()
+    .then((verdict): AntigravitySetupState => {
+      const status =
+        verdict.status === 'ok'
+          ? 'ready'
+          : verdict.status === 'cli_missing'
+            ? 'cli_missing'
+            : verdict.status === 'unauthenticated'
+              ? 'unauthenticated'
+              : 'error';
+      return publishAntigravitySetup(
+        {
+          status,
+          ...(verdict.detail === undefined ? {} : { detail: verdict.detail }),
+          ...commands,
+        },
+        onState,
+      );
+    })
+    .catch((error: unknown): AntigravitySetupState =>
+      publishAntigravitySetup(
+        {
+          status: 'error',
+          detail: error instanceof Error ? error.message : String(error),
+          ...commands,
+        },
+        onState,
+      ),
+    )
+    .finally(() => {
+      inFlightAntigravityCheck = null;
+    });
+
+  return inFlightAntigravityCheck;
+}
+
+export function registerAntigravityHost(opts: { onState?: (state: AntigravitySetupState) => void } = {}): void {
+  handle(IPC_INVOKE.antigravityStatus, (_event, req) => checkAntigravitySetup(req ?? {}, opts.onState));
+}
+
 export function createAcpSession(options: Omit<AcpSessionOptions, 'bin'>): AgentBackend {
   const bin = agyBin();
-  return new AcpSession({ ...options, bin: bin ?? executableName('agy') });
+  return new AcpSession({
+    ...options,
+    bin: bin ?? executableName('agy'),
+    resolveBin: (env) => agyBin(env),
+  });
 }

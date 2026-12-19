@@ -128,7 +128,7 @@ import type { CaptureViewAnswer, CaptureViewRequest } from './capture-view.js';
 import type { OutsideAgentFollowChange, OutsideAgentGestureEvent, OutsideAgentPresenceEvent, OutsideAgentViewAnswer, OutsideAgentViewRequest } from './outside-agent.js';
 import type { CodexSetupState } from './codex.js';
 import type { ClaudeSetupState, ClaudeStatusRequest, SetupEntryPoint } from './claude-setup.js';
-import type { LaunchCheckQueue } from './models.js';
+import type { AntigravitySetupState, LaunchCheckQueue } from './models.js';
 import type { UpdateState } from './update.js';
 import type {
   BranchSwitchRequest,
@@ -284,6 +284,7 @@ export const CHANNELS = {
     codexInstall: { name: 'codex:install', from: TAB, request: none, response: of<{ accepted: boolean }>(), tab: 'codexInstall' },
     codexSignIn: { name: 'codex:signIn', from: TAB, request: optionalOrNull<{ entryPoint?: SetupEntryPoint; browserId?: string }>(), response: of<{ accepted: boolean }>(), tab: 'codexSignIn' },
     codexSignInCancel: { name: 'codex:signInCancel', from: TAB, request: none, response: of<void>(), tab: 'codexSignInCancel' },
+    antigravityStatus: { name: 'antigravity:status', from: TAB, request: optional<{ fresh?: boolean }>(), response: of<AntigravitySetupState>(), tab: 'antigravityStatus' },
     launchChecksStatus: { name: 'launchChecks:status', from: TAB, request: none, response: of<LaunchCheckQueue>(), tab: 'launchChecksStatus' },
     claudeStatus: { name: 'claude:status', from: TAB, request: optional<ClaudeStatusRequest>(), response: of<ClaudeSetupState>(), tab: 'claudeStatus' },
     claudeSignIn: { name: 'claude:signIn', from: TAB, request: one<{ entryPoint: SetupEntryPoint; browserId?: string }>(), response: of<{ accepted: boolean }>(), tab: 'claudeSignIn' },
@@ -521,6 +522,7 @@ export const CHANNELS = {
     updateState: { name: 'update:state', payload: of<UpdateState>(), tab: 'onUpdateState', chrome: 'onUpdateState' },
     codexState: { name: 'codex:state', payload: of<CodexSetupState>(), tab: 'onCodexState' },
     claudeState: { name: 'claude:state', payload: of<ClaudeSetupState>(), tab: 'onClaudeState' },
+    antigravityState: { name: 'antigravity:state', payload: of<AntigravitySetupState>(), tab: 'onAntigravityState' },
     launchChecksState: { name: 'launchChecks:state', payload: of<LaunchCheckQueue>(), tab: 'onLaunchChecksState' },
     authChanged: { name: 'auth:changed', payload: of<StudioIdentity>(), tab: 'onAuthChanged' },
     /** A clone stopped under the account that replaced the one which pressed Clone: nothing the picker asked for carries that answer (ONL-3389). */

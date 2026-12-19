@@ -72,25 +72,39 @@ function readDescriptor(path: string, installRoot: string): LayoutDescriptor | n
   }
 }
 
-export function resolveCodex(root: string): ResolvedCodex | null {
+function defaultExpectedTarget(): string | undefined {
+  if (process.platform === 'darwin') {
+    if (process.arch === 'arm64') return 'aarch64-apple-darwin';
+    if (process.arch === 'x64') return 'x86_64-apple-darwin';
+  }
+  return undefined;
+}
+
+export function resolveCodex(root: string, expectedTarget?: string): ResolvedCodex | null {
   if (isExecutableFile(root)) return { bin: root, descriptor: null, via: 'explicit-binary' };
+
+  const requiredTarget = expectedTarget !== undefined ? expectedTarget : defaultExpectedTarget();
 
   const direct = join(root, 'codex-package.json');
   if (existsSync(direct)) {
     const descriptor = readDescriptor(direct, root);
     if (descriptor === null) return null;
+    if (requiredTarget !== undefined && descriptor.target !== requiredTarget) return null;
     return { bin: join(root, descriptor.entrypoint), descriptor, via: 'descriptor' };
   }
 
   const vendor = join(root, 'vendor');
   if (existsSync(vendor)) {
     for (const entry of readdirSafe(vendor)) {
+      if (requiredTarget !== undefined && entry !== requiredTarget) continue;
       const candidate = join(vendor, entry, 'codex-package.json');
       if (!existsSync(candidate)) continue;
       const descriptor = readDescriptor(candidate, root);
       if (descriptor === null) return null;
+      if (requiredTarget !== undefined && descriptor.target !== requiredTarget) continue;
       return { bin: join(vendor, entry, descriptor.entrypoint), descriptor, via: 'descriptor' };
     }
+    if (requiredTarget !== undefined) return null;
   }
 
   const flat = join(root, executableName('codex'));

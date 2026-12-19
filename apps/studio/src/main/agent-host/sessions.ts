@@ -9,7 +9,7 @@ import { wslClaudeSessionExists } from './wsl.js';
 import { pinClaudeConfigDirForHost } from '../claude/config-dir.js';
 import { defineDomain } from '../state/store.js';
 import type { SessionHarness } from './backend.js';
-import { harnessFor, harnessStoredAs } from './harness.js';
+import { harnessFor, harnessStoredAs, STORED_HARNESSES } from './harness.js';
 
 export type { SessionHarness };
 
@@ -137,8 +137,9 @@ export function sessionUpdatedAt(cwd: string, harness: SessionHarness): string |
 
 export function forgetProjectSessions(cwd: string): void {
   removedProjects.add(canonicalPath(cwd));
-  forgetSession(cwd, 'claude');
-  forgetSession(cwd, 'appserver');
+  for (const harness of STORED_HARNESSES) {
+    forgetSession(cwd, harness);
+  }
 }
 
 export function storedClaudeSession(cwd: string): string | undefined {

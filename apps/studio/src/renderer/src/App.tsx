@@ -70,7 +70,8 @@ export function App({
   const mode = useCanvasStore((state) => state.mode);
   const isInteract = mode === 'interact';
   const isExportOpen = useExportPanel((state) => state.isOpen);
-  const inPlaceChat = useFlag('in-place-chat');
+  const inPlaceChatFlag = useFlag('in-place-chat');
+  const inPlaceChat = inPlaceChatFlag || import.meta.env.RENDERER_VITE_ONLOOK_CLOUD === 'false';
   const isChatOff = useWorkspaceStore((state) => projectChatOff(state.workspace, inPlaceChat));
   const workspacePath = useWorkspaceStore((state) => state.workspace?.workspacePath);
   const activeStage = useWorkbenchStore((state) => state.profile?.stage ?? 'design');

@@ -139,3 +139,37 @@ export const NO_LAUNCH_CHECK_QUEUED: LaunchCheckQueue = { claude: false, codex: 
 export function isHarnessId(value: unknown): value is HarnessId {
   return HARNESS_IDS.some((id) => id === value);
 }
+
+export type AntigravitySetupStatus = 'idle' | 'checking' | 'ready' | 'cli_missing' | 'unauthenticated' | 'error';
+
+export interface AntigravitySetupState {
+  status: AntigravitySetupStatus;
+  detail?: string;
+  platform: 'darwin' | 'win32' | 'linux';
+  installCommand: string;
+  loginCommand: string;
+}
+
+export function antigravityCommandsFor(platform: string): {
+  platform: 'darwin' | 'win32' | 'linux';
+  installCommand: string;
+  loginCommand: string;
+} {
+  if (platform === 'win32') {
+    return {
+      platform: 'win32',
+      installCommand: 'irm https://antigravity.google/cli/install.ps1 | iex',
+      loginCommand: 'agy login',
+    };
+  }
+  return {
+    platform: platform === 'darwin' ? 'darwin' : 'linux',
+    installCommand: 'curl -fsSL https://antigravity.google/cli/install.sh | bash',
+    loginCommand: 'agy login',
+  };
+}
+
+export const IDLE_ANTIGRAVITY_SETUP_STATE: AntigravitySetupState = {
+  status: 'idle',
+  ...antigravityCommandsFor('darwin'),
+};

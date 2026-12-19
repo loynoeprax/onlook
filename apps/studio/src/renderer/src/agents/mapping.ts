@@ -4,6 +4,7 @@ import {
   CLAUDE_CUSTOM_ENDPOINT_PLAN,
   CODEX_API_KEY_PLAN,
   claudeDetailNeedsSignIn,
+  type AntigravitySetupState,
   type ClaudeSetupDetail,
   type ClaudeSetupState,
   type ClaudeSetupStatus,
@@ -348,15 +349,21 @@ export function isCodexConnected(state: CodexSetupState): boolean {
   return state.status === 'ready';
 }
 
+export function isAntigravityConnected(state?: Pick<AntigravitySetupState, 'status'>): boolean {
+  return state?.status === 'ready';
+}
+
 export interface SetupFacts {
   claude: ClaudeSetupState;
   claudeSettled?: ClaudeSetupState | undefined;
   codex: CodexSetupState;
+  antigravity?: AntigravitySetupState;
   codexSignInAttempted?: boolean;
   touched: Record<SetupHarnessId, boolean>;
 }
 
-export function isConnected(facts: Pick<SetupFacts, 'claude' | 'codex'>, harness: HarnessId): boolean {
+export function isConnected(facts: Pick<SetupFacts, 'claude' | 'codex' | 'antigravity'>, harness: HarnessId): boolean {
+  if (harness === 'antigravity') return isAntigravityConnected(facts.antigravity);
   return harness === 'claude' ? isClaudeConnected(facts.claude) : isCodexConnected(facts.codex);
 }
 

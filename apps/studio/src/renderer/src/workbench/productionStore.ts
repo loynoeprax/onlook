@@ -1,5 +1,10 @@
 import { create } from 'zustand';
 import type { HarnessId, SessionState, ToolCallView, TouchedFileView } from '@studio/events';
+import { useWorkbenchStore } from './store.js';
+
+let lastCompletedWriteCount = 0;
+let lastStreamingState = false;
+let diffRefreshTimer: ReturnType<typeof setTimeout> | undefined;
 
 export interface ProductionState {
   workspacePath?: string;
@@ -81,4 +86,19 @@ export function syncSessionToProductionStore(
     },
     true,
   );
+
+  if (workspacePath) {
+    const completedWrites = toolCalls.filter(
+      (call) => (call.kind === 'edit' || call.kind === 'delete' || call.kind === 'move' || call.kind === 'execute') && call.status === 'completed',
+    ).length;
+    const turnJustEnded = lastStreamingState && !state.isStreaming;
+    if (completedWrites !== lastCompletedWriteCount || turnJustEnded) {
+      lastCompletedWriteCount = completedWrites;
+      clearTimeout(diffRefreshTimer);
+      diffRefreshTimer = setTimeout(() => {
+        void useWorkbenchStore.getState().refreshDiff(workspacePath);
+      }, 450);
+    }
+    lastStreamingState = state.isStreaming;
+  }
 }

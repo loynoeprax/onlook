@@ -353,6 +353,7 @@ export interface CreateGithubRepoRequest {
   parentDir?: string;
   scaffold?: 'web-starter' | 'empty';
   openInStudio?: boolean;
+  localOnly?: boolean;
 }
 
 export type CreateGithubRepoResult =

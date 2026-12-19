@@ -16,6 +16,7 @@ import {
   type CodeSnapshot,
   EMPTY_COMPOSER_DRAFT,
   GIT_PILL_SHIPPED_DEFAULTS,
+  IDLE_ANTIGRAVITY_SETUP_STATE,
   IDLE_CLAUDE_SETUP_STATE,
   IDLE_CODEX_SETUP_STATE,
   IDLE_UPDATE_STATE,
@@ -277,6 +278,7 @@ const answers: Omit<StudioBridge, Inert> & Partial<Pick<StudioBridge, Inert>> = 
   codexInstall: async () => ({ accepted: false }),
   codexSignIn: async () => ({ accepted: false }),
   codexSignInCancel: async () => {},
+  antigravityStatus: async () => IDLE_ANTIGRAVITY_SETUP_STATE,
 
   launchChecksStatus: async () => NO_LAUNCH_CHECK_QUEUED,
   claudeStatus: async () => IDLE_CLAUDE_SETUP_STATE,

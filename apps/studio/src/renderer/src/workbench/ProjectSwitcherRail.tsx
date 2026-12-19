@@ -357,6 +357,9 @@ export function ProjectsDrawerPanel(): React.JSX.Element {
                             return (
                               <div key={task.id} style={{ display: 'flex', gap: 4, padding: '2px 0' }}>
                                 <input
+                                  ref={(el) => {
+                                    if (el && document.activeElement !== el) el.focus();
+                                  }}
                                   className="wb-input"
                                   style={{ height: 24, fontSize: 11.5, padding: '0 7px' }}
                                   value={editingTitle}

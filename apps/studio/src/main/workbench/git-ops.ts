@@ -891,12 +891,14 @@ export async function createGithubRepository(
     : join(homedir(), 'Projects');
   const localPath = join(parentDir, repoName);
 
-  const authCheck = await runGh(['auth', 'status'], homedir(), 15_000);
-  if (!authCheck.ok) {
-    return {
-      ok: false,
-      error: 'GitHub CLI (gh) is not authenticated. Run "gh auth login" in a terminal and try again.',
-    };
+  if (!request.localOnly) {
+    const authCheck = await runGh(['auth', 'status'], homedir(), 15_000);
+    if (!authCheck.ok) {
+      return {
+        ok: false,
+        error: 'GitHub CLI (gh) is not authenticated. Run "gh auth login" in a terminal and try again.',
+      };
+    }
   }
 
   if (existsSync(localPath)) {
@@ -912,7 +914,7 @@ export async function createGithubRepository(
   mkdirSync(localPath, { recursive: true });
   writeFileSync(
     join(localPath, 'README.md'),
-    `# ${repoName}\n\n${description || 'Created with Onlook Studio.'}\n`,
+    `# ${repoName}\n\n${description || 'Created with SeaOtter.'}\n`,
     'utf8',
   );
   writeFileSync(join(localPath, '.gitignore'), 'node_modules/\ndist/\n.DS_Store\n*.log\n', 'utf8');
@@ -943,37 +945,51 @@ export async function createGithubRepository(
     return { ok: false, error: `Failed to stage starter files: ${addRes.stderr}` };
   }
 
-  const commitRes = await runGit(localPath, ['commit', '-m', `chore: initialize ${repoName}`]);
+  let commitRes = await runGit(localPath, ['commit', '-m', `chore: initialize ${repoName}`]);
+  if (!commitRes.ok) {
+    commitRes = await runGit(localPath, [
+      '-c',
+      'user.name=SeaOtter',
+      '-c',
+      'user.email=studio@seaotter.local',
+      'commit',
+      '-m',
+      `chore: initialize ${repoName}`,
+    ]);
+  }
   if (!commitRes.ok) {
     return { ok: false, error: `Failed to create initial commit: ${commitRes.stderr}` };
   }
 
-  const ghArgs = [
-    'repo',
-    'create',
-    repoName,
-    visibility === 'private' ? '--private' : '--public',
-    '--source',
-    localPath,
-    '--remote',
-    'origin',
-    '--push',
-  ];
-  if (description) {
-    ghArgs.push('--description', description);
-  }
+  let repoUrl = localPath;
+  if (!request.localOnly) {
+    const ghArgs = [
+      'repo',
+      'create',
+      repoName,
+      visibility === 'private' ? '--private' : '--public',
+      '--source',
+      localPath,
+      '--remote',
+      'origin',
+      '--push',
+    ];
+    if (description) {
+      ghArgs.push('--description', description);
+    }
 
-  const created = await runGh(ghArgs, localPath, 60_000);
-  if (!created.ok) {
-    return {
-      ok: false,
-      error: `GitHub repository creation failed: ${created.stderr || created.stdout || 'check gh permissions and repository availability'}`,
-    };
-  }
+    const created = await runGh(ghArgs, localPath, 60_000);
+    if (!created.ok) {
+      return {
+        ok: false,
+        error: `GitHub repository creation failed: ${created.stderr || created.stdout || 'check gh permissions and repository availability'}`,
+      };
+    }
 
-  const remoteRes = await runGit(localPath, ['remote', 'get-url', 'origin']);
-  const stdoutUrl = created.stdout.match(/https:\/\/github\.com\/[^\s]+/i)?.[0];
-  const repoUrl = (remoteRes.ok && remoteRes.stdout) ? remoteRes.stdout.replace(/\.git$/i, '') : (stdoutUrl ?? `https://github.com/${repoName}`);
+    const remoteRes = await runGit(localPath, ['remote', 'get-url', 'origin']);
+    const stdoutUrl = created.stdout.match(/https:\/\/github\.com\/[^\s]+/i)?.[0];
+    repoUrl = (remoteRes.ok && remoteRes.stdout) ? remoteRes.stdout.replace(/\.git$/i, '') : (stdoutUrl ?? `https://github.com/${repoName}`);
+  }
 
   const imported = await importCustomRepository({
     source: 'local',
@@ -985,7 +1001,7 @@ export async function createGithubRepository(
     ...(scaffold === 'web-starter' ? { devCommand: 'node server.mjs', verifyCommand: 'npm run typecheck' } : {}),
   });
   if (!imported.ok) {
-    return { ok: false, error: `GitHub repo created at ${repoUrl}, but failed to import into Onlook: ${imported.error}` };
+    return { ok: false, error: `Project created at ${repoUrl}, but failed to import into SeaOtter: ${imported.error}` };
   }
 
   if (request.openInStudio !== false) {

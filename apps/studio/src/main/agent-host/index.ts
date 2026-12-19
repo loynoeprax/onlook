@@ -125,7 +125,7 @@ import { connectorInventoryProperties, connectorMenuProperties, connectorToolPro
 import { knownProject, noteWorkspaceOpened } from '../workspace/index.js';
 import { createTurnCheckpoint } from '../workbench/git-ops.js';
 import { formatSpecContextForTurn } from '../workbench/spec-store.js';
-import { activeTaskScopeFor, getWorkbenchProfile } from '../workbench/store.js';
+import { activeTaskScopeFor, getWorkbenchProfile, hasWorkbenchProfile } from '../workbench/store.js';
 import { renameProjectByAgent } from '../workspace/rename.js';
 import { createProjectTabByAgent } from '../workspace/agent-tab.js';
 import { startHolds } from '../project-setup/start-holds.js';
@@ -1554,7 +1554,7 @@ export class AgentHost {
     // Here, not in `projects:open`: two entries skip that channel (ONL-1913).
     noteWorkspaceOpened(cwd);
 
-    if (isInPlaceWorkspace(workspace) && !flagOn('in-place-chat')) {
+    if (isInPlaceWorkspace(workspace) && !hasWorkbenchProfile(cwd) && !flagOn('in-place-chat')) {
       logger.info('no session in a Project shown in place while in-place-chat is off (ONL-3462)');
       return;
     }
@@ -1710,7 +1710,7 @@ export class AgentHost {
         return renameProjectByAgent(cwd, name);
       },
       onCreateProjectTab: () => createProjectTabByAgent(cwd),
-      onSendFeedback: (args, offered) => sendAgentFeedback(args, { kind: 'onlook-agent', harness: harness === 'appserver' ? 'codex' : 'claude' }, offered),
+      onSendFeedback: (args, offered) => sendAgentFeedback(args, { kind: 'onlook-agent', harness: harnessIdOf(harness) }, offered),
       onSuggestNextTasks: (tasks) => {
         const session = this.sessions.get(cwd);
         if (session === undefined) return;

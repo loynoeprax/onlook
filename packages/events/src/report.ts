@@ -1,3 +1,5 @@
+import type { HarnessId } from './models.js';
+
 export const REPORT_LANES = ['bug', 'feature'] as const;
 
 export type ReportLane = (typeof REPORT_LANES)[number];
@@ -29,7 +31,7 @@ export interface ReportImage {
 /** Who wrote a report an agent sent once the person agreed in its chat, and on what machine. Main fills it in; the agent never does (ONL-3737). */
 export interface AgentReportFacts {
   kind: 'onlook-agent' | 'outside-agent';
-  harness?: 'claude' | 'codex';
+  harness?: HarnessId;
   client?: string;
   app?: string;
   aboutTool?: string;

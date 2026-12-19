@@ -15,6 +15,7 @@ import { handle, off, on } from './ipc/bridge.js';
 import { electronApp, is, optimizer } from '@electron-toolkit/utils';
 import { IPC_EMIT, IPC_INVOKE, IPC_SEND, NO_LAUNCH_CHECK_QUEUED } from '@studio/events';
 import { disposeAgentHost, noteClaudeSetupChanged, noteCodexSetupChanged, registerAgentHost } from './agent-host/index.js';
+import { checkAntigravitySetup, registerAntigravityHost } from './agent-host/acp/index.js';
 import { flushTranscripts, shutdownTranscripts, transcriptPersistenceStatus } from './agent-host/transcript.js';
 import { COMMIT_SHA } from './build-info.js';
 import { buildIdentity, OFFICIAL_BUILD } from './build-kind.js';
@@ -406,8 +407,8 @@ void app.whenReady().then(() => {
 
   // First: the launch and install ids exist before any window, so the logger, the crash marker and every early error carry them (ONL-2343, ONL-2352).
   initLog({ mirror: !app.isPackaged });
-  // Flags before telemetry: activation reads `web-attribution-link` to decide a retained handoff, and an unprimed read answers from the baked default whatever Cloud targets (ONL-3080).
-  primeFlags(flag);
+  // Flags before telemetry: only official cloud builds consult @onlook/cloud-provider's remote flag overrides (signed-out cloud-provider answers false for in-place-chat).
+  primeFlags(OFFICIAL_BUILD ? flag : undefined);
   followFirstSignedInRead(cloudProvider, (change) => announceFlags(change, 'first-sign-in'));
   if (instrumentHash() === undefined && devSwitches.agentHeadless === undefined) {
     const refresh = createFlagRefresh(cloudProvider, (change) => announceFlags(change, 'refresh'));
@@ -494,6 +495,7 @@ void app.whenReady().then(() => {
       noteLaunchChecks();
       if (harness === 'claude') void checkClaudeSetup({ fresh: true, cause: 'boot' });
       else if (harness === 'codex') void checkCodexSetup();
+      else if (harness === 'antigravity') void checkAntigravitySetup({ fresh: true });
     },
   });
   registerReportHandlers();
@@ -533,6 +535,7 @@ void app.whenReady().then(() => {
       noteSetupSettled('claude', state.status);
     },
   });
+  registerAntigravityHost();
   registerTelemetryHandlers();
   registerDevErrorHook();
   // Before the agent host, which writes captures into the image store (ONL-1881).
@@ -566,7 +569,12 @@ void app.whenReady().then(() => {
   registerDraftsHandlers((cwd) => agentHost.prepareSession(cwd));
   // Only probe the actively chosen AI engine; on a fresh SeaOtter launch with no harness chosen yet, spawn zero CLI probes at boot.
   launchAgentChecks = agentLaunchChecks({
-    probe: () => agentHost.probe(),
+    probe: async () => {
+      if (resolvedHarness() === 'antigravity') {
+        await checkAntigravitySetup({ fresh: false });
+      }
+      await agentHost.probe();
+    },
     checkClaude: () => (!OFFICIAL_BUILD && resolvedHarness() !== 'claude' ? Promise.resolve() : checkClaudeSetup({ fresh: true, cause: 'boot' })),
     checkCodex: () => (!OFFICIAL_BUILD && resolvedHarness() !== 'codex' ? Promise.resolve() : checkCodexSetup()),
   }, {

@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import {
   modelSelectionFor,
   type AgentConnection,
@@ -13,9 +15,12 @@ import {
   type TurnTokens,
   type WelcomeProject,
 } from '@studio/events';
+import { isWindows } from '../../env/platform.js';
+import { mergeEnv, runtimeEnvSync, type Env } from '../../env/shell-env.js';
+import { withCurrentWindowsPath } from '../../env/windows-path.js';
 import { readProjectAttachment } from '../../images/store.js';
 import { log as makeLog } from '../../log/index.js';
-import { userEnvSync } from '../../env/shell-env.js';
+import { stateRoot } from '../../state/root.js';
 import type { AgentBackend, BackendState, ModelPick } from '../backend.js';
 import { EventLog } from '../event-log.js';
 import type { TurnSummary } from '../event-log.js';
@@ -44,6 +49,70 @@ export interface AcpSessionOptions {
   readonly permissionMode?: PermissionMode;
   readonly restoredEvents?: readonly StudioEvent[];
   readonly keepRaw?: boolean;
+  readonly env?: Env;
+  readonly resolveBin?: (env: Env) => string | undefined;
+  readonly mcpConnectionFile?: string;
+}
+
+export function isAntigravityAuthFailure(detail: string): boolean {
+  return /-32000|authentication required|not logged in|unauthenticated|login required|sign[\s-]?in required/i.test(detail);
+}
+
+export function isAntigravityMissingFailure(detail: string): boolean {
+  return /could not start|ENOENT|not recognized as an internal or external command/i.test(detail);
+}
+
+/**
+ * Reads SeaOtter's local MCP connection record (`<stateRoot>/mcp.json`) so built-in `agy acp` sessions
+ * automatically gain canvas & workbench MCP tools (`list_frames`, `read_frame`, `capture_frame`, `get_living_spec`, etc.).
+ * Prefers direct HTTP Bearer mode (zero extra Node bridge process) and falls back to `stdio` when only `stdio` is valid.
+ */
+export function localAcpMcpServers(connectionFile: string = join(stateRoot(), 'mcp.json')): Record<string, unknown>[] {
+  try {
+    const raw = readFileSync(connectionFile, 'utf8');
+    const parsed = JSON.parse(raw) as {
+      url?: unknown;
+      token?: unknown;
+      stdio?: { command?: unknown; args?: unknown } | null;
+    } | null;
+    if (!parsed || typeof parsed !== 'object') return [];
+    if (
+      typeof parsed.url === 'string' &&
+      /^https?:\/\//i.test(parsed.url) &&
+      typeof parsed.token === 'string' &&
+      parsed.token.length > 0
+    ) {
+      return [
+        {
+          type: 'http',
+          name: 'onlook',
+          url: parsed.url,
+          headers: [{ name: 'Authorization', value: `Bearer ${parsed.token}` }],
+        },
+      ];
+    }
+    const stdio = parsed.stdio;
+    if (
+      stdio &&
+      typeof stdio === 'object' &&
+      typeof stdio.command === 'string' &&
+      stdio.command.length > 0 &&
+      Array.isArray(stdio.args) &&
+      stdio.args.every((arg) => typeof arg === 'string')
+    ) {
+      return [
+        {
+          name: 'onlook',
+          command: stdio.command,
+          args: stdio.args,
+          env: [],
+        },
+      ];
+    }
+    return [];
+  } catch {
+    return [];
+  }
 }
 
 export interface AcpConfigOption {
@@ -247,26 +316,37 @@ export class AcpSession implements AgentBackend {
   }
 
   private async connect(): Promise<void> {
+    const stderrLines: string[] = [];
     const handlers: RpcHandlers = {
       onNotification: (method, params) => this.onNotification(method, params),
       onRequest: (id, method, params) => this.onRequest(id, method, params),
       onExit: (code) => {
         if (this.closed) return;
+        const stderrSummary = stderrLines.join('\n');
+        const status = isAntigravityAuthFailure(stderrSummary) ? 'unauthenticated' : 'error';
         this.opts.onConnection({
-          status: 'error',
+          status,
           harness: 'antigravity',
           detail: `agy acp exited (${String(code ?? 'signal')})`,
         });
         this.opts.onExited?.();
         this.endTurn('error', 'the Antigravity agent process exited');
       },
-      onStderr: (text) => logger.debug('agy acp stderr', { text: text.slice(0, 500) }),
+      onStderr: (text) => {
+        if (stderrLines.length < 16) stderrLines.push(text.slice(0, 500));
+        logger.debug('agy acp stderr', { text: text.slice(0, 500) });
+      },
     };
 
+    const baseEnv = mergeEnv(this.opts.env ?? runtimeEnvSync());
+    const env = isWindows() ? await withCurrentWindowsPath(baseEnv) : baseEnv;
+    if (this.closed) return;
+    const bin = this.opts.resolveBin?.(env) ?? this.opts.bin;
+
     const peer = new StdioRpc(
-      this.opts.bin,
+      bin,
       ['acp', '--stdio'],
-      { cwd: this.cwd, env: userEnvSync() ?? process.env, deadlineMs: 120_000 },
+      { cwd: this.cwd, env, deadlineMs: 120_000 },
       handlers,
     );
     this.peer = peer;
@@ -278,10 +358,21 @@ export class AcpSession implements AgentBackend {
           fs: { readTextFile: false, writeTextFile: false },
           terminal: false,
         },
-        clientInfo: { name: 'onlook-studio', version: '1.0.0' },
+        clientInfo: { name: 'seaotter', version: '2.0.0' },
       });
 
-      const created = (await peer.request('session/new', { cwd: this.cwd, mcpServers: [] })) as AcpSessionNewResult;
+      const mcpServers = localAcpMcpServers(this.opts.mcpConnectionFile);
+      let created: AcpSessionNewResult;
+      try {
+        created = (await peer.request('session/new', { cwd: this.cwd, mcpServers })) as AcpSessionNewResult;
+      } catch (sessionErr) {
+        const errMsg = sessionErr instanceof Error ? sessionErr.message : String(sessionErr);
+        if (mcpServers.length === 0 || isAntigravityAuthFailure(errMsg) || peer.isClosed) {
+          throw sessionErr;
+        }
+        logger.warn('agy acp rejected mcpServers payload; retrying session/new without MCP servers', { error: errMsg });
+        created = (await peer.request('session/new', { cwd: this.cwd, mcpServers: [] })) as AcpSessionNewResult;
+      }
       if (this.closed) return;
       this.sessionId = created.sessionId;
       const advertised = parseAcpModels(created);
@@ -324,10 +415,17 @@ export class AcpSession implements AgentBackend {
       this.publishState();
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
+      const combined = [message, ...stderrLines].join('\n');
       logger.warn('agy acp did not connect', { error: message });
-      const missing = message.includes('could not start');
-      this.log.push({ type: 'session.error', message, code: missing ? 'cli_missing' : 'unknown' });
-      this.opts.onConnection({ status: missing ? 'cli_missing' : 'error', harness: 'antigravity', detail: message });
+      const missing = isAntigravityMissingFailure(combined);
+      const unauth = !missing && isAntigravityAuthFailure(combined);
+      const status = missing ? 'cli_missing' : unauth ? 'unauthenticated' : 'error';
+      this.log.push({
+        type: 'session.error',
+        message,
+        code: missing ? 'cli_missing' : unauth ? 'credential_rejected' : 'unknown',
+      });
+      this.opts.onConnection({ status, harness: 'antigravity', detail: message });
     }
   }
 

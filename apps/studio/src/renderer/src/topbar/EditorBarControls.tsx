@@ -59,7 +59,8 @@ export function EditorBarSlot({
   const harness = useSettingsStore((state) => state.harness);
   const isSwitching = useWorkspaceStore(sessionCovered);
   const isInPlace = useIsInPlace();
-  const inPlaceChat = useFlag('in-place-chat');
+  const inPlaceChatFlag = useFlag('in-place-chat');
+  const inPlaceChat = inPlaceChatFlag || import.meta.env.RENDERER_VITE_ONLOOK_CLOUD === 'false';
   const isChatOff = useWorkspaceStore((state) => projectChatOff(state.workspace, inPlaceChat));
   const canSubmit = useAgentStore(pillCanSubmit);
   const isTurnRunning = useAgentStore((state) => state.isStreaming);
