@@ -1480,6 +1480,12 @@ html[data-theme='light'] .wb-textarea {
   height: 32px;
 }
 
+.wb-select {
+  padding-top: 0;
+  padding-bottom: 0;
+  line-height: normal;
+}
+
 .wb-mono {
   font-family: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
   font-variant-numeric: tabular-nums;
