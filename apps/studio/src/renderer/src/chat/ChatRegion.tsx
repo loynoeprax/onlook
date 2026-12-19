@@ -43,7 +43,7 @@ import { parseChatCreateRepoCommand } from '../workbench/chatRepoCommand.js';
 import { syncSessionToProductionStore } from '../workbench/productionStore.js';
 import { useWorkbenchStore } from '../workbench/store.js';
 import { refreshProjects } from '../projects/store.js';
-import { openCreated } from '../workspace/session.js';
+import { landProject, openCreated } from '../workspace/session.js';
 import { ChatPanelFrame } from './ChatPanelFrame.js';
 import { NewChatDialog } from './NewChatDialog.js';
 import { TouchedFilesCard } from './TouchedFilesCard.js';
@@ -1364,7 +1364,10 @@ export function ChatRegion({
               setRepoCommandStatus({ type: 'warning', message: `Creating GitHub repo "${createRepoReq.name}"…` });
               onSubmitting?.();
               try {
-                const res = await studio().workbenchCreateGithubRepo(createRepoReq);
+                const res = await studio().workbenchCreateGithubRepo({
+                  ...createRepoReq,
+                  openInStudio: false,
+                });
                 if (!res.ok) {
                   setRepoCommandStatus({ type: 'error', message: res.error });
                   showToast({ body: res.error, type: 'error' });
@@ -1373,7 +1376,10 @@ export function ChatRegion({
                 setRepoCommandStatus(undefined);
                 showToast({ body: `Created ${res.repoUrl} and opened on branch main.`, type: 'info' });
                 await refreshProjects();
-                await openCreated(res.workspace);
+                const opened = await openCreated(res.workspace);
+                if (opened.kind === 'ready') {
+                  await landProject(opened.workspace);
+                }
               } catch (error) {
                 const msg = error instanceof Error ? error.message : 'Failed to create GitHub repository';
                 setRepoCommandStatus({ type: 'error', message: msg });

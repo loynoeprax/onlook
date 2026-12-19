@@ -90,8 +90,18 @@ export function Root(): React.JSX.Element {
   const openAssigned = useCallback(async (workspacePath: string, background = false): Promise<void> => {
     const next = await prepareAssigned(workspacePath, background);
     if (next === 'stale') return;
-    /* The scaffold has no exit: an unopenable assignment would leave dead rails forever (ONL-2318). Only off the scaffold: an assignment must not land over a gate this view already committed. */
-    setScreen((current) => (current.kind === 'parked' ? (next === 'failed' ? { kind: 'projects' } : next) : current));
+    /* The scaffold has no exit: an unopenable assignment would leave dead rails forever (ONL-2318). Only off the scaffold (or an empty direct-workbench shell): an assignment must not land over a gate this view already committed. */
+    setScreen((current) => {
+      const isEmptyDirectEditor =
+        isDirectWorkbench
+        && current.kind === 'editor'
+        && !current.restored
+        && useWorkspaceStore.getState().workspace === null;
+      if (current.kind === 'parked' || isEmptyDirectEditor) {
+        return next === 'failed' ? (isDirectWorkbench ? { kind: 'editor' } : { kind: 'projects' }) : next;
+      }
+      return current;
+    });
   }, [prepareAssigned]);
 
   /** Stable, or the editor's memoized bar slots re-fill on every render (`topbar/slots.ts`). */
@@ -210,7 +220,7 @@ export function Root(): React.JSX.Element {
         await settingsReady;
         if (!isActive) return;
         if (!onboardingState.hasOnboarded) {
-          if (isDirectWorkbench) {
+          if (isDirectWorkbench && BIRTH_PURPOSE !== 'parked') {
             void studio()
               .onboardingComplete('harness' in onboardingState && onboardingState.harness ? { harness: onboardingState.harness } : {})
               .catch(ignoreRefusal('onboarding', 'complete'));
@@ -251,7 +261,7 @@ export function Root(): React.JSX.Element {
             return;
           }
         }
-        if (isDirectWorkbench) {
+        if (isDirectWorkbench && BIRTH_PURPOSE !== 'parked') {
           const candidates = useProjectsStore
             .getState()
             .workspaces.filter((ws) => !ws.archived)

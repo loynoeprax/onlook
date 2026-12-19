@@ -26,7 +26,7 @@ import { LogoMenu } from '../rail/LogoMenu.js';
 import { RailFoot } from '../rail/RailFoot.js';
 import { useProjectsStore } from '../projects/store.js';
 import { useWorkspaceStore } from '../workspace/store.js';
-import { openProject } from '../workspace/session.js';
+import { landProject, openProject } from '../workspace/session.js';
 import { useCanvasStore } from '../canvas/store.js';
 import { useWorkbenchStore, type WorkbenchLeftTab } from './store.js';
 import { readStudioTheme, toggleStudioTheme, type StudioThemeMode } from './theme.js';
@@ -230,7 +230,11 @@ export function ProjectsDrawerPanel(): React.JSX.Element {
   const handleSelectProject = (workspacePath: string): void => {
     if (workspacePath === activePath) return;
     setAddingTask(false);
-    void openProject(workspacePath);
+    void openProject(workspacePath).then((opened) => {
+      if (opened.kind === 'ready') {
+        void landProject(opened.workspace);
+      }
+    });
   };
 
   const handleCommitNewTask = async (): Promise<void> => {

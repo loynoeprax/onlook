@@ -3,7 +3,7 @@ import type { DesignWritePolicy, RepoInspectResultOk, WorkspaceCreated } from '@
 import { Dialog } from '../overlay/Dialog.js';
 import { studio } from '../bridge.js';
 import { startBlankCreate } from '../create/store.js';
-import { openCreated } from '../workspace/session.js';
+import { landProject, openCreated } from '../workspace/session.js';
 import { refreshProjects } from '../projects/store.js';
 import { useWorkbenchStore } from './store.js';
 import './workbench.css';
@@ -87,8 +87,11 @@ export function RepoImportModal({
     if (tab === 'blank') {
       closeImportModal();
       startBlankCreate('projects', (workspace: WorkspaceCreated) => {
-        void openCreated(workspace).then((opened) => {
-          if (opened.kind === 'ready') onImported?.(opened.workspace);
+        void openCreated(workspace).then(async (opened) => {
+          if (opened.kind === 'ready') {
+            onImported?.(opened.workspace);
+            await landProject(opened.workspace);
+          }
         });
       });
       return;
@@ -109,7 +112,7 @@ export function RepoImportModal({
           ...(newRepoDescription.trim() ? { description: newRepoDescription.trim() } : {}),
           ...(cloneDir.trim() ? { parentDir: cloneDir.trim() } : {}),
           scaffold: newRepoScaffold,
-          openInStudio: true,
+          openInStudio: false,
         });
         if (!res.ok) {
           setInspectError(res.error);
@@ -120,7 +123,10 @@ export function RepoImportModal({
         await refreshProjects();
         closeImportModal();
         const opened = await openCreated(res.workspace);
-        if (opened.kind === 'ready') onImported?.(opened.workspace);
+        if (opened.kind === 'ready') {
+          onImported?.(opened.workspace);
+          await landProject(opened.workspace);
+        }
       } catch (error) {
         setInspectError(error instanceof Error ? error.message : 'Failed to create GitHub repository');
       } finally {
@@ -151,7 +157,10 @@ export function RepoImportModal({
       await refreshProjects();
       closeImportModal();
       const opened = await openCreated(res.workspace);
-      if (opened.kind === 'ready') onImported?.(opened.workspace);
+      if (opened.kind === 'ready') {
+        onImported?.(opened.workspace);
+        await landProject(opened.workspace);
+      }
     } catch (error) {
       setInspectError(error instanceof Error ? error.message : 'Failed to import repository');
     } finally {
@@ -237,7 +246,7 @@ export function RepoImportModal({
             <div className="wb-card">
               <div style={{ fontWeight: 600 }}>Create Blank Interactive Demo</div>
               <div style={{ color: 'var(--color-text-secondary)', lineHeight: 1.55 }}>
-                Initialize a standalone React + Vite sandbox with a live dev server on the Onlook canvas without touching any existing repository.
+                Initialize a standalone React + Vite sandbox with a live dev server on the SeaOtter canvas without touching any existing repository.
               </div>
             </div>
           ) : tab === 'new-github' ? (
@@ -304,7 +313,7 @@ export function RepoImportModal({
 
               <div className="wb-card" style={{ padding: '10px 12px' }}>
                 <div style={{ fontSize: 11.5, color: 'var(--color-text-secondary)', lineHeight: 1.5 }}>
-                  Creates the remote repository via your authenticated <span className="wb-mono">gh</span> CLI, initializes branch <span className="wb-mono">main</span>, pushes the initial commit, and opens it directly in Onlook. You can also type <span className="wb-mono">/new-repo name</span> in Project Chat.
+                  Creates the remote repository via your authenticated <span className="wb-mono">gh</span> CLI, initializes branch <span className="wb-mono">main</span>, pushes the initial commit, and opens it directly in SeaOtter. You can also type <span className="wb-mono">/new-repo name</span> in Project Chat.
                 </div>
               </div>
             </>

@@ -4,7 +4,7 @@ import type { GitBranchInfo } from '@studio/events';
 import { GlyphBranch, GlyphTips } from '../icons/glyphs.js';
 import { toggleTips } from '../tips/store.js';
 import { studio } from '../bridge.js';
-import { openCreated } from '../workspace/session.js';
+import { landProject, openCreated } from '../workspace/session.js';
 import { refreshProjects } from '../projects/store.js';
 import { useWorkspaceStore } from '../workspace/store.js';
 import { useWorkbenchStore } from './store.js';
@@ -128,7 +128,7 @@ export function ComposerMoreMenu(): React.JSX.Element {
         visibility: repoVisibility,
         ...(repoDescription.trim() ? { description: repoDescription.trim() } : {}),
         scaffold: 'web-starter',
-        openInStudio: true,
+        openInStudio: false,
       });
       if (!res.ok) {
         setRepoError(res.error);
@@ -139,7 +139,10 @@ export function ComposerMoreMenu(): React.JSX.Element {
       setNewRepoExpanded(false);
       setOpen(false);
       await refreshProjects();
-      await openCreated(res.workspace);
+      const opened = await openCreated(res.workspace);
+      if (opened.kind === 'ready') {
+        await landProject(opened.workspace);
+      }
     } catch (error) {
       setRepoError(error instanceof Error ? error.message : 'Failed to create GitHub repository');
     } finally {
