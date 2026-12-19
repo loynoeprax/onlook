@@ -84,7 +84,7 @@ export const useWorkbenchStore = create<WorkbenchStoreState>()((set, get) => ({
       task.id === current.activeTaskId ? { ...task, stage, updatedAt: now } : task,
     );
     const optimistic: ProjectWorkbenchProfile = { ...current, stage, tasks };
-    set({ profile: optimistic });
+    set(stage === 'preview' ? { profile: optimistic, projectsRailOpen: false } : { profile: optimistic });
     try {
       const saved = await studio().workbenchSaveProfile(optimistic);
       set({ profile: saved });

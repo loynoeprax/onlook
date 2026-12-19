@@ -409,7 +409,7 @@ function WindowEnd({ appMenu, hasRule }: { appMenu: ReactNode; hasRule: boolean 
 
 export function TopBarView({
   tabs, activeTabId, onSelectTab, onCloseTab, onNewTab, onNewDraft, canReopen = false, onReopenTab, onRenameTab, onReloadTab, onPreviewTab, onPreviewMenu,
-  onReorderTab, canCreate, isHome, isCreatingDraft = false, isWindowFocused = true, isChordHintHeld = false, canGoBack = false, canGoForward = false, onBack = () => {}, onForward = () => {}, windowControls = 'leading', slots, onFolder, onToggleRail, onGitAction, onGitPick, onSelectStage, onToggleProjectsRail, onOpenSettings, themeMode = 'light', onToggleTheme, update,
+  onReorderTab, canCreate, isHome, isCreatingDraft = false, isWindowFocused = true, isChordHintHeld = false, canGoBack = false, canGoForward = false, onBack = () => {}, onForward = () => {}, windowControls = 'leading', slots, onFolder, onToggleRail, onGitAction, onGitPick, onSelectStage, update,
   appMenu = null,
 }: TopBarProps & { update: ReactNode; appMenu?: ReactNode }): React.JSX.Element {
   const [isTabDragging, setIsTabDragging] = useState(false);
@@ -443,17 +443,7 @@ export function TopBarView({
           {windowControls === 'leading' ? <Stack aria-hidden="true" style={{ position: 'relative', width: CONTROLS_W, height: CONTROLS_H, flex: '0 0 auto' }}>
             {isWindowFocused ? null : <InactiveLights />}
           </Stack> : null}
-          {slots.workbench !== undefined ? (
-            <HStack align="center" style={{ gap: 6, flex: '0 0 auto' }}>
-              <BandIconButton
-                icon={slots.workbench.projectsRailOpen ? RailLeftOpenIcon : RailLeftClosedIcon}
-                label={slots.workbench.projectsRailOpen ? 'Collapse sidebar' : 'Expand sidebar'}
-                testId="topbar-projects-rail"
-                isSelected={slots.workbench.projectsRailOpen === true}
-                onPress={() => onToggleProjectsRail?.()}
-              />
-            </HStack>
-          ) : slots.showFolder === undefined ? null : <HStack align="center" style={{ gap: ICON_GAP, flex: '0 0 auto' }}>
+          {slots.workbench !== undefined ? null : slots.showFolder === undefined ? null : <HStack align="center" style={{ gap: ICON_GAP, flex: '0 0 auto' }}>
             <BandIconButton
               icon={ProjectsIcon}
               label={t('topbar.folder')}
@@ -538,40 +528,7 @@ export function TopBarView({
             Diff Guard
           </button>
         )}
-        {slots.workbench !== undefined && (
-          <button
-            type="button"
-            className="region-no-drag wb-top-pill"
-            data-testid="topbar-ai-pill"
-            onClick={() => onOpenSettings?.('ai')}
-            title="Configure AI engines, models & MCP"
-          >
-            <span className="wb-stage-dot" style={{ background: '#059669' }} />
-            <span className="wb-mono">{slots.workbench.aiLabel}</span>
-          </button>
-        )}
-        {onToggleTheme !== undefined && (
-          <button
-            type="button"
-            className="region-no-drag wb-top-pill"
-            data-testid="topbar-theme-toggle"
-            onClick={onToggleTheme}
-            title={themeMode === 'light' ? 'Switch to Dark Mode' : 'Switch to Light Mode'}
-            style={{ width: 26, padding: 0, justifyContent: 'center' }}
-          >
-            {themeMode === 'light' ? (
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
-              </svg>
-            ) : (
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <circle cx="12" cy="12" r="4" />
-                <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
-              </svg>
-            )}
-          </button>
-        )}
-        {slots.showFolder === undefined || slots.rails?.hasRight === false ? null : <RailToggle
+        {slots.workbench !== undefined || slots.showFolder === undefined || slots.rails?.hasRight === false ? null : <RailToggle
           side="right"
           isHidden={slots.rails?.right ?? false}
           isInert={isHome || slots.rails === undefined}

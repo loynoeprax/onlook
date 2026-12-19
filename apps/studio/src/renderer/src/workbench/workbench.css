@@ -1,13 +1,13 @@
-/* Unified Single Vertical Activity Rail (48px) + Single Collapsible Side Panel */
+/* Unified Single Vertical Activity Rail (52px) + Single Collapsible Side Panel */
 .wb-activity-rail {
-  width: 48px;
-  flex: 0 0 48px;
+  width: 52px;
+  flex: 0 0 52px;
   height: 100%;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: space-between;
-  padding: 8px 0 12px;
+  padding: 10px 0 12px;
   background-color: var(--studio-ground);
   background-image: linear-gradient(var(--color-background-surface), var(--color-background-surface));
   border-right: var(--border-width, 1px) solid var(--color-border);
@@ -17,9 +17,9 @@
 }
 
 html[data-theme='light'] .wb-activity-rail {
-  background-color: #f9fafb;
+  background-color: #fafafa;
   background-image: none;
-  border-right: 1px solid #e4e4e7;
+  border-right: 1px solid #ececee;
 }
 
 .wb-activity-top {
@@ -124,9 +124,9 @@ html[data-theme='light'] .wb-activity-btn[data-active='true'] .wb-activity-icon 
   position: relative;
   appearance: none;
   border: 0;
-  width: 34px;
-  height: 34px;
-  border-radius: 8px;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
   background: transparent;
   color: var(--color-text-secondary);
   display: inline-flex;
@@ -146,7 +146,7 @@ html[data-theme='light'] .wb-activity-icon-btn {
 }
 
 html[data-theme='light'] .wb-activity-icon-btn:hover {
-  background: #f4f4f5;
+  background: #f0f0f3;
   color: #18181b;
 }
 
@@ -165,12 +165,12 @@ html[data-theme='light'] .wb-activity-icon-btn[data-active='true'] {
 }
 
 html[data-theme='light'] .wb-activity-icon-btn[data-active='true']:hover {
-  background: #f4f4f5;
+  background: #f0f0f3;
 }
 
 .wb-rail-breathe-dot {
   position: absolute;
-  left: -5px;
+  left: -3px;
   top: 50%;
   transform: translateY(-50%);
   width: 5px;
@@ -178,6 +178,30 @@ html[data-theme='light'] .wb-activity-icon-btn[data-active='true']:hover {
   border-radius: 9999px;
   background: #2563eb;
   animation: wb-blue-breathe 2.2s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.wb-activity-foot-div {
+  width: 18px;
+  height: 1px;
+  background: var(--color-border);
+  margin-bottom: 4px;
+}
+
+.wb-composer-ai-btn {
+  position: relative;
+}
+
+.wb-composer-ai-dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 5.5px;
+  height: 5.5px;
+  border-radius: 9999px;
+  background: #059669;
+  border: 1.5px solid var(--color-background-surface);
+  box-sizing: content-box;
   pointer-events: none;
 }
 

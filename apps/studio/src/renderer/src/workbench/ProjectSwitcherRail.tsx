@@ -1,15 +1,9 @@
 import { Tooltip } from '@astryxdesign/core/Tooltip';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { WorkbenchStage } from '@studio/events';
 import {
-  GlyphArtifact,
-  GlyphChevronLeft,
-  GlyphFiles,
   GlyphFolder,
-  GlyphFolderAdd,
   GlyphPlus,
-  GlyphProjects,
-  GlyphSettings,
   GlyphStageBuild,
   GlyphStageDesign,
   GlyphStagePreview,
@@ -17,6 +11,15 @@ import {
   GlyphStageRequirements,
   GlyphStageTest,
 } from '../icons/glyphs.js';
+import {
+  RailComponentsGlyph,
+  RailLayersGlyph,
+  RailMoonGlyph,
+  RailNewGlyph,
+  RailProjectsGlyph,
+  RailSlidersGlyph,
+  RailSunGlyph,
+} from './RailGlyphs.js';
 import { LogoMenu } from '../rail/LogoMenu.js';
 import { RailFoot } from '../rail/RailFoot.js';
 import { useProjectsStore } from '../projects/store.js';
@@ -24,6 +27,7 @@ import { useWorkspaceStore } from '../workspace/store.js';
 import { openProject } from '../workspace/session.js';
 import { useCanvasStore } from '../canvas/store.js';
 import { useWorkbenchStore, type WorkbenchLeftTab } from './store.js';
+import { readStudioTheme, toggleStudioTheme, type StudioThemeMode } from './theme.js';
 import './workbench.css';
 
 const STAGE_META: Record<WorkbenchStage, { label: string; Glyph: typeof GlyphStageRequirements }> = {
@@ -49,6 +53,24 @@ export function UnifiedActivityRail(): React.JSX.Element {
   const setStage = useWorkbenchStore((s) => s.setStage);
   const activeStage = useWorkbenchStore((s) => s.profile?.stage ?? 'design');
   const isInteract = useCanvasStore((s) => s.mode === 'interact');
+  const [themeMode, setThemeMode] = useState<StudioThemeMode>(() => readStudioTheme());
+
+  useEffect(() => {
+    const sync = (event: Event) => {
+      const custom = event as CustomEvent<StudioThemeMode>;
+      if (custom.detail === 'light' || custom.detail === 'dark') {
+        setThemeMode(custom.detail);
+      } else {
+        setThemeMode(readStudioTheme());
+      }
+    };
+    window.addEventListener('seaotter-theme-change', sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      window.removeEventListener('seaotter-theme-change', sync);
+      window.removeEventListener('storage', sync);
+    };
+  }, []);
 
   const handleTabClick = (tab: WorkbenchLeftTab): void => {
     if (tab === 'files' || tab === 'samples') {
@@ -87,7 +109,7 @@ export function UnifiedActivityRail(): React.JSX.Element {
             {isDrawerOpen && leftNavTab === 'projects' && (
               <span className="wb-rail-breathe-dot" aria-hidden="true" />
             )}
-            <GlyphProjects mode="raw" size={18} color="inherit" />
+            <RailProjectsGlyph size={18} />
           </button>
         </Tooltip>
 
@@ -103,7 +125,7 @@ export function UnifiedActivityRail(): React.JSX.Element {
             {isDrawerOpen && leftNavTab === 'files' && activeStage === 'design' && (
               <span className="wb-rail-breathe-dot" aria-hidden="true" />
             )}
-            <GlyphFiles mode="raw" size={18} color="inherit" />
+            <RailLayersGlyph size={18} />
           </button>
         </Tooltip>
 
@@ -119,7 +141,7 @@ export function UnifiedActivityRail(): React.JSX.Element {
             {isDrawerOpen && leftNavTab === 'samples' && activeStage === 'design' && (
               <span className="wb-rail-breathe-dot" aria-hidden="true" />
             )}
-            <GlyphArtifact mode="raw" size={18} color="inherit" />
+            <RailComponentsGlyph size={18} />
           </button>
         </Tooltip>
 
@@ -133,22 +155,33 @@ export function UnifiedActivityRail(): React.JSX.Element {
             onClick={openImportModal}
             aria-label="Import Repository or New Project"
           >
-            <GlyphFolderAdd mode="raw" size={18} color="inherit" />
+            <RailNewGlyph size={18} />
           </button>
         </Tooltip>
       </div>
 
       <div className="wb-activity-foot">
-        <Tooltip content="AI & Project Settings" placement="end">
+        <div className="wb-activity-foot-div" aria-hidden="true" />
+        <Tooltip content={themeMode === 'light' ? 'Switch to Dark Mode' : 'Switch to Light Mode'} placement="end">
+          <button
+            type="button"
+            className="wb-activity-icon-btn"
+            data-testid="wb-rail-theme-toggle"
+            onClick={() => setThemeMode(toggleStudioTheme())}
+            aria-label={themeMode === 'light' ? 'Switch to Dark Mode' : 'Switch to Light Mode'}
+          >
+            {themeMode === 'light' ? <RailMoonGlyph size={17} /> : <RailSunGlyph size={17} />}
+          </button>
+        </Tooltip>
+        <Tooltip content="Workspace & Project Settings" placement="end">
           <button
             type="button"
             className="wb-activity-icon-btn"
             data-testid="wb-open-settings-btn"
-            onClick={() => openSettingsModal('ai')}
-            aria-label="AI & Project Settings"
+            onClick={() => openSettingsModal('project')}
+            aria-label="Workspace & Project Settings"
           >
-            <GlyphSettings mode="raw" size={18} color="inherit" />
-            <span className="wb-activity-dot" aria-hidden="true" />
+            <RailSlidersGlyph size={17} />
           </button>
         </Tooltip>
         {!isInteract && <RailFoot />}
@@ -161,7 +194,6 @@ export function UnifiedActivityRail(): React.JSX.Element {
  * Projects & Tasks content panel rendered inside the single collapsible left drawer.
  */
 export function ProjectsDrawerPanel(): React.JSX.Element {
-  const toggleProjectsRail = useWorkbenchStore((s) => s.toggleProjectsRail);
   const openImportModal = useWorkbenchStore((s) => s.openImportModal);
   const profile = useWorkbenchStore((s) => s.profile);
   const selectTask = useWorkbenchStore((s) => s.selectTask);
@@ -210,30 +242,17 @@ export function ProjectsDrawerPanel(): React.JSX.Element {
     <div className="wb-drawer-panel" data-testid="workbench-projects-rail">
       <div className="wb-rail-head">
         <span className="wb-rail-title">Projects</span>
-        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
-          <Tooltip content="Import Repository or New Project" placement="below">
-            <button
-              type="button"
-              className="wb-icon-btn"
-              data-testid="wb-open-import-btn"
-              onClick={openImportModal}
-              aria-label="Import Repository or New Project"
-            >
-              <GlyphPlus mode="raw" size={15} color="inherit" />
-            </button>
-          </Tooltip>
-          <Tooltip content="Collapse panel" placement="below">
-            <button
-              type="button"
-              className="wb-icon-btn"
-              data-testid="wb-collapse-rail-btn"
-              onClick={toggleProjectsRail}
-              aria-label="Collapse panel"
-            >
-              <GlyphChevronLeft mode="raw" size={15} color="inherit" />
-            </button>
-          </Tooltip>
-        </div>
+        <Tooltip content="Import Repository or New Project" placement="below">
+          <button
+            type="button"
+            className="wb-icon-btn"
+            data-testid="wb-open-import-btn"
+            onClick={openImportModal}
+            aria-label="Import Repository or New Project"
+          >
+            <GlyphPlus mode="raw" size={15} color="inherit" />
+          </button>
+        </Tooltip>
       </div>
 
       <div className="wb-rail-body">

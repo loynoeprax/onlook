@@ -40,6 +40,8 @@ import { ElementChips } from './ElementChips.js';
 import { FrameChips } from './FrameChips.js';
 import type { ArtifactAttachment, MessageAction, MessageActionRole, PromptAttachment, PromptRecallNextAction } from '@studio/events';
 import { ComposerBranchControl } from '../workbench/ComposerBranchControl.js';
+import { RailAiGlyph } from '../workbench/RailGlyphs.js';
+import { useWorkbenchStore } from '../workbench/store.js';
 import { ChatTipsDrawer } from '../workbench/ChatTipsDrawer.js';
 import { toggleTips, useTipsStore } from '../tips/store.js';
 import { ChatPanelFrame } from './ChatPanelFrame.js';
@@ -805,6 +807,18 @@ export function ChatRegion(): React.JSX.Element {
             <GlyphTips mode="raw" size={16} color="inherit" />
           </button>
           {workspace !== null && <ComposerBranchControl />}
+          <Tooltip content="AI Engine & MCP Settings" placement="above">
+            <button
+              type="button"
+              className="wb-composer-icon-btn wb-composer-ai-btn"
+              data-testid="wb-composer-ai-btn"
+              onClick={() => useWorkbenchStore.getState().openSettingsModal('ai')}
+              aria-label="AI Engine & MCP Settings"
+            >
+              <RailAiGlyph size={15} />
+              <span className="wb-composer-ai-dot" aria-hidden="true" />
+            </button>
+          </Tooltip>
         </HStack>
       ),
       sendIcon: <Icon icon={SendArrowIcon} />,
