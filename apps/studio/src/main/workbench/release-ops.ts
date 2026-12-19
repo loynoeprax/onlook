@@ -272,27 +272,35 @@ export async function createReleaseTag(request: ReleaseTagRequest): Promise<Rele
   return { ok: true, tag: validated.tag, pushed: false };
 }
 
+function killChildTree(child: ChildProcess): void {
+  if (process.platform !== 'win32' && child.pid) {
+    try {
+      process.kill(-child.pid, 'SIGTERM');
+      return;
+    } catch {
+      // Fall back to direct child kill if not a process group leader.
+    }
+  }
+  try {
+    child.kill('SIGTERM');
+  } catch {
+    // Already exited.
+  }
+}
+
 export function stopDeployLogStream(workspacePath: string): boolean {
   const key = resolve(workspacePath);
   const child = runningDeployStreams.get(key);
   if (!child) return false;
   runningDeployStreams.delete(key);
-  try {
-    child.kill('SIGTERM');
-    return true;
-  } catch {
-    return false;
-  }
+  killChildTree(child);
+  return true;
 }
 
 export function stopAllDeployLogs(): void {
   for (const [key, child] of runningDeployStreams.entries()) {
     runningDeployStreams.delete(key);
-    try {
-      child.kill('SIGTERM');
-    } catch {
-      // Already exited.
-    }
+    killChildTree(child);
   }
 }
 
@@ -482,6 +490,7 @@ export function startDeployLogStream(
       cwd: workspacePath,
       env: userEnvSync() ?? process.env,
       shell: true,
+      detached: process.platform !== 'win32',
       stdio: ['ignore', 'pipe', 'pipe'],
     });
   }
@@ -502,11 +511,7 @@ export function startDeployLogStream(
   });
 
   const timeoutTimer = setTimeout(() => {
-    try {
-      child.kill('SIGTERM');
-    } catch {
-      // Ignore.
-    }
+    killChildTree(child);
     finish(124, '\n[Log stream timed out after 180s]\n');
   }, 180_000);
 

@@ -19,8 +19,8 @@ export function RepoImportModal({
   const closeImportModal = useWorkbenchStore((s) => s.closeImportModal);
 
   const [tab, setTab] = useState<ImportSourceTab>('local');
-  const [pathOrUrl, setPathOrUrl] = useState('/home/desktop/platform');
-  const [cloneDir, setCloneDir] = useState('/home/desktop/Projects');
+  const [pathOrUrl, setPathOrUrl] = useState('');
+  const [cloneDir, setCloneDir] = useState('~/Projects');
   const [inspecting, setInspecting] = useState(false);
   const [inspected, setInspected] = useState<RepoInspectResultOk | null>(null);
   const [inspectError, setInspectError] = useState<string | null>(null);
@@ -30,7 +30,7 @@ export function RepoImportModal({
   const [displayName, setDisplayName] = useState('');
   const [devCommand, setDevCommand] = useState('');
   const [verifyCommand, setVerifyCommand] = useState('pnpm tsc --noEmit');
-  const [designSpecPath, setDesignSpecPath] = useState('/home/desktop/platform/.stitch/DESIGN.md');
+  const [designSpecPath, setDesignSpecPath] = useState('');
   const [policy, setPolicy] = useState<DesignWritePolicy>('sandbox');
   const [newRepoName, setNewRepoName] = useState('');
   const [newRepoVisibility, setNewRepoVisibility] = useState<'public' | 'private'>('public');
@@ -306,7 +306,7 @@ export function RepoImportModal({
                     className="wb-input wb-mono"
                     value={pathOrUrl}
                     onChange={(e) => setPathOrUrl(e.target.value)}
-                    placeholder={tab === 'local' ? '/home/desktop/platform/plugins/paperclip-pim' : 'https://github.com/loynoeprax/onlook.git'}
+                    placeholder={tab === 'local' ? '~/Projects/my-app' : 'https://github.com/owner/repo.git'}
                   />
                   {tab === 'local' && (
                     <button type="button" className="wb-btn-secondary" onClick={() => void handleBrowseFolder()}>
@@ -415,7 +415,7 @@ export function RepoImportModal({
                   className="wb-input wb-mono"
                   value={designSpecPath}
                   onChange={(e) => setDesignSpecPath(e.target.value)}
-                  placeholder="/home/desktop/platform/.stitch/DESIGN.md"
+                  placeholder="DESIGN.md or .stitch/DESIGN.md (optional)"
                 />
               </div>
             </>

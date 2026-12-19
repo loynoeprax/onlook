@@ -189,7 +189,9 @@ export function ComposerMoreMenu(): React.JSX.Element {
               <GlyphTips mode="raw" size={15} color="inherit" />
             </span>
             <span className="wb-composer-more-label">Prompt Templates</span>
-            <span className="wb-composer-more-meta wb-mono">Ctrl+/</span>
+            <span className="wb-composer-more-meta wb-mono">
+              {typeof navigator !== 'undefined' && /mac/i.test(navigator.platform) ? '⌘/' : 'Ctrl+/'}
+            </span>
           </button>
 
           <button

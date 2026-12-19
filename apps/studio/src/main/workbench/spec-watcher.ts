@@ -9,10 +9,14 @@ interface WorkspaceWatchEntry {
   mode: 'specs' | 'onlook' | 'root';
   watchers: Map<string, FSWatcher>;
   timers: Map<string, ReturnType<typeof setTimeout>>;
+  retryCount: number;
+  retryTimer: ReturnType<typeof setTimeout> | null;
   listener: SpecChangeListener;
 }
 
 const DEBOUNCE_MS = 160;
+const MAX_WATCH_RETRIES = 3;
+const RETRY_BASE_MS = 500;
 const entries = new Map<string, WorkspaceWatchEntry>();
 let defaultListener: SpecChangeListener = () => {};
 
@@ -36,10 +40,29 @@ function closeWatchers(entry: WorkspaceWatchEntry): void {
 }
 
 function clearTimers(entry: WorkspaceWatchEntry): void {
+  if (entry.retryTimer) {
+    clearTimeout(entry.retryTimer);
+    entry.retryTimer = null;
+  }
   for (const timer of entry.timers.values()) {
     clearTimeout(timer);
   }
   entry.timers.clear();
+}
+
+function scheduleReconfigure(entry: WorkspaceWatchEntry): void {
+  const key = resolve(entry.workspacePath);
+  if (!entries.has(key)) return;
+  closeWatchers(entry);
+  if (entry.retryCount >= MAX_WATCH_RETRIES) return;
+  entry.retryCount += 1;
+  const delayMs = RETRY_BASE_MS * 4 ** (entry.retryCount - 1);
+  if (entry.retryTimer) clearTimeout(entry.retryTimer);
+  entry.retryTimer = setTimeout(() => {
+    entry.retryTimer = null;
+    if (!entries.has(key)) return;
+    configureWatchers(entry);
+  }, delayMs);
 }
 
 function scheduleEmit(entry: WorkspaceWatchEntry, taskId?: string): void {
@@ -113,9 +136,10 @@ function configureWatchers(entry: WorkspaceWatchEntry): void {
         scheduleEmit(entry, name && !name.includes('.') ? name : undefined);
       });
       specsWatcher.on('error', () => {
-        configureWatchers(entry);
+        scheduleReconfigure(entry);
       });
       entry.watchers.set(specsDir, specsWatcher);
+      entry.retryCount = 0;
     } catch {
       return;
     }
@@ -134,9 +158,10 @@ function configureWatchers(entry: WorkspaceWatchEntry): void {
         }
       });
       onlookWatcher.on('error', () => {
-        configureWatchers(entry);
+        scheduleReconfigure(entry);
       });
       entry.watchers.set(onlookDir, onlookWatcher);
+      entry.retryCount = 0;
     } catch {
       return;
     }
@@ -178,6 +203,8 @@ export function ensureSpecWatcher(workspacePath: string, onChange?: SpecChangeLi
     mode: 'root',
     watchers: new Map(),
     timers: new Map(),
+    retryCount: 0,
+    retryTimer: null,
     listener: onChange ?? ((event) => defaultListener(event)),
   };
   entries.set(key, entry);

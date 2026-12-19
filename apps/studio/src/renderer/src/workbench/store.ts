@@ -49,6 +49,8 @@ interface WorkbenchStoreState {
   clearError: () => void;
 }
 
+let loadProjectSeq = 0;
+
 export const useWorkbenchStore = create<WorkbenchStoreState>()((set, get) => ({
   profile: null,
   projectsRailOpen: true,
@@ -64,6 +66,7 @@ export const useWorkbenchStore = create<WorkbenchStoreState>()((set, get) => ({
   lastError: null,
 
   loadForProject: async (workspacePath) => {
+    const seq = ++loadProjectSeq;
     set({ isLoading: true, lastError: null });
     try {
       const [profile, checkpoints, diffReport] = await Promise.all([
@@ -71,8 +74,10 @@ export const useWorkbenchStore = create<WorkbenchStoreState>()((set, get) => ({
         studio().workbenchListCheckpoints({ workspacePath }),
         studio().workbenchAnalyzeDiff({ workspacePath }),
       ]);
+      if (seq !== loadProjectSeq) return;
       set({ profile, checkpoints, diffReport, isLoading: false, verifyResult: null });
     } catch (error) {
+      if (seq !== loadProjectSeq) return;
       set({
         isLoading: false,
         lastError: error instanceof Error ? error.message : 'Failed to load workbench profile',

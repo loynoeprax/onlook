@@ -44,7 +44,7 @@ function detectProjectRunner(workspacePath: string): { runner: TestFrameworkKind
       devDependencies?: Record<string, string>;
     };
     const scripts = raw.scripts ?? {};
-    const deps = { ...(raw.dependencies ?? {}), ...(raw.devDependencies ?? {}) };
+    const deps = { ...raw.dependencies, ...raw.devDependencies };
     const testScript = scripts.test ?? '';
     const hasRealTestScript = Boolean(testScript.trim()) && !/no test specified/i.test(testScript);
     if ('@playwright/test' in deps || 'playwright' in deps || /\bplaywright\b/i.test(testScript)) {
@@ -341,27 +341,35 @@ function safeRelativeFile(workspacePath: string, rel: string): string | null {
   return rel.replace(/\\/g, '/');
 }
 
+function killChildTree(child: ChildProcess): void {
+  if (process.platform !== 'win32' && child.pid) {
+    try {
+      process.kill(-child.pid, 'SIGTERM');
+      return;
+    } catch {
+      // Fall back to direct child kill if not a process group leader.
+    }
+  }
+  try {
+    child.kill('SIGTERM');
+  } catch {
+    // Already exited.
+  }
+}
+
 export function stopWorkspaceTest(workspacePath: string): boolean {
   const key = resolve(workspacePath);
   const child = runningTests.get(key);
   if (!child) return false;
   runningTests.delete(key);
-  try {
-    child.kill('SIGTERM');
-    return true;
-  } catch {
-    return false;
-  }
+  killChildTree(child);
+  return true;
 }
 
 export function stopAllTests(): void {
   for (const [key, child] of runningTests.entries()) {
     runningTests.delete(key);
-    try {
-      child.kill('SIGTERM');
-    } catch {
-      // Already exited.
-    }
+    killChildTree(child);
   }
 }
 
@@ -511,17 +519,14 @@ export async function runWorkspaceTestStream(request: TestRunRequest): Promise<V
       cwd: workspacePath,
       env: userEnvSync() ?? process.env,
       shell: true,
+      detached: process.platform !== 'win32',
       stdio: ['ignore', 'pipe', 'pipe'],
     });
 
     runningTests.set(key, child);
 
     const timeoutTimer = setTimeout(() => {
-      try {
-        child.kill('SIGTERM');
-      } catch {
-        // Ignore kill error.
-      }
+      killChildTree(child);
       finish(124, '\n[Timed out after 90s]');
     }, 90_000);
 

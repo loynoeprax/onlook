@@ -14,6 +14,7 @@ import {
 } from '@xyflow/react';
 import ELK from 'elkjs/lib/elk.bundled.js';
 import type { SpecEntity, SpecEntityField, SpecGraphEdge, SpecGraphNode } from '@studio/events';
+import './workbench.css';
 
 const elk = new ELK();
 

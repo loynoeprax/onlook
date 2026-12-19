@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, test } from 'bun:test';
-import { analyzeWorkspaceDiff, createTurnCheckpoint, revertTurnCheckpoint } from './git-ops.js';
+import { analyzeWorkspaceDiff, createTurnCheckpoint, revertTurnCheckpoint, validateGitBranchName } from './git-ops.js';
 
 function makeTempGitRepo(): string {
   const dir = mkdtempSync(join(tmpdir(), 'onlook-wb-guard-'));
@@ -57,5 +57,14 @@ describe('workbench code protection guard', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  test('validates branch names and rejects unsafe option/ref patterns', () => {
+    expect(validateGitBranchName('main')).toEqual({ ok: true, branch: 'main' });
+    expect(validateGitBranchName('feat/mac-polish')).toEqual({ ok: true, branch: 'feat/mac-polish' });
+    expect(validateGitBranchName('--orphan').ok).toBe(false);
+    expect(validateGitBranchName('feat..bad').ok).toBe(false);
+    expect(validateGitBranchName('bad branch').ok).toBe(false);
+    expect(validateGitBranchName('refs.lock').ok).toBe(false);
   });
 });

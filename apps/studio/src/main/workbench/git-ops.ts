@@ -2,7 +2,7 @@ import { exec, execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, join, resolve } from 'node:path';
+import { basename, join, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
 import type {
   BranchSwitchRequest,
@@ -58,7 +58,7 @@ const PROTECTED_PATTERNS: readonly RegExp[] = [
 
 function isSpecArtifactPath(filePath: string): boolean {
   const normalized = filePath.replace(/\\/g, '/');
-  return /^\.onlook\/specs\//.test(normalized);
+  return normalized.startsWith('.onlook/specs/');
 }
 
 function isProtectedPath(filePath: string): boolean {
@@ -119,7 +119,6 @@ function detectDesignSpec(dir: string): string | undefined {
   const candidates = [
     join(dir, 'DESIGN.md'),
     join(dir, '.stitch', 'DESIGN.md'),
-    '/home/desktop/platform/.stitch/DESIGN.md',
   ];
   for (const candidate of candidates) {
     if (existsSync(candidate)) return candidate;
@@ -231,12 +230,19 @@ export async function importCustomRepository(request: RepoImportCustomRequest): 
 
   let targetDir: string;
   if (request.source === 'git-url') {
-    const repoName = repoNameFromRemoteUrl(trimmed) ?? (basename(trimmed).replace(/\.git$/i, '') || 'repository');
+    const rawName = (repoNameFromRemoteUrl(trimmed) ?? (basename(trimmed).replace(/\.git$/i, '') || 'repository'))
+      .replace(/[?#].*$/, '')
+      .replace(/[^A-Za-z0-9._-]+/g, '-')
+      .replace(/^\.+/, '');
+    const repoName = rawName && rawName !== '.' && rawName !== '..' ? rawName : 'repository';
     const parentDir = request.cloneDir?.trim()
       ? resolve(request.cloneDir.trim().replace(/^~\//, `${homedir()}/`))
       : join(homedir(), 'Projects');
     mkdirSync(parentDir, { recursive: true });
-    targetDir = join(parentDir, repoName);
+    targetDir = resolve(parentDir, repoName);
+    if (!targetDir.startsWith(`${resolve(parentDir)}${sep}`)) {
+      return { ok: false, error: `Invalid clone target directory derived from URL: ${repoName}` };
+    }
     if (!existsSync(targetDir)) {
       const cloneArgs = ['clone'];
       if (request.branch.trim()) cloneArgs.push('-b', request.branch.trim());
@@ -342,10 +348,31 @@ export async function importCustomRepository(request: RepoImportCustomRequest): 
   return { ok: true, workspace: existing ?? workspace, profile };
 }
 
+export function validateGitBranchName(
+  raw: string,
+): { ok: true; branch: string } | { ok: false; error: string } {
+  const branch = raw.trim();
+  if (!branch) return { ok: false, error: 'Branch name cannot be empty.' };
+  if (branch.startsWith('-') || branch.startsWith('/') || branch.endsWith('/') || branch.endsWith('.')) {
+    return { ok: false, error: 'Invalid branch name.' };
+  }
+  if (
+    branch.includes('..') ||
+    branch.includes('@{') ||
+    branch.includes('//') ||
+    branch.endsWith('.lock') ||
+    /[\s\x00-\x1f\x7f~^:?*[\\]/.test(branch)
+  ) {
+    return { ok: false, error: 'Branch name contains invalid Git characters.' };
+  }
+  return { ok: true, branch };
+}
+
 export async function switchBranchInRepo(request: BranchSwitchRequest): Promise<BranchSwitchResult> {
   const { workspacePath, branch, createIfMissing } = request;
-  const target = branch.trim();
-  if (!target) return { ok: false, error: 'Branch name cannot be empty.' };
+  const validated = validateGitBranchName(branch);
+  if (!validated.ok) return { ok: false, error: validated.error };
+  const target = validated.branch;
 
   const root = await repoRoot(workspacePath);
   if (!root) return { ok: false, error: 'Current project folder is not a Git repository.' };
@@ -685,10 +712,10 @@ function starterIndexHtml(repoName: string, description: string): string {
 
 const STARTER_SERVER_MJS = `import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
-import { extname, join, normalize } from 'node:path';
+import { extname, normalize, resolve, sep } from 'node:path';
 
 const PORT = Number(process.env.PORT || 5173);
-const ROOT = process.cwd();
+const ROOT = resolve(process.cwd());
 const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -700,9 +727,22 @@ const MIME = {
 };
 
 const server = createServer(async (req, res) => {
-  const urlPath = (req.url || '/').split('?')[0] || '/';
+  const rawPath = (req.url || '/').split('?')[0] || '/';
+  let urlPath = '/';
+  try {
+    urlPath = decodeURIComponent(rawPath);
+  } catch {
+    res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Bad request');
+    return;
+  }
   const rel = urlPath === '/' ? 'index.html' : normalize(urlPath).replace(/^(\\.\\.(\\/|\\\\|$))+/, '').replace(/^\\/+/, '');
-  const fullPath = join(ROOT, rel);
+  const fullPath = resolve(ROOT, rel);
+  if (fullPath !== ROOT && !fullPath.startsWith(ROOT + sep)) {
+    res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Forbidden');
+    return;
+  }
   try {
     const content = await readFile(fullPath);
     res.writeHead(200, { 'Content-Type': MIME[extname(fullPath)] || 'application/octet-stream' });
@@ -714,7 +754,7 @@ const server = createServer(async (req, res) => {
 });
 
 server.listen(PORT, '127.0.0.1', () => {
-  console.log(\`Preview server listening at http://127.0.0.1:\${PORT}\`);
+  process.stdout.write(\`Preview server listening at http://127.0.0.1:\${PORT}\\n\`);
 });
 `;
 

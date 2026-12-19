@@ -108,6 +108,7 @@ export function ReleaseWorkbenchStudio({
   const [streamLog, setStreamLog] = useState('');
   const [streamDone, setStreamDone] = useState<{ ok: boolean; exitCode: number; durationMs: number } | null>(null);
   const logRef = useRef<HTMLDivElement | null>(null);
+  const activeStreamIdRef = useRef<string | null>(null);
   const rerunPollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Assets state
@@ -151,6 +152,7 @@ export function ReleaseWorkbenchStudio({
     return studio().onDeployStream((ev: DeployStreamEvent) => {
       if (ev.workspacePath !== workspacePath) return;
       if (ev.kind === 'start') {
+        activeStreamIdRef.current = ev.streamId;
         setIsStreamingLog(true);
         setStreamLabel(ev.label ?? '');
         setStreamSource(ev.source);
@@ -158,11 +160,13 @@ export function ReleaseWorkbenchStudio({
         setStreamLog('');
         setStreamDone(null);
       } else if (ev.kind === 'chunk' && ev.chunk) {
+        if (activeStreamIdRef.current !== null && ev.streamId !== activeStreamIdRef.current) return;
         setStreamLog((prev) => {
           const next = prev + ev.chunk!;
           return next.length > LOG_CHAR_CAP ? next.slice(-LOG_CHAR_CAP) : next;
         });
       } else if (ev.kind === 'done') {
+        if (activeStreamIdRef.current !== null && ev.streamId !== activeStreamIdRef.current) return;
         setIsStreamingLog(false);
         setStreamDone({
           ok: ev.ok === true,
@@ -338,9 +342,12 @@ export function ReleaseWorkbenchStudio({
       failedOnly,
     });
     if (!res.ok) {
+      activeStreamIdRef.current = null;
       setIsStreamingLog(false);
       setStreamLog(res.error ?? 'Failed to start log stream.');
       setStreamDone({ ok: false, exitCode: 1, durationMs: 0 });
+    } else {
+      activeStreamIdRef.current = res.streamId;
     }
   };
 
@@ -363,9 +370,12 @@ export function ReleaseWorkbenchStudio({
       command: cmd,
     });
     if (!res.ok) {
+      activeStreamIdRef.current = null;
       setIsStreamingLog(false);
       setStreamLog(res.error ?? 'Failed to launch deploy command.');
       setStreamDone({ ok: false, exitCode: 1, durationMs: 0 });
+    } else {
+      activeStreamIdRef.current = res.streamId;
     }
   };
 
@@ -914,6 +924,7 @@ export function ReleaseWorkbenchStudio({
                         className="wb-btn-secondary"
                         style={{ height: 26, fontSize: 11 }}
                         onClick={() => {
+                          activeStreamIdRef.current = null;
                           setStreamLog('');
                           setStreamDone(null);
                           setStreamLabel('');

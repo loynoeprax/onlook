@@ -13,7 +13,6 @@ interface WorkbenchStateDoc {
   checkpoints: Record<string, TurnCheckpoint[]>;
 }
 
-const DEFAULT_DESIGN_SPEC = '/home/desktop/platform/.stitch/DESIGN.md';
 const MAX_CHECKPOINTS_PER_PROJECT = 30;
 
 const domain = defineDomain<WorkbenchStateDoc>({
@@ -35,7 +34,6 @@ function detectDefaultDesignSpec(workspacePath: string): string {
   if (existsSync(localSpec)) return localSpec;
   const stitchSpec = join(workspacePath, '.stitch', 'DESIGN.md');
   if (existsSync(stitchSpec)) return stitchSpec;
-  if (existsSync(DEFAULT_DESIGN_SPEC)) return DEFAULT_DESIGN_SPEC;
   return '';
 }
 
