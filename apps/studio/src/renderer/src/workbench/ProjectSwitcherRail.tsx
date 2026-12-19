@@ -191,7 +191,7 @@ export function ProjectsDrawerPanel(): React.JSX.Element {
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
           <button
             type="button"
-            className="wb-btn-primary"
+            className="wb-btn-secondary"
             style={{ height: 26, padding: '0 9px', fontSize: 11.5 }}
             data-testid="wb-open-import-btn"
             onClick={openImportModal}
@@ -280,7 +280,7 @@ export function ProjectsDrawerPanel(): React.JSX.Element {
                             />
                             <button
                               type="button"
-                              className="wb-btn-primary"
+                              className="wb-btn-secondary"
                               style={{ height: 26, padding: '0 8px', fontSize: 11 }}
                               onClick={() => void handleCommitNewTask()}
                             >

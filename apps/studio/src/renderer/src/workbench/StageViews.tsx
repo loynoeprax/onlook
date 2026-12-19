@@ -207,7 +207,7 @@ function DemandStageView(): React.JSX.Element {
               <option value="desktop">Desktop</option>
               <option value="mobile">Mobile</option>
             </select>
-            <button type="button" className="wb-btn-primary" onClick={() => void handleAddCriterion()}>
+            <button type="button" className="wb-btn-secondary" onClick={() => void handleAddCriterion()}>
               + Add
             </button>
           </div>

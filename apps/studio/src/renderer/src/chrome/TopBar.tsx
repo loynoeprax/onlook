@@ -438,7 +438,7 @@ export function TopBarView({
                       <span
                         className="wb-stage-dot"
                         style={{
-                          background: isActive ? '#60a5fa' : WORKBENCH_STATUS_COLORS[status],
+                          background: isActive ? '#2563eb' : WORKBENCH_STATUS_COLORS[status],
                         }}
                       />
                       <span>{WORKBENCH_STAGE_LABELS[stageKey]}</span>

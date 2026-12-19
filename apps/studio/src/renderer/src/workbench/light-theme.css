@@ -113,6 +113,30 @@
     --radius-element: 6px;
     --radius-container: 10px;
     --radius-page: 12px;
+
+    /* Git status pill & dropdown light palette */
+    --studio-git-neutral-hue: #52525b;
+    --studio-git-neutral-tint: #f4f4f5;
+    --studio-git-primary-ink: #18181b;
+    --studio-git-primary-border: #d4d4d8;
+    --studio-git-primary-fill: #ffffff;
+    --studio-git-error-hue: #be123c;
+    --studio-git-error-tint: #fff1f2;
+    --studio-git-ready-hue: #047857;
+    --studio-git-ready-tint: #ecfdf5;
+    --studio-git-upload-hue: #047857;
+    --studio-git-upload-tint: #ecfdf5;
+    --studio-git-download-hue: #1d4ed8;
+    --studio-git-download-tint: #eff6ff;
+    --studio-git-merged-hue: #6d28d9;
+    --studio-git-merged-tint: #f5f3ff;
+    --studio-git-menu-fill: #ffffff;
+    --studio-git-menu-border: #e4e4e7;
+  }
+
+  html[data-theme='light'] [data-testid='git-status-pill'][data-git-state='local-only'],
+  html[data-theme='light'] [data-testid='git-status-pill'][data-git-state='no-git'] {
+    box-shadow: inset 0 0 0 1px #e4e4e7 !important;
   }
 
   /* 4-Plane Spatial Depth: Elevated side panels floating cleanly over recessed studio canvas */
@@ -122,8 +146,15 @@
   }
 
   html[data-theme='light'] [data-testid='chat-region'] {
+    --color-background-body: #ffffff;
     background: #ffffff;
     box-shadow: -4px 0 20px rgba(24, 24, 27, 0.045), -1px 0 0 rgba(24, 24, 27, 0.04);
+  }
+
+  html[data-theme='light'] .astryx-chat-message-bubble.user {
+    --color-text-primary: #27272a;
+    --color-neutral: #f4f4f5;
+    border: 1px solid #e4e4e7;
   }
 
   html[data-theme='light'] [data-testid='canvas-rail'] {

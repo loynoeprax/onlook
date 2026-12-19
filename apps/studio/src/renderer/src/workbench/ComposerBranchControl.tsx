@@ -73,13 +73,8 @@ export function ComposerBranchControl(): React.JSX.Element | null {
     }
     const rect = triggerRef.current?.getBoundingClientRect();
     if (rect) {
-      const popoverWidth = 264;
-      const clampedRight = Math.min(
-        Math.max(12, window.innerWidth - rect.right),
-        Math.max(12, window.innerWidth - popoverWidth - 12),
-      );
       setAnchorRect({
-        right: clampedRight,
+        right: 12,
         bottom: Math.max(12, window.innerHeight - rect.top + 8),
       });
     }

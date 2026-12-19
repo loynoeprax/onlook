@@ -74,10 +74,12 @@ html[data-theme='light'] .wb-activity-btn:hover {
   width: 32px;
   height: 32px;
   border-radius: 8px;
+  border: 1px solid transparent;
+  box-sizing: border-box;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  transition: background-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
 }
 
 .wb-activity-btn:hover .wb-activity-icon {
@@ -94,9 +96,10 @@ html[data-theme='light'] .wb-activity-btn:hover {
 }
 
 html[data-theme='light'] .wb-activity-btn[data-active='true'] .wb-activity-icon {
-  background: #18181b;
-  color: #fafafa;
-  box-shadow: 0 1px 2px rgba(24, 24, 27, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  background: #ffffff;
+  color: #18181b;
+  border-color: #d4d4d8;
+  box-shadow: 0 1px 2px rgba(24, 24, 27, 0.06);
 }
 
 .wb-activity-caption {
@@ -250,8 +253,9 @@ html[data-theme='light'] .wb-rail {
 }
 
 html[data-theme='light'] .wb-rail-monogram {
-  background: #18181b;
-  color: #fafafa;
+  background: #f4f4f5;
+  color: #18181b;
+  border: 1px solid #d4d4d8;
 }
 
 /* Nested Task Tree inside Active Project */
@@ -409,14 +413,14 @@ html[data-theme='light'] .wb-task-item[data-active='true'] {
 }
 
 html[data-theme='light'] .wb-proj-btn[data-active='true'] {
-  background: #18181b;
-  border-color: #18181b;
-  color: #fafafa;
-  box-shadow: 0 1px 3px rgba(24, 24, 27, 0.14);
+  background: #f4f4f5;
+  border-color: #d4d4d8;
+  color: #18181b;
+  box-shadow: 0 1px 2px rgba(24, 24, 27, 0.04);
 }
 
 html[data-theme='light'] .wb-proj-btn[data-active='true'] .wb-proj-meta {
-  color: #a1a1aa;
+  color: #52525b;
 }
 
 .wb-proj-name {
@@ -455,6 +459,11 @@ html[data-theme='light'] .wb-proj-btn[data-active='true'] .wb-proj-meta {
   border-radius: 4px;
   background: rgba(255, 255, 255, 0.14);
   color: #fafafa;
+}
+
+html[data-theme='light'] .wb-proj-tag {
+  background: #ecfdf5;
+  color: #047857;
 }
 
 .wb-rail-foot {
@@ -1009,7 +1018,8 @@ html[data-theme='light'] .wb-stage-strip {
 
 .wb-stage-tab {
   appearance: none;
-  border: 0;
+  border: 1px solid transparent;
+  box-sizing: border-box;
   margin: 0;
   height: 22px;
   padding: 0 10px;
@@ -1023,7 +1033,7 @@ html[data-theme='light'] .wb-stage-strip {
   align-items: center;
   gap: 5px;
   white-space: nowrap;
-  transition: background-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
 }
 
 .wb-stage-tab:hover {
@@ -1038,8 +1048,10 @@ html[data-theme='light'] .wb-stage-strip {
 }
 
 html[data-theme='light'] .wb-stage-tab[data-active='true'] {
-  background: #18181b;
-  color: #fafafa;
+  background: #ffffff;
+  color: #18181b;
+  border-color: #e4e4e7;
+  box-shadow: 0 1px 2px rgba(24, 24, 27, 0.06);
 }
 
 .wb-stage-dot {
@@ -1271,10 +1283,22 @@ html[data-theme='light'] .wb-composer-icon-btn[data-active='true'] {
   flex-shrink: 0;
 }
 
+.wb-chat-tips-tab:hover {
+  background: var(--color-overlay-hover);
+  color: var(--color-text-primary);
+}
+
 .wb-chat-tips-tab[data-active='true'] {
-  background: #18181b;
-  border-color: #18181b;
-  color: #fafafa;
+  background: var(--color-overlay-pressed, rgba(255, 255, 255, 0.14));
+  border-color: var(--color-border-emphasized);
+  color: var(--color-text-primary);
+  font-weight: 600;
+}
+
+html[data-theme='light'] .wb-chat-tips-tab[data-active='true'] {
+  background: #f4f4f5;
+  border-color: #d4d4d8;
+  color: #18181b;
 }
 
 .wb-chat-tips-body {

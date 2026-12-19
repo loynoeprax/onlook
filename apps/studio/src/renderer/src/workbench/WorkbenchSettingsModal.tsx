@@ -125,7 +125,7 @@ export function WorkbenchSettingsModal(): React.JSX.Element {
               display: 'flex',
               flexDirection: 'column',
               gap: 4,
-              background: 'var(--studio-ground, #f9fafb)',
+              background: 'var(--color-background-surface, #ffffff)',
             }}
           >
             <button
