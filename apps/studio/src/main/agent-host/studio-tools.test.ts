@@ -12,6 +12,7 @@ import {
   CREATE_TEXT_TOOL_NAME,
   DELETE_PROJECT_FILE_TOOL_NAME,
   DELETE_PAGE_TOOL_NAME,
+  GET_LIVING_SPEC_TOOL_NAME,
   LIST_FRAMES_TOOL_NAME,
   LIST_PAGES_TOOL_NAME,
   MOVE_NODES_TO_PAGE_TOOL_NAME,
@@ -21,6 +22,7 @@ import {
   REMOVE_FRAMES_TOOL_NAME,
   RENAME_PAGE_TOOL_NAME,
   REORDER_PAGE_TOOL_NAME,
+  SAVE_LIVING_SPEC_TOOL_NAME,
   SET_TEXT_TOOL_NAME,
   STUDIO_AUTO_APPROVED_TOOLS,
   SUGGEST_NEXT_TASKS_TOOL_NAME,
@@ -44,6 +46,8 @@ import {
   type FrameUrlOutcome,
   createProjectTabTool,
   type CreateProjectTabOutcome,
+  getLivingSpecTool,
+  saveLivingSpecTool,
 } from './studio-tools.js';
 
 const freshNode: CanvasNode = {
@@ -96,6 +100,10 @@ const noSinks = {
   onReorderPage: async () => ({ ok: false as const, reason: 'inert' }),
   onDeletePage: async () => ({ ok: false as const, reason: 'inert' }),
   onMoveNodesToPage: async () => ({ ok: false as const, reason: 'inert' }),
+  livingSpec: {
+    get: async () => ({ schemaVersion: 1, taskId: 'task-default' }),
+    save: async ({ spec }: { taskId?: string; spec: Record<string, unknown> }) => spec,
+  },
 };
 
 describe('every registered tool', () => {
@@ -110,6 +118,7 @@ describe('every registered tool', () => {
   ];
   const readOnly: readonly string[] = [
     ARTIFACT_TOOL_NAMES.read,
+    GET_LIVING_SPEC_TOOL_NAME,
     LIST_FRAMES_TOOL_NAME,
     LIST_PAGES_TOOL_NAME,
     READ_FRAME_TOOL_NAME,
@@ -610,5 +619,58 @@ describe('the create_project_tab tool (ONL-2212)', () => {
 
     expect(isError).toBe(true);
     expect(text).toContain('the repository has no commit to branch from yet');
+  });
+});
+
+describe('the get_living_spec and save_living_spec tools', () => {
+  const sampleSpec = {
+    schemaVersion: 1 as const,
+    taskId: 'task-checkout',
+    title: 'Checkout Redesign',
+    version: 2,
+    thesis: { id: 'thesis', facet: 'brief' as const, text: 'Streamline checkout.', locked: true, struck: false },
+    activeFacets: ['brief' as const, 'copy' as const],
+    items: [],
+    flowNodes: [],
+    flowEdges: [],
+    archNodes: [],
+    archEdges: [],
+    entities: [],
+    entityEdges: [],
+    excluded: [],
+    updatedAt: '2026-12-19T00:00:00.000Z',
+  };
+
+  it('auto-approves both Living Spec verbs without an approval card', () => {
+    expect(STUDIO_AUTO_APPROVED_TOOLS).toContain(`mcp__${STUDIO_MCP_SERVER}__${GET_LIVING_SPEC_TOOL_NAME}`);
+    expect(STUDIO_AUTO_APPROVED_TOOLS).toContain(`mcp__${STUDIO_MCP_SERVER}__${SAVE_LIVING_SPEC_TOOL_NAME}`);
+    expect(APPSERVER_APPROVAL_TOOLS).not.toContain(GET_LIVING_SPEC_TOOL_NAME);
+    expect(APPSERVER_APPROVAL_TOOLS).not.toContain(SAVE_LIVING_SPEC_TOOL_NAME);
+  });
+
+  it('reads and validates Living Specs and returns isError when absent or malformed', async () => {
+    const reads: unknown[] = [];
+    const getDef = getLivingSpecTool(async (args) => {
+      reads.push(args);
+      return sampleSpec;
+    });
+    const readRes = await getDef.handler({ task_id: 'task-checkout', task_title: undefined, summary_hint: undefined }, {});
+    expect(readRes.isError).not.toBe(true);
+    expect(reads).toEqual([{ taskId: 'task-checkout' }]);
+
+    const missingGet = await getLivingSpecTool(undefined).handler({ task_id: undefined, task_title: undefined, summary_hint: undefined }, {});
+    expect(missingGet.isError).toBe(true);
+
+    const saves: unknown[] = [];
+    const saveDef = saveLivingSpecTool(async (args) => {
+      saves.push(args);
+      return { ...args.spec, updatedAt: '2026-12-19T01:00:00.000Z' };
+    });
+    const saveRes = await saveDef.handler({ task_id: undefined, spec: sampleSpec }, {});
+    expect(saveRes.isError).not.toBe(true);
+    expect(saves).toHaveLength(1);
+
+    const badSave = await saveDef.handler({ task_id: undefined, spec: { invalid: true } as never }, {});
+    expect(badSave.isError).toBe(true);
   });
 });

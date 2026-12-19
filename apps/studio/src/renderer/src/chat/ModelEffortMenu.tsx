@@ -78,10 +78,10 @@ export function ModelEffortMenu({
         title={label}
         aria-label={label}
         disabled={
+          enginePicker === undefined &&
           isDisabled &&
           (permission === undefined || permission.rows.length === 0) &&
-          agentAction === undefined &&
-          enginePicker === undefined
+          agentAction === undefined
         }
         style={{ position: 'relative', ...buttonStyle }}
         aria-haspopup="menu"

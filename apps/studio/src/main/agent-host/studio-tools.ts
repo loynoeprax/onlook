@@ -39,6 +39,7 @@ import {
 } from './canvas-tools.js';
 import { sampleTools, type SampleToolReport } from './sample-tools.js';
 import { projectSetupTools, type ProjectSetupToolSinks } from './project-setup-tools.js';
+import { livingSpecSchema } from '../workbench/spec-store.js';
 import type { FrameChangeWords } from './working-frames.js';
 import { deleteProjectFileTool, type DeleteProjectFileReport } from './delete-project-file.js';
 import type { ShareTool } from './share-tool.js';
@@ -58,6 +59,7 @@ import {
   DUPLICATE_FRAMES_TOOL_NAME,
   EVALUATE_IN_FRAME_TOOL_NAME,
   FRAME_WORKING_TOOL_NAME,
+  GET_LIVING_SPEC_TOOL_NAME,
   LIST_FRAMES_TOOL_NAME,
   LIST_PAGES_TOOL_NAME,
   MOVE_FRAME_TOOL_NAME,
@@ -73,6 +75,7 @@ import {
   REORDER_FRAME_TOOL_NAME,
   REORDER_PAGE_TOOL_NAME,
   SAVE_ATTACHMENT_TOOL_NAME,
+  SAVE_LIVING_SPEC_TOOL_NAME,
   SEND_FEEDBACK_TOOL_NAME,
   SET_TEXT_TOOL_NAME,
   UNDO_CANVAS_TOOL_NAME,
@@ -660,11 +663,159 @@ export function suggestNextTasksWithSketchesTool(onSuggestNextTasks: NextTasksRe
   );
 }
 
+export interface LivingSpecToolSinks {
+  get: (args: { taskId?: string; taskTitle?: string; summaryHint?: string }) => Promise<unknown> | unknown;
+  save: (args: { taskId?: string; spec: Record<string, unknown> }) => Promise<unknown> | unknown;
+}
+
+const getLivingSpecSchema = {
+  task_id: z
+    .string()
+    .min(1)
+    .optional()
+    .describe('Optional task ID; omit to read the active task of this project.'),
+  task_title: z
+    .string()
+    .min(1)
+    .optional()
+    .describe('Optional task title hint when previewing a starter Living Spec before one is saved.'),
+  summary_hint: z
+    .string()
+    .min(1)
+    .optional()
+    .describe('Optional thesis summary hint when previewing a starter Living Spec before one is saved.'),
+};
+
+export type GetLivingSpecTool = SdkMcpToolDefinition<typeof getLivingSpecSchema>;
+
+export function getLivingSpecTool(onGetLivingSpec?: LivingSpecToolSinks['get']): GetLivingSpecTool {
+  return tool(
+    GET_LIVING_SPEC_TOOL_NAME,
+    'Read the validated Living Spec (Requirements brief, copy matrix, architecture diagrams, data model, and Blueprint technical decisions) for a task in this project from `.onlook/specs/<taskId>/spec.json`. Takes no project path: this session is already bound to its project.',
+    getLivingSpecSchema,
+    async (args) => {
+      if (onGetLivingSpec === undefined) {
+        return {
+          content: [{ type: 'text' as const, text: 'Living Spec is not available in this session.' }],
+          isError: true as const,
+        };
+      }
+      try {
+        const raw = args as Record<string, unknown>;
+        const taskId = typeof args.task_id === 'string' && args.task_id.trim() !== ''
+          ? args.task_id.trim()
+          : typeof raw['taskId'] === 'string' && raw['taskId'].trim() !== ''
+            ? raw['taskId'].trim()
+            : undefined;
+        const taskTitle = typeof args.task_title === 'string' && args.task_title.trim() !== ''
+          ? args.task_title.trim()
+          : typeof raw['taskTitle'] === 'string' && raw['taskTitle'].trim() !== ''
+            ? raw['taskTitle'].trim()
+            : undefined;
+        const summaryHint = typeof args.summary_hint === 'string' && args.summary_hint.trim() !== ''
+          ? args.summary_hint.trim()
+          : typeof raw['summaryHint'] === 'string' && raw['summaryHint'].trim() !== ''
+            ? raw['summaryHint'].trim()
+            : undefined;
+        const spec = await onGetLivingSpec({
+          ...(taskId === undefined ? {} : { taskId }),
+          ...(taskTitle === undefined ? {} : { taskTitle }),
+          ...(summaryHint === undefined ? {} : { summaryHint }),
+        });
+        return {
+          content: [{ type: 'text' as const, text: typeof spec === 'string' ? spec : JSON.stringify(spec, null, 2) }],
+        };
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        return {
+          content: [{ type: 'text' as const, text: `Failed to read Living Spec: ${message}` }],
+          isError: true as const,
+        };
+      }
+    },
+    {
+      alwaysLoad: true,
+      annotations: {
+        title: 'Read Living Spec',
+        readOnlyHint: true,
+        destructiveHint: false,
+      },
+    },
+  );
+}
+
+const saveLivingSpecSchema = {
+  task_id: z
+    .string()
+    .min(1)
+    .optional()
+    .describe('Optional task ID override; omit to use spec.taskId or the active task of this project.'),
+  spec: livingSpecSchema.describe('Complete LivingSpec object conforming to schemaVersion 1.'),
+};
+
+export type SaveLivingSpecTool = SdkMcpToolDefinition<typeof saveLivingSpecSchema>;
+
+export function saveLivingSpecTool(onSaveLivingSpec?: LivingSpecToolSinks['save']): SaveLivingSpecTool {
+  return tool(
+    SAVE_LIVING_SPEC_TOOL_NAME,
+    'Validate and save an updated Living Spec JSON for a task in this project, automatically regenerating all Markdown slices (`brief.md`, `copy.md`, `arch.md`, `data.md`, `decisions.md`) and notifying the live Workbench UI. Takes no project path: this session is already bound to its project.',
+    saveLivingSpecSchema,
+    async (args) => {
+      if (onSaveLivingSpec === undefined) {
+        return {
+          content: [{ type: 'text' as const, text: 'Living Spec is not available in this session.' }],
+          isError: true as const,
+        };
+      }
+      const raw = args as Record<string, unknown>;
+      const parsed = livingSpecSchema.safeParse(args.spec);
+      if (!parsed.success) {
+        return {
+          content: [{ type: 'text' as const, text: `Invalid LivingSpec payload: ${parsed.error.message}` }],
+          isError: true as const,
+        };
+      }
+      const taskId = typeof args.task_id === 'string' && args.task_id.trim() !== ''
+        ? args.task_id.trim()
+        : typeof raw['taskId'] === 'string' && raw['taskId'].trim() !== ''
+          ? raw['taskId'].trim()
+          : parsed.data.taskId;
+      const specToSave = { ...parsed.data, taskId } as unknown as Record<string, unknown>;
+      try {
+        const saved = await onSaveLivingSpec({ taskId, spec: specToSave });
+        const record = saved && typeof saved === 'object' ? (saved as Record<string, unknown>) : undefined;
+        const payload =
+          record && typeof record['taskId'] === 'string'
+            ? { ok: true, taskId: record['taskId'], version: record['version'], updatedAt: record['updatedAt'] }
+            : saved;
+        return {
+          content: [{ type: 'text' as const, text: typeof payload === 'string' ? payload : JSON.stringify(payload, null, 2) }],
+        };
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        return {
+          content: [{ type: 'text' as const, text: `Failed to save Living Spec: ${message}` }],
+          isError: true as const,
+        };
+      }
+    },
+    {
+      alwaysLoad: true,
+      annotations: {
+        title: 'Save Living Spec',
+        readOnlyHint: false,
+        destructiveHint: false,
+      },
+    },
+  );
+}
+
 export interface StudioToolSinks extends CanvasToolSinks {
   shareCanvasItem?: ShareTool;
   placement?: 'in-place';
   onDeleteProjectFile?: DeleteProjectFileReport;
   projectSetup?: ProjectSetupToolSinks;
+  livingSpec?: LivingSpecToolSinks;
   onSaveAttachment?: (id: string, path: string) => { ok: boolean; path?: string; reason?: string };
   onArtifact: SampleToolReport;
   onServerRunning?: ServerRunningReport;
@@ -745,6 +896,8 @@ function offeredTools(sinks: StudioToolSinks, inProjectChat: boolean): Record<St
     [ARTIFACT_TOOL_NAMES.set]: toolNamed(artifacts, ARTIFACT_TOOL_NAMES.set),
     [ARTIFACT_TOOL_NAMES.import]: toolNamed(artifacts, ARTIFACT_TOOL_NAMES.import),
     [ARTIFACT_TOOL_NAMES.place]: toolNamed(artifacts, ARTIFACT_TOOL_NAMES.place),
+    [GET_LIVING_SPEC_TOOL_NAME]: sinks.livingSpec ? (getLivingSpecTool(sinks.livingSpec.get) as never) : undefined,
+    [SAVE_LIVING_SPEC_TOOL_NAME]: sinks.livingSpec ? (saveLivingSpecTool(sinks.livingSpec.save) as never) : undefined,
     [SAVE_ATTACHMENT_TOOL_NAME]: sinks.onSaveAttachment ? (tool(SAVE_ATTACHMENT_TOOL_NAME, 'Save a byte-identical copy of an attached file into a new project file, only when the user asks to use or save it in the project. Never copy merely because a file was attached. The original stays in Onlook.', { attachmentId: z.string().min(1), path: z.string().min(1).max(4096) }, async (input) => {
       const result = sinks.onSaveAttachment!(input.attachmentId, input.path);
       return { ...(!result.ok ? { isError: true } : {}), content: [{ type: 'text' as const, text: JSON.stringify(result) }] };

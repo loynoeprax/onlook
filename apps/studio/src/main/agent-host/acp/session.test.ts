@@ -12,7 +12,10 @@ import {
   isAntigravityAuthFailure,
   isAntigravityMissingFailure,
   localAcpMcpServers,
+  normalizeAcpToolCall,
+  OFFERED_PERMISSION_MODES,
   parseAcpModels,
+  shouldAutoApproveAcpPermission,
   type AcpSessionNewResult,
 } from './session.js';
 
@@ -56,9 +59,11 @@ describe('Antigravity ACP helpers', () => {
     expect(effortLevelsFromAcp(SAMPLE_SESSION_NEW)).toEqual(['low', 'medium', 'high', 'xhigh']);
   });
 
-  it('maps Onlook permission modes to agy acp mode IDs', () => {
+  it('maps Onlook permission modes to agy acp mode IDs and offers auto mode', () => {
+    expect(OFFERED_PERMISSION_MODES).toEqual(['default', 'acceptEdits', 'auto', 'plan']);
     expect(agyModeFor('default')).toBe('default');
     expect(agyModeFor('acceptEdits')).toBe('accept-edits');
+    expect(agyModeFor('auto')).toBe('accept-edits');
     expect(agyModeFor('plan')).toBe('plan');
   });
 
@@ -187,6 +192,240 @@ describe('Antigravity ACP helpers', () => {
       await session.close();
       expect(emitted.some((entry) => entry.type === 'session.error')).toBe(false);
       expect(connections).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('normalizes ACP tool calls for SeaOtter MCP tools, shell commands, file operations, search, and web fetch', () => {
+    expect(normalizeAcpToolCall('mcp__onlook__list_pages', 'other', {})).toMatchObject({
+      name: 'mcp__studio__list_pages',
+      studioLeaf: 'list_pages',
+      kind: 'read',
+    });
+    expect(normalizeAcpToolCall('onlook/get_living_spec', undefined, { task_id: 'task-1' })).toMatchObject({
+      name: 'mcp__studio__get_living_spec',
+      studioLeaf: 'get_living_spec',
+      kind: 'read',
+      target: 'task-1',
+    });
+    expect(normalizeAcpToolCall('onlook: save_living_spec', 'other', { title: 'Checkout' })).toMatchObject({
+      name: 'mcp__studio__save_living_spec',
+      studioLeaf: 'save_living_spec',
+    });
+    expect(normalizeAcpToolCall('create_github_repo', 'other', { name: 'demo' })).toMatchObject({
+      name: 'mcp__studio__create_github_repo',
+      studioLeaf: 'create_github_repo',
+    });
+
+    expect(
+      normalizeAcpToolCall('Run command', 'execute', {
+        CommandLine: 'bun test apps/studio',
+        toolSummary: 'Run Studio tests',
+      }),
+    ).toEqual({
+      name: 'Bash',
+      kind: 'execute',
+      title: 'Run command',
+      target: 'bun test apps/studio',
+      input: {
+        CommandLine: 'bun test apps/studio',
+        toolSummary: 'Run Studio tests',
+        command: 'bun test apps/studio',
+        description: 'Run Studio tests',
+      },
+    });
+    expect(normalizeAcpToolCall('Terminal: git status -sb', 'execute', undefined)).toMatchObject({
+      name: 'Bash',
+      kind: 'execute',
+      target: 'git status -sb',
+      input: { command: 'git status -sb' },
+    });
+
+    expect(normalizeAcpToolCall('Read src/App.tsx', 'read', undefined)).toMatchObject({
+      name: 'Read',
+      kind: 'read',
+      target: 'src/App.tsx',
+      input: { file_path: 'src/App.tsx' },
+    });
+    expect(normalizeAcpToolCall('Create new component', 'edit', { Path: 'src/Hero.tsx' })).toMatchObject({
+      name: 'Write',
+      kind: 'edit',
+      target: 'src/Hero.tsx',
+      input: { Path: 'src/Hero.tsx', file_path: 'src/Hero.tsx' },
+    });
+    expect(normalizeAcpToolCall('Patch styles', 'edit', { path: 'src/styles.css' })).toMatchObject({
+      name: 'Edit',
+      kind: 'edit',
+      target: 'src/styles.css',
+      input: { path: 'src/styles.css', file_path: 'src/styles.css' },
+    });
+    expect(normalizeAcpToolCall('Delete file', 'delete', { path: 'src/legacy.ts' })).toMatchObject({
+      name: 'Delete',
+      kind: 'delete',
+      target: 'src/legacy.ts',
+      input: { path: 'src/legacy.ts', file_path: 'src/legacy.ts' },
+    });
+    expect(normalizeAcpToolCall('Search', 'search', { Query: 'useWorkbench' })).toMatchObject({
+      name: 'Grep',
+      kind: 'search',
+      target: 'useWorkbench',
+      input: { Query: 'useWorkbench', pattern: 'useWorkbench' },
+    });
+    expect(normalizeAcpToolCall('Fetch', 'fetch', { Url: 'https://onlook.dev/docs' })).toMatchObject({
+      name: 'WebFetch',
+      kind: 'fetch',
+      target: 'https://onlook.dev/docs',
+      input: { Url: 'https://onlook.dev/docs', url: 'https://onlook.dev/docs' },
+    });
+  });
+
+  it('evaluates shouldAutoApproveAcpPermission across plan, default, acceptEdits, and auto modes', () => {
+    const readCall = normalizeAcpToolCall('Read src/App.tsx', 'read', { path: 'src/App.tsx' });
+    const editCall = normalizeAcpToolCall('Edit src/App.tsx', 'edit', { path: 'src/App.tsx' });
+    const listPages = normalizeAcpToolCall('mcp__onlook__list_pages', 'other', {});
+    const saveSpec = normalizeAcpToolCall('mcp__onlook__save_living_spec', 'other', {});
+    const deletePage = normalizeAcpToolCall('mcp__onlook__delete_page', 'delete', { page_id: 'pg_1' });
+    const safeCmd = normalizeAcpToolCall('Run tests', 'execute', { command: 'bun test src/app.test.ts' });
+    const chainedCmd = normalizeAcpToolCall('Run chained', 'execute', { command: 'ls && rm -rf dist' });
+    const installCmd = normalizeAcpToolCall('Install deps', 'execute', { command: 'bun install' });
+    const hardReset = normalizeAcpToolCall('Reset', 'execute', { command: 'git reset --hard HEAD~1' });
+    const forcePush = normalizeAcpToolCall('Force push', 'execute', { command: 'git push --force origin main' });
+    const rmRoot = normalizeAcpToolCall('Wipe root', 'execute', { command: 'rm -rf /' });
+    const rmParent = normalizeAcpToolCall('Wipe parent', 'execute', { command: 'rm -rf ../other' });
+
+    // plan & read-only: only read/search/think and read-only Studio tools
+    expect(shouldAutoApproveAcpPermission('plan', readCall)).toBe(true);
+    expect(shouldAutoApproveAcpPermission('plan', listPages)).toBe(true);
+    expect(shouldAutoApproveAcpPermission('plan', saveSpec)).toBe(false);
+    expect(shouldAutoApproveAcpPermission('plan', editCall)).toBe(false);
+    expect(shouldAutoApproveAcpPermission('read-only', safeCmd)).toBe(false);
+
+    // default: auto-approved Studio MCP tools pass without a popup; edits and shell commands still ask
+    expect(shouldAutoApproveAcpPermission('default', listPages)).toBe(true);
+    expect(shouldAutoApproveAcpPermission('default', saveSpec)).toBe(true);
+    expect(shouldAutoApproveAcpPermission('default', deletePage)).toBe(false);
+    expect(shouldAutoApproveAcpPermission('default', editCall)).toBe(false);
+    expect(shouldAutoApproveAcpPermission('default', safeCmd)).toBe(false);
+
+    // acceptEdits: read/search/think/fetch/edit, auto Studio MCP tools, and safe non-chained verification commands pass
+    expect(shouldAutoApproveAcpPermission('acceptEdits', editCall)).toBe(true);
+    expect(shouldAutoApproveAcpPermission('acceptEdits', saveSpec)).toBe(true);
+    expect(shouldAutoApproveAcpPermission('acceptEdits', deletePage)).toBe(false);
+    expect(shouldAutoApproveAcpPermission('acceptEdits', safeCmd)).toBe(true);
+    expect(shouldAutoApproveAcpPermission('acceptEdits', chainedCmd)).toBe(false);
+    expect(shouldAutoApproveAcpPermission('acceptEdits', installCmd)).toBe(false);
+
+    // auto: approves non-destructive commands, blocks destructive git and rm -rf on / or ..
+    expect(shouldAutoApproveAcpPermission('auto', installCmd)).toBe(true);
+    expect(shouldAutoApproveAcpPermission('auto', chainedCmd)).toBe(true);
+    expect(shouldAutoApproveAcpPermission('auto', hardReset)).toBe(false);
+    expect(shouldAutoApproveAcpPermission('auto', forcePush)).toBe(false);
+    expect(shouldAutoApproveAcpPermission('auto', rmRoot)).toBe(false);
+    expect(shouldAutoApproveAcpPermission('auto', rmParent)).toBe(false);
+  });
+
+  it('auto-approves safe tools on the ACP wire while still logging tool.start, and parks destructive commands', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'seaotter-acp-perm-'));
+    try {
+      const mockAcpScript = join(dir, 'fake-agy.mjs');
+      writeFileSync(
+        mockAcpScript,
+        [
+          "import { createInterface } from 'node:readline';",
+          'const rl = createInterface({ input: process.stdin });',
+          'const send = (msg) => process.stdout.write(JSON.stringify(msg) + "\\n");',
+          'let promptRpcId = null;',
+          'rl.on("line", (line) => {',
+          '  const msg = JSON.parse(line);',
+          '  if (msg.method === "initialize") send({ jsonrpc: "2.0", id: msg.id, result: { agentInfo: { name: "agy", version: "1.6.1" } } });',
+          '  else if (msg.method === "session/new") send({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "sess-1", configOptions: [] } });',
+          '  else if (msg.method === "session/set_config_option" || msg.method === "session/set_mode") send({ jsonrpc: "2.0", id: msg.id, result: {} });',
+          '  else if (msg.method === "session/prompt") {',
+          '    promptRpcId = msg.id;',
+          '    send({ jsonrpc: "2.0", id: "perm-1", method: "session/request_permission", params: {',
+          '      toolCall: { toolCallId: "tc-mcp", title: "mcp__onlook__list_pages", kind: "other", rawInput: {} },',
+          '      options: [{ optionId: "opt-once", name: "Allow once", kind: "allow_once" }, { optionId: "opt-always", name: "Always allow", kind: "allow_always" }]',
+          '    } });',
+          '  } else if (msg.id === "perm-1") {',
+          '    send({ jsonrpc: "2.0", method: "session/update", params: { update: { sessionUpdate: "tool_call_update", toolCallId: "tc-mcp", status: "completed", content: JSON.stringify(msg.result) } } });',
+          '    send({ jsonrpc: "2.0", id: "perm-2", method: "session/request_permission", params: {',
+          '      toolCall: { toolCallId: "tc-danger", title: "Reset", kind: "execute", rawInput: { command: "git reset --hard HEAD~1" } },',
+          '      options: [{ optionId: "opt-once", name: "Allow once", kind: "allow_once" }, { optionId: "opt-deny", name: "Deny", kind: "reject_once" }]',
+          '    } });',
+          '  } else if (msg.id === "perm-2") {',
+          '    send({ jsonrpc: "2.0", id: promptRpcId, result: { stopReason: "end_turn" } });',
+          '  }',
+          '});',
+        ].join('\n'),
+      );
+
+      const events: StudioEvent[] = [];
+      const session = new AcpSession({
+        cwd: dir,
+        bin: process.execPath,
+        permissionMode: 'auto',
+        mcpConnectionFile: join(dir, 'none.json'),
+        resolveBin: () => mockAcpScript,
+        onEvent: (event) => events.push(event),
+        onState: () => {},
+        onConnection: () => {},
+      });
+      // Point StdioRpc at `node fake-agy.mjs` by overriding executable via wrapper script
+      const wrapper = join(dir, 'agy-wrap.sh');
+      writeFileSync(wrapper, `#!/bin/sh\nexec "${process.execPath}" "${mockAcpScript}" "$@"\n`, { mode: 0o755 });
+      const wrappedSession = new AcpSession({
+        cwd: dir,
+        bin: wrapper,
+        permissionMode: 'auto',
+        mcpConnectionFile: join(dir, 'none.json'),
+        onEvent: (event) => events.push(event),
+        onState: () => {},
+        onConnection: () => {},
+      });
+      await session.close();
+      wrappedSession.open();
+
+      for (let i = 0; i < 60 && !events.some((e) => e.type === 'session.started'); i++) {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      expect(events.some((e) => e.type === 'session.started')).toBe(true);
+      expect(wrappedSession.prompt('test permissions')).toBe(true);
+
+      for (let i = 0; i < 60 && !events.some((e) => e.type === 'permission.requested'); i++) {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+
+      const starts = events.filter((e): e is Extract<StudioEvent, { type: 'tool.start' }> => e.type === 'tool.start');
+      const requested = events.filter((e): e is Extract<StudioEvent, { type: 'permission.requested' }> => e.type === 'permission.requested');
+      const ended = events.filter((e): e is Extract<StudioEvent, { type: 'tool.end' }> => e.type === 'tool.end');
+
+      // tc-mcp was auto-approved (with allow_always preferred!) without emitting permission.requested, yet recorded tool.start & tool.end
+      expect(starts.find((s) => s.toolCallId === 'tc-mcp')).toMatchObject({
+        name: 'mcp__studio__list_pages',
+        kind: 'read',
+      });
+      expect(ended.find((s) => s.toolCallId === 'tc-mcp')?.result).toContain('opt-always');
+      expect(requested.some((r) => r.toolCallId === 'tc-mcp')).toBe(false);
+
+      // tc-danger (git reset --hard) was NOT auto-approved even in 'auto' mode and raised a permission card with target & destructiveClass
+      expect(starts.find((s) => s.toolCallId === 'tc-danger')).toMatchObject({
+        name: 'Bash',
+        kind: 'execute',
+        target: 'git reset --hard HEAD~1',
+      });
+      expect(requested).toHaveLength(1);
+      expect(requested[0]).toMatchObject({
+        toolCallId: 'tc-danger',
+        toolName: 'Bash',
+        destructiveClass: 'hard_reset',
+      });
+
+      expect(wrappedSession.respond(requested[0]!.requestId, 'opt-deny')).toBe(true);
+      for (let i = 0; i < 60 && !events.some((e) => e.type === 'turn.ended'); i++) {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      await wrappedSession.close();
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

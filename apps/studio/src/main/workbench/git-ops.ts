@@ -25,6 +25,8 @@ import {
   type VerifyRunResult,
   type WorkbenchCommitRequest,
   type WorkbenchCommitResult,
+  type WorkbenchFileDiffRequest,
+  type WorkbenchFileDiffResult,
   type WorkspaceCreated,
 } from '@studio/events';
 import { runtimeEnvSync, type Env } from '../env/shell-env.js';
@@ -44,6 +46,7 @@ import {
   defaultProfileFor,
   findCheckpoint,
   getWorkbenchProfile,
+  hasWorkbenchProfile,
   listCheckpoints,
   pushCheckpoint,
   saveWorkbenchProfile,
@@ -53,7 +56,7 @@ const execFileAsync = promisify(execFile);
 const execAsync = promisify(exec);
 
 const PROTECTED_PATTERNS: readonly RegExp[] = [
-  /(^|\/)(App|main|index)\.(tsx?|jsx?)$/i,
+  /(^|\/)(App|main|index)\.(tsx?|jsx?|html?)$/i,
   /(^|\/)(routes?|router)\.(tsx?|jsx?)$/i,
   /(^|\/)(auth|permission|tenant|security)[^/]*\.(tsx?|jsx?)$/i,
   /(^|\/)api\/[^/]+\.(tsx?|jsx?)$/i,
@@ -802,6 +805,120 @@ export async function revertTurnCheckpoint(request: CheckpointRevertRequest): Pr
   return { ok: true, restored: 'Full working tree (including untracked files)' };
 }
 
+function sanitizeActiveTaskId(rawTaskId: string | undefined): string {
+  const cleaned = (rawTaskId ?? 'task-default')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return cleaned || 'task-default';
+}
+
+function normalizeBlueprintPrefix(rawSegment: string): string | null {
+  let cleaned = rawSegment
+    .trim()
+    .replace(/^['"`]+|['"`]+$/g, '')
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/^\.\/+|^\/+/, '');
+  if (!cleaned || cleaned === '.' || cleaned === '..') return null;
+  if (cleaned.endsWith('/**')) {
+    cleaned = `${cleaned.slice(0, -3)}/`;
+  } else if (cleaned.endsWith('/*')) {
+    cleaned = `${cleaned.slice(0, -2)}/`;
+  }
+  return cleaned || null;
+}
+
+function readBlueprintReadOnlyPrefixes(workspacePath: string, gitRoot: string): string[] {
+  const activeTaskId = sanitizeActiveTaskId(
+    hasWorkbenchProfile(workspacePath) ? getWorkbenchProfile(workspacePath).activeTaskId : 'task-default',
+  );
+  const candidates = [
+    join(workspacePath, '.onlook', 'specs', activeTaskId, 'spec.json'),
+    join(gitRoot, '.onlook', 'specs', activeTaskId, 'spec.json'),
+  ];
+  const specFile = candidates.find((candidate) => existsSync(candidate));
+  if (!specFile) return [];
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(specFile, 'utf8'));
+  } catch {
+    return [];
+  }
+  if (!parsed || typeof parsed !== 'object') return [];
+  const rawBlocks = (parsed as { blocks?: unknown }).blocks;
+  if (!Array.isArray(rawBlocks)) return [];
+
+  const prefixes = new Set<string>();
+  for (const rawBlock of rawBlocks) {
+    if (!rawBlock || typeof rawBlock !== 'object') continue;
+    const block = rawBlock as {
+      id?: unknown;
+      facet?: unknown;
+      kind?: unknown;
+      title?: unknown;
+      struck?: unknown;
+      columns?: unknown;
+      rows?: unknown;
+    };
+    if (block.struck === true) continue;
+    const blockId = typeof block.id === 'string' ? block.id : '';
+    const blockKind = typeof block.kind === 'string' ? block.kind : '';
+    const blockTitle = typeof block.title === 'string' ? block.title : '';
+    const columns = Array.isArray(block.columns) ? block.columns.map((c) => String(c)) : [];
+    const isTableLike = blockKind === 'table' || blockKind === 'module-table' || /module/i.test(blockId);
+    if (!isTableLike || !Array.isArray(block.rows)) continue;
+
+    const hasModuleCols =
+      columns.some((c) => /module|path|file|dir/i.test(c)) &&
+      columns.some((c) => /ownership|policy|access|write|permission|mode/i.test(c));
+    const isModuleTable =
+      /module/i.test(blockId) ||
+      blockKind === 'module-table' ||
+      block.facet === 'arch' ||
+      /module|ownership|write\s*policy/i.test(blockTitle) ||
+      hasModuleCols;
+    if (!isModuleTable) continue;
+
+    const pathColIdx = Math.max(0, columns.findIndex((c) => /module|path|file|dir/i.test(c)));
+    const ownershipColIdx = columns.findIndex((c) => /ownership|policy|access|write|permission|mode/i.test(c));
+
+    for (const rawRow of block.rows) {
+      if (!rawRow || typeof rawRow !== 'object') continue;
+      const row = rawRow as { cells?: unknown; struck?: unknown };
+      if (row.struck === true || !Array.isArray(row.cells)) continue;
+      const cells = row.cells.map((cell) => String(cell));
+      const isReadOnly =
+        ownershipColIdx >= 0
+          ? /read[\s-]*only/i.test(cells[ownershipColIdx] ?? '')
+          : cells.some((cell, idx) => idx !== pathColIdx && /read[\s-]*only/i.test(cell));
+      if (!isReadOnly) continue;
+
+      const rawPathCell = cells[pathColIdx] ?? '';
+      for (const segment of rawPathCell.split(/[·,;|]+/)) {
+        const prefix = normalizeBlueprintPrefix(segment);
+        if (prefix) prefixes.add(prefix);
+      }
+    }
+  }
+  return [...prefixes];
+}
+
+function matchesBlueprintReadOnly(filePath: string, prefixes: readonly string[]): boolean {
+  if (prefixes.length === 0) return false;
+  const normalized = filePath.replace(/\\/g, '/').replace(/^\.\/+|^\/+/, '');
+  for (const prefix of prefixes) {
+    if (prefix.endsWith('/')) {
+      if (normalized.startsWith(prefix)) return true;
+    } else if (normalized === prefix || normalized.startsWith(`${prefix}/`)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export async function analyzeWorkspaceDiff(workspacePath: string): Promise<DiffGuardReport> {
   const inspectedAt = new Date().toISOString();
   const root = await repoRoot(workspacePath);
@@ -816,9 +933,24 @@ export async function analyzeWorkspaceDiff(workspacePath: string): Promise<DiffG
     };
   }
 
-  const head = await runGit(root, ['rev-parse', '--abbrev-ref', 'HEAD']);
+  const readOnlyPrefixes = readBlueprintReadOnlyPrefixes(workspacePath, root);
+  const [head, numstat, nameStatus] = await Promise.all([
+    runGit(root, ['rev-parse', '--abbrev-ref', 'HEAD']),
+    runGit(root, ['diff', '--numstat', '--no-renames', 'HEAD']),
+    runGit(root, ['diff', '--name-status', '--no-renames', 'HEAD']),
+  ]);
   const branch = head.ok ? head.stdout : 'main';
-  const numstat = await runGit(root, ['diff', '--numstat', 'HEAD']);
+  const deletedPaths = new Set<string>();
+  if (nameStatus.ok && nameStatus.stdout) {
+    for (const nsLine of nameStatus.stdout.split('\n')) {
+      const [statusCode, ...rest] = nsLine.split('\t');
+      const relPath = rest.join('\t').trim();
+      if (relPath && statusCode?.trim().startsWith('D')) {
+        deletedPaths.add(relPath);
+      }
+    }
+  }
+
   const lines = numstat.ok && numstat.stdout ? numstat.stdout.split('\n').filter(Boolean) : [];
   const files: DiffGuardFile[] = [];
   const seen = new Set<string>();
@@ -839,7 +971,10 @@ export async function analyzeWorkspaceDiff(workspacePath: string): Promise<DiffG
 
     const deletedRatio = totalLines > 0 ? deleted / totalLines : 0;
     const isSpec = isSpecArtifactPath(filePath);
-    const isProtected = isProtectedPath(filePath);
+    const isDefaultProtected = isProtectedPath(filePath);
+    const isBlueprintReadOnly = !isSpec && matchesBlueprintReadOnly(filePath, readOnlyPrefixes);
+    const isProtected = isDefaultProtected || isBlueprintReadOnly;
+    const isFileDeleted = deletedPaths.has(filePath) || !existsSync(join(root, filePath));
     const isHeavyShrink =
       !isSpec &&
       ((deleted >= 60 && deleted > added * 1.5) ||
@@ -847,15 +982,23 @@ export async function analyzeWorkspaceDiff(workspacePath: string): Promise<DiffG
 
     let status: DiffGuardFile['status'] = 'ok';
     let reason: string | undefined;
-    if (isProtected && isHeavyShrink) {
+    if (isSpec) {
+      status = 'ok';
+    } else if (isDefaultProtected && isHeavyShrink && !isFileDeleted) {
       status = 'blocked';
       reason = `Protected core file heavily reduced (-${deleted} lines, ${Math.round(deletedRatio * 100)}%); may overwrite existing logic`;
-    } else if (isHeavyShrink) {
+    } else if (isBlueprintReadOnly) {
+      status = 'warning';
+      reason = 'Modified Blueprint Read-Only module; review carefully';
+    } else if (isDefaultProtected && (isFileDeleted || deleted >= 25)) {
+      status = 'warning';
+      reason = 'Protected entry/route/config has heavy deletions or was removed';
+    } else if (!isDefaultProtected && (isHeavyShrink || deleted >= 80)) {
       status = 'warning';
       reason = `Large net deletion (-${deleted} / +${added} lines); verify existing frontend code was preserved`;
-    } else if (isProtected && deleted > 0) {
-      status = 'warning';
-      reason = 'Protected entry/route/config file modified; review diff carefully';
+    } else if (isDefaultProtected) {
+      status = 'ok';
+      reason = 'Protected entry/config updated; review diff before shipping';
     }
 
     files.push({
@@ -893,19 +1036,21 @@ export async function analyzeWorkspaceDiff(workspacePath: string): Promise<DiffG
       } catch {
         lineCount = 1;
       }
+      const isBlueprintReadOnly = !isSpecArtifactPath(filePath) && matchesBlueprintReadOnly(filePath, readOnlyPrefixes);
       files.push({
         path: filePath,
         added: lineCount,
         deleted: 0,
         totalLines: lineCount,
         deletedRatio: 0,
-        isProtected: isProtectedPath(filePath),
-        status: 'ok',
+        isProtected: isProtectedPath(filePath) || isBlueprintReadOnly,
+        status: isBlueprintReadOnly ? 'warning' : 'ok',
+        ...(isBlueprintReadOnly ? { reason: 'Modified Blueprint Read-Only module; review carefully' } : {}),
       });
     }
   }
 
-  const riskCount = files.filter((file) => file.status !== 'ok').length;
+  const riskCount = files.filter((file) => file.status === 'warning' || file.status === 'blocked').length;
   const summary = riskCount > 0
     ? `Flagged ${riskCount} file(s) with heavy deletions or protected entry edits. Review or undo.`
     : files.length > 0
@@ -919,6 +1064,91 @@ export async function analyzeWorkspaceDiff(workspacePath: string): Promise<DiffG
     files,
     hasRisk: riskCount > 0,
     summary,
+  };
+}
+
+const MAX_DIFF_PREVIEW_LINES = 220;
+const MAX_UNTRACKED_DIFF_BYTES = 256 * 1024;
+
+function formatUntrackedFileAdditionDiff(absPath: string): string {
+  try {
+    if (!existsSync(absPath)) return '';
+    const st = lstatSync(absPath);
+    if (st.isSymbolicLink() || !st.isFile()) return '';
+    if (st.size === 0 || st.size >= MAX_UNTRACKED_DIFF_BYTES) return '';
+    const raw = readFileSync(absPath, 'utf8');
+    if (raw.includes('\0')) return '';
+    const lines = raw.replace(/\r?\n$/, '').split(/\r?\n/);
+    return lines.map((line) => `+ ${line}`).join('\n');
+  } catch {
+    return '';
+  }
+}
+
+export async function getWorkspaceFileDiff(request: WorkbenchFileDiffRequest): Promise<WorkbenchFileDiffResult> {
+  const rawPath = typeof request.filePath === 'string' ? request.filePath.trim() : '';
+  if (
+    !rawPath ||
+    rawPath.includes('\0') ||
+    isAbsolute(rawPath) ||
+    /^[A-Za-z]:[\\/]/.test(rawPath) ||
+    !isStrictlyInside(request.workspacePath, resolve(request.workspacePath, rawPath))
+  ) {
+    return {
+      ok: false,
+      filePath: rawPath,
+      diff: '',
+      error: 'Invalid file path.',
+    };
+  }
+
+  const absTarget = resolve(request.workspacePath, rawPath);
+  const normalizedRel = relative(resolve(request.workspacePath), absTarget).replace(/\\/g, '/');
+  const root = await repoRoot(request.workspacePath);
+
+  let diffText = '';
+  if (root && isStrictlyInside(root, absTarget)) {
+    const gitRel = relative(resolve(root), absTarget).replace(/\\/g, '/');
+    const hasHead = (await runGit(root, ['rev-parse', '--verify', 'HEAD'])).ok;
+    if (hasHead) {
+      const headDiff = await runGit(root, ['diff', '--no-color', '--no-ext-diff', 'HEAD', '--', gitRel]);
+      diffText = headDiff.rawStdout.replace(/\r?\n$/, '');
+    } else {
+      const unstaged = await runGit(root, ['diff', '--no-color', '--no-ext-diff', '--', gitRel]);
+      diffText = unstaged.rawStdout.replace(/\r?\n$/, '');
+      if (!diffText) {
+        const staged = await runGit(root, ['diff', '--no-color', '--no-ext-diff', '--cached', '--', gitRel]);
+        diffText = staged.rawStdout.replace(/\r?\n$/, '');
+      }
+    }
+
+    if (!diffText) {
+      const isTracked = hasHead && (await runGit(root, ['ls-files', '--error-unmatch', '--', gitRel])).ok;
+      if (!isTracked) {
+        diffText = formatUntrackedFileAdditionDiff(absTarget);
+      }
+    }
+  } else {
+    diffText = formatUntrackedFileAdditionDiff(absTarget);
+  }
+
+  if (!diffText) {
+    return {
+      ok: true,
+      filePath: normalizedRel,
+      diff: '',
+      truncated: false,
+    };
+  }
+
+  const lines = diffText.split(/\r?\n/);
+  const truncated = lines.length > MAX_DIFF_PREVIEW_LINES;
+  const capped = truncated ? lines.slice(0, MAX_DIFF_PREVIEW_LINES).join('\n') : lines.join('\n');
+  return {
+    ok: true,
+    filePath: normalizedRel,
+    diff: capped,
+    truncated,
   };
 }
 
@@ -1047,9 +1277,9 @@ export function validateGithubRepoName(raw: string): { ok: true; name: string } 
   return { ok: true, name: trimmed };
 }
 
-function starterIndexHtml(repoName: string, description: string): string {
+export function starterIndexHtml(repoName: string, description: string): string {
   const safeName = repoName.replace(/[<>&"]/g, '');
-  const safeDesc = (description || 'Interactive starter workspace initialized with Onlook Studio.').replace(/[<>&"]/g, '');
+  const safeDesc = (description || 'Interactive starter workspace initialized with SeaOtter.').replace(/[<>&"]/g, '');
   return `<!doctype html>
 <html lang="en">
   <head>
@@ -1068,7 +1298,7 @@ function starterIndexHtml(repoName: string, description: string): string {
   </head>
   <body>
     <main>
-      <div class="tag"><span class="dot"></span>Onlook Studio Ready</div>
+      <div class="tag"><span class="dot"></span>SeaOtter Ready</div>
       <h1>${safeName}</h1>
       <p>${safeDesc}</p>
     </main>

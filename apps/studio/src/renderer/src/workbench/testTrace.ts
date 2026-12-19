@@ -112,22 +112,36 @@ export function deriveAiVerificationSteps(toolCalls: readonly ToolCallView[]): A
 }
 
 const STOPWORDS = new Set([
-  'the', 'and', 'for', 'with', 'from', 'that', 'this', 'into', 'when', 'only',
-  'have', 'has', 'are', 'not', 'via', 'all', 'use', 'keep', 'must', 'should',
-  'across', 'under', 'after', 'before', 'without', 'preserve', 'preserves',
-  'support', 'zero', 'full', 'core', 'state', 'flow', 'data', 'app', 'run',
-  'submit', 'command', 'apply', 'internal', 'code', 'model', 'locked',
+  'the', 'and', 'for', 'with', 'from', 'that', 'this', 'into', 'when', 'then',
+  'must', 'will', 'should', 'keep', 'make', 'does', 'have', 'user', 'users',
+  'page', 'view', 'app', 'application', 'component', 'render', 'renders',
+  'test', 'tests', 'check', 'checks', 'state', 'data', 'file', 'files',
+  'item', 'items', 'action', 'clear', 'inline',
+  'only', 'has', 'are', 'not', 'via', 'all', 'use', 'across', 'under',
+  'after', 'before', 'without', 'preserve', 'preserves', 'support', 'full',
+  'core', 'flow', 'run', 'submit', 'command', 'apply', 'internal', 'code',
+  'model', 'locked',
 ]);
 
 function extractTokens(text: string): Set<string> {
   const out = new Set<string>();
-  const matches = text.toLowerCase().match(/[a-z0-9_.-]{3,}/g) ?? [];
-  for (const raw of matches) {
-    const clean = raw.replace(/^[._-]+|[._-]+$/g, '');
-    if (clean.length < 3 || STOPWORDS.has(clean)) continue;
-    out.add(clean);
+  const matches = text.toLowerCase().match(/[a-z0-9]{3,}/g) ?? [];
+  for (const token of matches) {
+    if (STOPWORDS.has(token)) continue;
+    out.add(token);
   }
   return out;
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function hasExplicitCriterionTag(haystack: string, criterionId: string): boolean {
+  if (!criterionId) return false;
+  const escaped = escapeRegExp(criterionId);
+  const pattern = new RegExp(`(?:@spec\\s+${escaped}(?![a-z0-9:_-])|\\[${escaped}\\])`, 'i');
+  return pattern.test(haystack);
 }
 
 export interface CriteriaCoverageResult {
@@ -141,10 +155,14 @@ export function computeCriteriaCoverage(
   files: readonly DiscoveredTestFile[],
 ): CriteriaCoverageResult {
   const allCases = files.flatMap((f) => f.cases);
-  const caseTokenCache = allCases.map((tc) => ({
-    tc,
-    tokens: extractTokens(`${tc.suite ?? ''} ${tc.title} ${tc.filePath}`),
-  }));
+  const caseTokenCache = allCases.map((tc) => {
+    const rawText = `${tc.suite ?? ''} ${tc.title} ${tc.filePath}`;
+    return {
+      tc,
+      rawText,
+      tokens: extractTokens(rawText),
+    };
+  });
 
   const byCriterionId: Record<string, DiscoveredTestCase[]> = {};
   let coveredCount = 0;
@@ -152,19 +170,33 @@ export function computeCriteriaCoverage(
 
   for (const item of criteria) {
     const itemTokens = extractTokens(item.text);
+    const soleToken = itemTokens.size === 1 ? [...itemTokens][0] : undefined;
+    const minRequiredMatches =
+      soleToken !== undefined
+        ? soleToken.length >= 5
+          ? 1
+          : Number.POSITIVE_INFINITY
+        : 2;
+
     const matched: DiscoveredTestCase[] = [];
-    if (itemTokens.size > 0) {
-      for (const entry of caseTokenCache) {
-        let overlap = 0;
-        for (const token of itemTokens) {
-          if (entry.tokens.has(token)) {
-            overlap += 1;
-            if (overlap >= 1) break;
-          }
+    for (const entry of caseTokenCache) {
+      if (hasExplicitCriterionTag(entry.rawText, item.id)) {
+        matched.push(entry.tc);
+        continue;
+      }
+      if (itemTokens.size === 0 || !Number.isFinite(minRequiredMatches)) continue;
+      let overlap = 0;
+      for (const token of itemTokens) {
+        if (entry.tokens.has(token)) {
+          overlap += 1;
+          if (overlap >= minRequiredMatches) break;
         }
-        if (overlap >= 1) matched.push(entry.tc);
+      }
+      if (overlap >= minRequiredMatches) {
+        matched.push(entry.tc);
       }
     }
+
     byCriterionId[item.id] = matched;
     if (matched.length > 0) coveredCount += 1;
     else uncoveredIds.push(item.id);

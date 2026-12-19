@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { query } from '@anthropic-ai/claude-agent-sdk';
 import {
+  antigravityCommandsFor,
   CLAUDE_LOGIN_COMMAND,
   DEFAULT_DEV_PORT,
   foldSessionState,
@@ -3597,6 +3598,111 @@ describe('each Project keeps the runtime that answered it (ONL-2914)', () => {
 
       for (const cwd of [busy, same, pinned]) expect(readArchivedChats(cwd, 'claude')).toEqual([]);
       expect(h.starts.map((start) => start.harness)).toEqual(['claude', 'claude', 'claude']);
+    });
+  });
+
+  describe('Antigravity setup Re-check recovery and Living Spec sink', () => {
+    test('noteAntigravitySetup immediately updates connection verdict and restarts a broken ACP session so prompts work without restarting SeaOtter', async () => {
+      const [cwd] = projects('acp-recheck', ['app']) as [string];
+      setSettingsHarness('antigravity');
+      setProjectHarness(cwd, 'antigravity');
+
+      const map = new SessionMap();
+      let spawnCount = 0;
+      let isLoggedIn = false;
+      const sessions: ReturnType<typeof fakeSession>[] = [];
+      const agentHost = new AgentHost(false, map, (projectCwd, harness, _tools, _onEvent, onConnection) => {
+        spawnCount += 1;
+        const loggedInAtSpawn = isLoggedIn;
+        const fake = fakeSession(projectCwd, harness);
+        const origOpen = fake.session.open.bind(fake.session);
+        fake.session.open = () => {
+          origOpen();
+          if (!loggedInAtSpawn) {
+            onConnection({ status: 'unauthenticated', harness: 'antigravity', detail: 'Authentication required (-32000)' });
+          } else {
+            onConnection({ status: 'ok', harness: 'antigravity' });
+          }
+        };
+        if (!loggedInAtSpawn) {
+          fake.session.prompt = () => false;
+        }
+        sessions.push(fake);
+        return fake.session;
+      });
+
+      try {
+        await agentHost.command({ type: 'session.start', cwd }, cwd);
+        expect(spawnCount).toBe(1);
+        expect(agentHost.snapshot({}, cwd).connection).toMatchObject({
+          status: 'unauthenticated',
+          harness: 'antigravity',
+        });
+
+        // User completes `agy login` and clicks Re-check: noteAntigravitySetup fires with 'checking' then 'ready'
+        isLoggedIn = true;
+        const commands = antigravityCommandsFor('darwin');
+        agentHost.noteAntigravitySetup({
+          status: 'checking',
+          ...commands,
+        });
+        agentHost.noteAntigravitySetup({
+          status: 'ready',
+          ...commands,
+        });
+
+        await until(
+          async () => spawnCount === 2 && sessions[0]?.closed() === true,
+          Boolean,
+          { what: 'the broken ACP session to restart', limitMs: 2_000, everyMs: 5 },
+        );
+        expect(agentHost.snapshot({}, cwd).connection).toEqual({
+          status: 'ok',
+          harness: 'antigravity',
+        });
+
+        // Prompt now succeeds immediately on the restarted healthy ACP session without spawning a 3rd session!
+        expect(await agentHost.command({ type: 'prompt', text: 'build hero section' }, cwd)).toEqual({ accepted: true });
+        expect(sessions[1]?.prompts).toEqual(['build hero section']);
+        expect(spawnCount).toBe(2);
+
+        // A subsequent Re-check while already healthy does NOT kill or restart the healthy session
+        agentHost.noteAntigravitySetup({
+          status: 'ready',
+          ...commands,
+        });
+        await new Promise((r) => setTimeout(r, 20));
+        expect(spawnCount).toBe(2);
+      } finally {
+        await agentHost.dispose();
+      }
+    });
+
+    test('wires livingSpec get and save into StudioToolSinks for project sessions', async () => {
+      const [cwd] = projects('living-spec-sink', ['app']) as [string];
+      let capturedTools: StudioToolSinks | undefined;
+      const agentHost = new AgentHost(false, new SessionMap(), (projectCwd, harness, tools) => {
+        capturedTools = tools;
+        return fakeSession(projectCwd, harness).session;
+      });
+
+      try {
+        await agentHost.command({ type: 'session.start', cwd }, cwd);
+        expect(capturedTools?.livingSpec).toBeDefined();
+        const names = studioToolDefinitions(capturedTools!).map((d) => d.name);
+        expect(names).toContain('get_living_spec');
+        expect(names).toContain('save_living_spec');
+
+        const seeded = (await capturedTools!.livingSpec!.get({})) as { taskId: string; title: string };
+        expect(seeded.taskId).toBe('task-default');
+        const saved = (await capturedTools!.livingSpec!.save({
+          spec: { ...(seeded as unknown as Record<string, unknown>), title: 'Updated Spec Title', version: 3 },
+        })) as { title: string; version: number };
+        expect(saved.title).toBe('Updated Spec Title');
+        expect(saved.version).toBe(3);
+      } finally {
+        await agentHost.dispose();
+      }
     });
   });
 });

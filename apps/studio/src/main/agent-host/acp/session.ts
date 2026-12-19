@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
+  deleteProjectFilePaths,
   modelSelectionFor,
   type AgentConnection,
   type EffortLevel,
@@ -22,16 +23,19 @@ import { readProjectAttachment } from '../../images/store.js';
 import { log as makeLog } from '../../log/index.js';
 import { stateRoot } from '../../state/root.js';
 import type { AgentBackend, BackendState, ModelPick } from '../backend.js';
+import { classifyDestructiveGit } from '../destructive-git.js';
 import { EventLog } from '../event-log.js';
 import type { TurnSummary } from '../event-log.js';
 import { buildPromptContent, formatArtifactAttachments, resolveAttachments, splitAttachments } from '../prompt-content.js';
+import { toolKind } from '../reduce.js';
+import { STUDIO_MCP_SERVER, STUDIO_TOOL_NAMES, STUDIO_TOOLS, type StudioToolName } from '../tool-names.js';
 import { StdioRpc, type RpcHandlers } from './rpc.js';
 
 const logger = makeLog('agent-host');
 
 const ACP_TOOL_KINDS: ReadonlySet<string> = new Set(['read', 'edit', 'delete', 'move', 'search', 'execute', 'think', 'fetch', 'other']);
 const TERMINAL_TOOL_STATUS: ReadonlySet<string> = new Set(['completed', 'failed']);
-const OFFERED_PERMISSION_MODES: readonly PermissionMode[] = ['default', 'acceptEdits', 'plan'];
+export const OFFERED_PERMISSION_MODES: readonly PermissionMode[] = ['default', 'acceptEdits', 'auto', 'plan'];
 
 export interface AcpSessionOptions {
   readonly cwd: string;
@@ -146,12 +150,403 @@ interface PendingPermission {
 export function agyModeFor(mode: PermissionMode): string {
   switch (mode) {
     case 'acceptEdits':
+    case 'auto':
       return 'accept-edits';
     case 'plan':
       return 'plan';
     default:
       return 'default';
   }
+}
+
+const STUDIO_TOOL_SET: ReadonlySet<string> = new Set<string>(STUDIO_TOOL_NAMES);
+
+const EXTRA_ONLOOK_MCP_TOOLS: ReadonlySet<string> = new Set([
+  'create_github_repo',
+  'get_onlook_guide',
+  'open_folder',
+  'list_projects',
+  'open_project',
+  'create_project',
+  'list_tabs',
+  'close_tabs',
+  'list_project_files',
+  'read_project_file',
+  'write_project_file',
+  'edit_project_file',
+  'resize_frame',
+  'emote',
+  'point_at',
+  'park_cursor',
+  'show_frame',
+  'get_view',
+]);
+
+const READ_ONLY_STUDIO_LEAVES: ReadonlySet<string> = new Set([
+  'list_frames',
+  'list_pages',
+  'read_frame',
+  'capture_frame',
+  'get_project_setup',
+  'get_living_spec',
+  'read_sample',
+  'get_onlook_guide',
+  'list_projects',
+  'list_tabs',
+  'list_project_files',
+  'read_project_file',
+  'get_view',
+]);
+
+const AUTO_OUTSIDE_ONLOOK_LEAVES: ReadonlySet<string> = new Set([
+  ...READ_ONLY_STUDIO_LEAVES,
+  'point_at',
+  'park_cursor',
+  'show_frame',
+  'emote',
+  'resize_frame',
+]);
+
+const SAFE_ACCEPT_EDITS_CMD =
+  /^\s*(ls|pwd|cat|head|tail|wc|rg|grep|find|which|node\s+--test|node\s+--check|npm\s+test|npm\s+run\s+(test|typecheck|lint)|bun\s+test|git\s+(status|diff|log|show|branch|rev-parse))\b/;
+
+export interface NormalizedAcpToolCall {
+  name: string;
+  title: string;
+  kind: ToolKind;
+  target?: string;
+  input?: Record<string, unknown>;
+  studioLeaf?: string;
+}
+
+function strField(record: Record<string, unknown> | undefined, ...keys: string[]): string | undefined {
+  if (record === undefined) return undefined;
+  for (const key of keys) {
+    const val = record[key];
+    if (typeof val === 'string' && val !== '') return val;
+  }
+  return undefined;
+}
+
+function normalizeFileUri(raw: string | undefined): string | undefined {
+  if (raw === undefined || raw === '') return undefined;
+  if (raw.startsWith('file://')) {
+    try {
+      return decodeURIComponent(raw.slice('file://'.length));
+    } catch {
+      return raw.slice('file://'.length);
+    }
+  }
+  return raw;
+}
+
+function extractStudioLeaf(rawTitle: string | undefined, obj: Record<string, unknown> | undefined): string | undefined {
+  const candidates: string[] = [];
+  if (rawTitle !== undefined && rawTitle.trim() !== '') candidates.push(rawTitle.trim());
+  const server = strField(obj, 'server', 'serverName');
+  const toolField = strField(obj, 'tool', 'toolName', 'name');
+  if (toolField !== undefined) {
+    if (server !== undefined && /^(?:onlook(?:[-_]studio)?|studio)$/i.test(server.trim())) {
+      candidates.push(`mcp__onlook__${toolField.trim()}`);
+    } else {
+      candidates.push(toolField.trim());
+    }
+  }
+
+  for (const candidate of candidates) {
+    const prefixed =
+      /^(?:mcp__(?:onlook(?:[-_]studio)?|studio)__|onlook(?:[-_]studio)?\s*[:/.]\s*)([a-zA-Z0-9_]+)$/i.exec(candidate) ??
+      /(?:mcp__(?:onlook(?:[-_]studio)?|studio)__|\bonlook(?:[-_]studio)?[:/.]\s*)([a-zA-Z0-9_]+)\b/i.exec(candidate);
+    if (prefixed?.[1]) {
+      const rawLeaf = prefixed[1];
+      const sampleAlias = rawLeaf.replace(/_artifact$/, '_sample');
+      return STUDIO_TOOL_SET.has(sampleAlias) ? sampleAlias : rawLeaf;
+    }
+    const sampleAlias = candidate.replace(/_artifact$/, '_sample');
+    if (STUDIO_TOOL_SET.has(sampleAlias)) return sampleAlias;
+    if (STUDIO_TOOL_SET.has(candidate) || EXTRA_ONLOOK_MCP_TOOLS.has(candidate)) return candidate;
+  }
+  return undefined;
+}
+
+function extractCommandFromTitle(rawTitle: string | undefined): string | undefined {
+  if (rawTitle === undefined) return undefined;
+  const trimmed = rawTitle.trim();
+  if (trimmed === '' || /^(?:tool|execute|bash|shell|terminal|command|run\s+command)$/i.test(trimmed)) return undefined;
+  const stripped = trimmed
+    .replace(/^(?:run(?:\s+command)?|execute(?:\s+command)?|terminal|bash|shell)\s*:?\s+/i, '')
+    .trim();
+  const unquoted = /^`([^`]+)`$/.exec(stripped)?.[1]?.trim() ?? stripped;
+  return unquoted !== '' && !/^(?:tool|execute)$/i.test(unquoted) ? unquoted : undefined;
+}
+
+function extractPathFromTitle(rawTitle: string | undefined): string | undefined {
+  if (rawTitle === undefined) return undefined;
+  const trimmed = rawTitle.trim();
+  if (trimmed === '' || /^(?:tool|read|edit|write|delete|create|file|read\s+file|edit\s+file|write\s+file|delete\s+file)$/i.test(trimmed)) {
+    return undefined;
+  }
+  const backticked = /`([^`]+)`/.exec(trimmed)?.[1]?.trim();
+  if (backticked && (/[\\/]/.test(backticked) || /\.[a-zA-Z0-9]{1,10}$/.test(backticked))) {
+    return normalizeFileUri(backticked);
+  }
+  const stripped = trimmed
+    .replace(/^(?:read|view|open|edit|write|create|update|modify|patch|delete|remove)(?:\s+file)?\s*:?\s+/i, '')
+    .replace(/\s+\(lines?\s+\d+.*$/i, '')
+    .replace(/^['"`]|['"`]$/g, '')
+    .trim();
+  if (stripped === '' || /\s/.test(stripped) || /^(?:tool|file)$/i.test(stripped)) return undefined;
+  return normalizeFileUri(stripped);
+}
+
+export function normalizeAcpToolCall(
+  rawTitle: string | undefined,
+  rawKind: string | undefined,
+  rawInput: unknown,
+): NormalizedAcpToolCall {
+  const obj =
+    rawInput !== null && rawInput !== undefined && typeof rawInput === 'object' && !Array.isArray(rawInput)
+      ? (rawInput as Record<string, unknown>)
+      : undefined;
+
+  const studioLeaf = extractStudioLeaf(rawTitle, obj);
+  if (studioLeaf !== undefined) {
+    const nestedArgs =
+      obj !== undefined &&
+      typeof obj['arguments'] === 'object' &&
+      obj['arguments'] !== null &&
+      !Array.isArray(obj['arguments'])
+        ? (obj['arguments'] as Record<string, unknown>)
+        : undefined;
+    const normalizedInput = nestedArgs !== undefined ? { ...nestedArgs, ...obj } : obj;
+    const studioName = `mcp__${STUDIO_MCP_SERVER}__${studioLeaf}`;
+    const mcpKind: ToolKind =
+      typeof rawKind === 'string' && ACP_TOOL_KINDS.has(rawKind) && rawKind !== 'other'
+        ? (rawKind as ToolKind)
+        : toolKind(studioName);
+    const mcpTarget = strField(normalizedInput, 'file_path', 'path', 'url', 'frame_id', 'task_id', 'page_id');
+    return {
+      name: studioName,
+      title: rawTitle && rawTitle !== 'tool' ? rawTitle : studioLeaf.replace(/_/g, ' '),
+      kind: mcpKind,
+      ...(mcpTarget === undefined ? {} : { target: mcpTarget }),
+      ...(normalizedInput === undefined ? {} : { input: normalizedInput }),
+      studioLeaf,
+    };
+  }
+
+  const baseKind: ToolKind = typeof rawKind === 'string' && ACP_TOOL_KINDS.has(rawKind) ? (rawKind as ToolKind) : 'other';
+  const rawCmd = obj?.['command'] ?? obj?.['CommandLine'] ?? obj?.['cmd'];
+
+  if (baseKind === 'execute' || typeof rawCmd === 'string') {
+    const command = (typeof rawCmd === 'string' && rawCmd !== '' ? rawCmd : undefined) ?? extractCommandFromTitle(rawTitle);
+    const description = strField(obj, 'toolSummary', 'description');
+    return {
+      name: 'Bash',
+      kind: 'execute',
+      title: rawTitle || command || 'Run command',
+      ...(command !== undefined ? { target: command } : {}),
+      input: {
+        ...obj,
+        ...(command !== undefined ? { command } : {}),
+        ...(description !== undefined ? { description } : {}),
+      },
+    };
+  }
+
+  if (baseKind === 'read') {
+    const filePath = normalizeFileUri(strField(obj, 'file_path', 'path', 'Path', 'TargetFile', 'uri')) ?? extractPathFromTitle(rawTitle);
+    return {
+      name: 'Read',
+      kind: 'read',
+      title: rawTitle || filePath || 'Read file',
+      ...(filePath !== undefined ? { target: filePath } : {}),
+      input: {
+        ...obj,
+        ...(filePath !== undefined ? { file_path: filePath } : {}),
+      },
+    };
+  }
+
+  if (baseKind === 'edit') {
+    const filePath = normalizeFileUri(strField(obj, 'file_path', 'path', 'Path', 'TargetFile', 'uri')) ?? extractPathFromTitle(rawTitle);
+    const name = /\b(write|create)\b/i.test(rawTitle ?? '') ? 'Write' : 'Edit';
+    return {
+      name,
+      kind: 'edit',
+      title: rawTitle || filePath || 'Edit file',
+      ...(filePath !== undefined ? { target: filePath } : {}),
+      input: {
+        ...obj,
+        ...(filePath !== undefined ? { file_path: filePath } : {}),
+      },
+    };
+  }
+
+  if (baseKind === 'delete') {
+    const filePath = normalizeFileUri(strField(obj, 'file_path', 'path', 'Path', 'TargetFile', 'uri')) ?? extractPathFromTitle(rawTitle);
+    return {
+      name: 'Delete',
+      kind: 'delete',
+      title: rawTitle || filePath || 'Delete file',
+      ...(filePath !== undefined ? { target: filePath } : {}),
+      input: {
+        ...obj,
+        ...(filePath !== undefined ? { file_path: filePath } : {}),
+      },
+    };
+  }
+
+  if (baseKind === 'search') {
+    const fallbackPattern =
+      rawTitle && rawTitle !== 'tool' && rawTitle !== 'search'
+        ? rawTitle.replace(/^(?:search|grep|find)\s*:?\s+/i, '').trim() || rawTitle
+        : undefined;
+    const pattern = strField(obj, 'pattern', 'query', 'Query', 'Pattern') ?? fallbackPattern;
+    return {
+      name: 'Grep',
+      kind: 'search',
+      title: rawTitle || pattern || 'Search',
+      ...(pattern !== undefined ? { target: pattern } : {}),
+      input: {
+        ...obj,
+        ...(pattern !== undefined ? { pattern } : {}),
+      },
+    };
+  }
+
+  if (baseKind === 'fetch') {
+    const fallbackUrl =
+      rawTitle && rawTitle !== 'tool' && rawTitle !== 'fetch'
+        ? rawTitle.replace(/^(?:fetch|get|open)\s*:?\s+/i, '').trim() || rawTitle
+        : undefined;
+    const url = strField(obj, 'url', 'Url', 'uri') ?? fallbackUrl;
+    return {
+      name: 'WebFetch',
+      kind: 'fetch',
+      title: rawTitle || url || 'Fetch URL',
+      ...(url !== undefined ? { target: url } : {}),
+      input: {
+        ...obj,
+        ...(url !== undefined ? { url } : {}),
+      },
+    };
+  }
+
+  return {
+    name: rawTitle && rawTitle !== 'tool' ? rawTitle : (rawKind || 'tool'),
+    title: rawTitle || rawKind || 'tool',
+    kind: baseKind,
+    ...(obj === undefined ? {} : { input: obj }),
+  };
+}
+
+function isAutoApprovedStudioLeaf(leaf: string): boolean {
+  if (STUDIO_TOOL_SET.has(leaf)) {
+    return STUDIO_TOOLS[leaf as StudioToolName].approval === 'auto';
+  }
+  return AUTO_OUTSIDE_ONLOOK_LEAVES.has(leaf);
+}
+
+function commandOf(normalized: NormalizedAcpToolCall): string {
+  const fromInput = normalized.input?.['command'];
+  if (typeof fromInput === 'string' && fromInput !== '') return fromInput;
+  return normalized.target ?? '';
+}
+
+function isSafeAcceptEditsCommand(command: string): boolean {
+  if (command.trim() === '') return false;
+  if (/[;&|><`$\r\n]/.test(command)) return false;
+  if (!SAFE_ACCEPT_EDITS_CMD.test(command)) return false;
+  if (classifyDestructiveGit(command) !== undefined) return false;
+  if (/^\s*git\s+branch\b.*\s(?:-[dDmMf]|--(?:delete|move|force))\b/.test(command)) return false;
+  if (/^\s*find\b.*\s-(?:delete|exec|execdir|ok|okdir)\b/.test(command)) return false;
+  return true;
+}
+
+function isDangerousRecursiveRm(command: string): boolean {
+  if (!/\brm\s+(?:-[a-zA-Z]*[rR][a-zA-Z]*\s+|.*--recursive\b)/.test(command)) return false;
+  for (const segment of command.split(/[;&|\r\n]+/)) {
+    const tokens = segment
+      .trim()
+      .split(/\s+/)
+      .map((tok) => tok.replace(/^['"]|['"]$/g, ''))
+      .filter((tok) => tok !== '');
+    const rmIdx = tokens.findIndex((tok) => tok === 'rm' || tok.endsWith('/rm'));
+    if (rmIdx === -1) continue;
+    const afterRm = tokens.slice(rmIdx + 1);
+    const hasRecursive = afterRm.some((tok) => /^-[a-zA-Z]*[rR]/.test(tok) || tok === '--recursive');
+    if (!hasRecursive) continue;
+    for (const arg of afterRm) {
+      if (arg === '--') continue;
+      if (arg.startsWith('-')) continue;
+      if (
+        arg === '/' ||
+        arg === '/.' ||
+        arg === '/..' ||
+        /^\/\*+$/.test(arg) ||
+        arg === '..' ||
+        arg.startsWith('../') ||
+        arg.startsWith('..\\') ||
+        /(?:^|[\\/])\.\.(?:[\\/]|$)/.test(arg) ||
+        arg === '~' ||
+        arg.startsWith('~/') ||
+        arg === '$HOME' ||
+        arg.startsWith('$HOME/') ||
+        arg.startsWith('${HOME}')
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+export function shouldAutoApproveAcpPermission(
+  mode: PermissionMode,
+  normalized: NormalizedAcpToolCall,
+): boolean {
+  if (mode === 'plan' || mode === 'read-only') {
+    if (normalized.studioLeaf !== undefined) {
+      return READ_ONLY_STUDIO_LEAVES.has(normalized.studioLeaf);
+    }
+    return normalized.kind === 'read' || normalized.kind === 'search' || normalized.kind === 'think';
+  }
+
+  if (normalized.studioLeaf !== undefined) {
+    if (isAutoApprovedStudioLeaf(normalized.studioLeaf)) {
+      return mode === 'default' || mode === 'acceptEdits' || mode === 'auto';
+    }
+    if (mode !== 'auto') return false;
+    return normalized.studioLeaf !== 'share_canvas_item';
+  }
+
+  if (mode === 'acceptEdits') {
+    if (
+      normalized.kind === 'read' ||
+      normalized.kind === 'search' ||
+      normalized.kind === 'think' ||
+      normalized.kind === 'fetch' ||
+      normalized.kind === 'edit'
+    ) {
+      return true;
+    }
+    if (normalized.kind === 'execute') {
+      return isSafeAcceptEditsCommand(commandOf(normalized));
+    }
+    return false;
+  }
+
+  if (mode === 'auto') {
+    const command = commandOf(normalized);
+    if (normalized.kind === 'execute' || command !== '') {
+      if (classifyDestructiveGit(command) !== undefined) return false;
+      if (isDangerousRecursiveRm(command)) return false;
+    }
+    return true;
+  }
+
+  return false;
 }
 
 export function effortLevelsFromAcp(created: AcpSessionNewResult): EffortLevel[] {
@@ -233,7 +628,18 @@ export class AcpSession implements AgentBackend {
   private effort?: EffortLevel;
   private mode: PermissionMode;
   private readonly permissions = new Map<string, PendingPermission>();
-  private readonly openTools = new Map<string, { name: string; startedAt: number; status: ToolStatus }>();
+  private readonly openTools = new Map<
+    string,
+    {
+      name: string;
+      title: string;
+      kind: ToolKind;
+      target?: string;
+      input?: Record<string, unknown>;
+      startedAt: number;
+      status: ToolStatus;
+    }
+  >();
   private readonly blocks = new Map<'text' | 'thinking', { blockId: string; text: string }>();
   private contextWindow: { used?: number; size?: number } = {};
   private turnCostUsd?: number;
@@ -434,6 +840,7 @@ export class AcpSession implements AgentBackend {
         code: missing ? 'cli_missing' : unauth ? 'credential_rejected' : 'unknown',
       });
       this.opts.onConnection({ status, harness: 'antigravity', detail: message });
+      this.opts.onExited?.();
     }
   }
 
@@ -504,20 +911,59 @@ export class AcpSession implements AgentBackend {
   private startTool(update: AcpUpdate): void {
     const toolCallId = typeof update['toolCallId'] === 'string' ? update['toolCallId'] : undefined;
     if (toolCallId === undefined) return;
-    const title = typeof update['title'] === 'string' ? update['title'] : (typeof update['kind'] === 'string' ? update['kind'] : 'tool');
-    const kind = typeof update['kind'] === 'string' && ACP_TOOL_KINDS.has(update['kind']) ? (update['kind'] as ToolKind) : 'other';
+    const rawTitle = typeof update['title'] === 'string' ? update['title'] : undefined;
+    const rawKind = typeof update['kind'] === 'string' ? update['kind'] : undefined;
+    const rawInput = update['rawInput'] ?? update['input'];
+    const normalized = normalizeAcpToolCall(rawTitle, rawKind, rawInput);
     const status = this.statusOf(update['status']);
-    const input = update['rawInput'] ?? update['input'];
-    this.openTools.set(toolCallId, { name: title, startedAt: Date.now(), status });
+
+    const existing = this.openTools.get(toolCallId);
+    if (existing !== undefined) {
+      const nextName = existing.name === 'tool' && normalized.name !== 'tool' ? normalized.name : existing.name;
+      const nextKind = existing.kind === 'other' && normalized.kind !== 'other' ? normalized.kind : existing.kind;
+      const nextTitle = rawTitle !== undefined && rawTitle !== 'tool' ? normalized.title : existing.title;
+      const nextTarget = normalized.target ?? existing.target;
+      const nextInput =
+        normalized.input !== undefined ? { ...existing.input, ...normalized.input } : existing.input;
+      this.openTools.set(toolCallId, {
+        ...existing,
+        name: nextName,
+        kind: nextKind,
+        title: nextTitle,
+        ...(nextTarget === undefined ? {} : { target: nextTarget }),
+        ...(nextInput === undefined ? {} : { input: nextInput }),
+        status,
+      });
+      this.log.push({
+        type: 'tool.update',
+        toolCallId,
+        status,
+        title: nextTitle,
+        ...(nextTarget === undefined ? {} : { target: nextTarget }),
+        ...(nextInput === undefined ? {} : { input: nextInput }),
+      });
+      return;
+    }
+
+    this.openTools.set(toolCallId, {
+      name: normalized.name,
+      title: normalized.title,
+      kind: normalized.kind,
+      ...(normalized.target === undefined ? {} : { target: normalized.target }),
+      ...(normalized.input === undefined ? {} : { input: normalized.input }),
+      startedAt: Date.now(),
+      status,
+    });
     this.log.push({
       type: 'tool.start',
       toolCallId,
-      name: title,
-      kind,
-      title,
+      name: normalized.name,
+      kind: normalized.kind,
+      title: normalized.title,
+      ...(normalized.target === undefined ? {} : { target: normalized.target }),
       status,
       source: 'assistant',
-      ...(input === undefined ? {} : { input }),
+      ...(normalized.input === undefined ? {} : { input: normalized.input }),
     });
   }
 
@@ -526,24 +972,53 @@ export class AcpSession implements AgentBackend {
     if (toolCallId === undefined) return;
     const open = this.openTools.get(toolCallId);
     const status = this.statusOf(update['status'] ?? open?.status);
-    const title = typeof update['title'] === 'string' ? update['title'] : undefined;
-    const input = update['rawInput'] ?? update['input'];
+    const rawTitle = typeof update['title'] === 'string' ? update['title'] : undefined;
+    const rawKind = typeof update['kind'] === 'string' ? update['kind'] : open?.kind;
+    const rawInput = update['rawInput'] ?? update['input'];
 
     if (open === undefined) {
       this.startTool({ ...update, status });
       return;
     }
 
+    const normalized =
+      rawTitle !== undefined || rawInput !== undefined
+        ? normalizeAcpToolCall(rawTitle ?? open.title, rawKind, rawInput ?? open.input)
+        : undefined;
+    const nextTitle = rawTitle !== undefined ? (normalized?.title ?? rawTitle) : undefined;
+    const nextTarget = normalized?.target ?? open.target;
+    const nextInput =
+      normalized?.input !== undefined ? { ...open.input, ...normalized.input } : open.input;
+
     if (!TERMINAL_TOOL_STATUS.has(status)) {
-      this.openTools.set(toolCallId, { ...open, ...(title === undefined ? {} : { name: title }), status });
+      this.openTools.set(toolCallId, {
+        ...open,
+        name: open.name,
+        kind: open.kind,
+        ...(nextTitle === undefined ? {} : { title: nextTitle }),
+        ...(nextTarget === undefined ? {} : { target: nextTarget }),
+        ...(nextInput === undefined ? {} : { input: nextInput }),
+        status,
+      });
       this.log.push({
         type: 'tool.update',
         toolCallId,
         status,
-        ...(title === undefined ? {} : { title }),
-        ...(input === undefined ? {} : { input }),
+        ...(nextTitle === undefined ? {} : { title: nextTitle }),
+        ...(nextTarget === undefined ? {} : { target: nextTarget }),
+        ...(rawInput === undefined && normalized?.input === undefined ? {} : { input: nextInput }),
       });
       return;
+    }
+
+    if ((rawInput !== undefined || nextTitle !== undefined) && (nextTarget !== open.target || rawInput !== undefined)) {
+      this.log.push({
+        type: 'tool.update',
+        toolCallId,
+        ...(nextTitle === undefined ? {} : { title: nextTitle }),
+        ...(nextTarget === undefined ? {} : { target: nextTarget }),
+        ...(nextInput === undefined ? {} : { input: nextInput }),
+      });
     }
 
     const result = textOfContent(update['content']) || textOfContent(update['rawOutput']);
@@ -595,30 +1070,64 @@ export class AcpSession implements AgentBackend {
             ? 'reject_once'
             : 'allow_once',
       }));
-    const requestId = String(id);
-    this.permissions.set(requestId, {
-      rpcId: id,
-      toolCallId,
-      toolName: toolCall?.title ?? toolCall?.kind ?? 'tool',
-      options,
-    });
+
+    const normalized = normalizeAcpToolCall(toolCall?.title, toolCall?.kind, toolCall?.rawInput);
     if (!this.log.hasAnnounced(toolCallId)) {
       this.startTool({
         toolCallId,
-        title: toolCall?.title ?? toolCall?.kind ?? 'tool',
+        title: toolCall?.title,
         kind: toolCall?.kind,
         status: 'pending',
         rawInput: toolCall?.rawInput,
       });
     }
+
+    if (shouldAutoApproveAcpPermission(this.mode, normalized)) {
+      const preferAlways =
+        normalized.studioLeaf !== undefined ||
+        normalized.kind === 'read' ||
+        normalized.kind === 'search' ||
+        normalized.kind === 'think';
+      const allowOption = preferAlways
+        ? (options.find((opt) => opt.kind === 'allow_always') ?? options.find((opt) => opt.kind === 'allow_once'))
+        : (options.find((opt) => opt.kind === 'allow_once') ?? options.find((opt) => opt.kind === 'allow_always'));
+      if (allowOption !== undefined) {
+        this.peer?.respond(id, { outcome: { outcome: 'selected', optionId: allowOption.optionId } });
+        return;
+      }
+    }
+
+    const requestId = String(id);
+    this.permissions.set(requestId, {
+      rpcId: id,
+      toolCallId,
+      toolName: normalized.name,
+      options,
+    });
+    const command = commandOf(normalized);
+    const destructiveClass =
+      normalized.kind === 'execute' && command !== '' ? classifyDestructiveGit(command) : undefined;
+    const deletePaths =
+      normalized.studioLeaf === 'delete_project_file' ? deleteProjectFilePaths(normalized.input).paths : undefined;
+
     this.log.parkQuestion(Date.now());
     this.log.push({
       type: 'permission.requested',
       requestId,
       toolCallId,
-      toolName: toolCall?.title ?? toolCall?.kind ?? 'tool',
-      ...(toolCall?.title === undefined ? {} : { title: toolCall.title }),
-      ...(toolCall?.rawInput === undefined ? {} : { input: toolCall.rawInput }),
+      toolName: normalized.name,
+      title: normalized.title,
+      ...((normalized.kind === 'read' || normalized.kind === 'edit' || normalized.kind === 'delete') &&
+      normalized.target !== undefined
+        ? { blockedPath: normalized.target }
+        : {}),
+      ...(deletePaths === undefined ? {} : { deletePaths }),
+      ...(destructiveClass === undefined ? {} : { destructiveClass }),
+      ...(normalized.input !== undefined
+        ? { input: normalized.input }
+        : toolCall?.rawInput !== undefined
+          ? { input: toolCall.rawInput }
+          : {}),
       options,
     });
     this.publishState();
@@ -789,6 +1298,7 @@ export class AcpSession implements AgentBackend {
   }
 
   async setPermissionMode(mode: PermissionMode): Promise<boolean> {
+    if (!OFFERED_PERMISSION_MODES.includes(mode)) return false;
     if (!(await this.selectMode(mode))) return false;
     this.mode = mode;
     this.log.push({ type: 'session.settings', permissionMode: mode });

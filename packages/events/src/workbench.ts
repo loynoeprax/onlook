@@ -12,6 +12,7 @@ export interface AcceptanceCriterion {
   target: 'both' | 'desktop' | 'mobile';
   status: 'pending' | 'passed' | 'failed';
   note?: string;
+  verifiedAtSha?: string;
 }
 
 export interface WorkbenchTask {
@@ -494,3 +495,36 @@ export interface DeployStreamEvent {
   durationMs?: number;
   ts: string;
 }
+
+export interface GhCliStatusResult {
+  installed: boolean;
+  authenticated: boolean;
+  account?: string;
+  installCommand: string;
+  loginCommand: string;
+  detail?: string;
+}
+
+export interface WorkbenchFileDiffRequest {
+  workspacePath: string;
+  filePath: string;
+}
+
+export interface WorkbenchFileDiffResult {
+  ok: boolean;
+  filePath: string;
+  diff: string;
+  truncated?: boolean;
+  error?: string;
+}
+
+export interface WorkbenchCreatePrRequest {
+  workspacePath: string;
+  title: string;
+  body?: string;
+  baseBranch?: string;
+}
+
+export type WorkbenchCreatePrResult =
+  | { ok: true; url: string; branch: string }
+  | { ok: false; error: string };

@@ -3,6 +3,7 @@ import type { WebviewTag } from 'electron';
 import { useEffect, useRef, useState } from 'react';
 import type { WorkbenchStage } from '@studio/events';
 import {
+  ElementPickerIcon,
   GlyphBranch,
   GlyphFolder,
   GlyphPlus,
@@ -44,6 +45,22 @@ function isWebviewAttached(el: WebviewTag): boolean {
   } catch {
     return false;
   }
+}
+
+function safeGetWebviewUrl(el: WebviewTag): string {
+  try {
+    return el.getURL();
+  } catch {
+    return '';
+  }
+}
+
+function dispatchWorkbenchPrompt(prompt: string): void {
+  window.dispatchEvent(
+    new CustomEvent('seaotter:send-chat-prompt', {
+      detail: { prompt },
+    }),
+  );
 }
 
 function isExternalHttpsUrl(candidate: string): boolean {
@@ -298,22 +315,228 @@ function DevelopStageView(): React.JSX.Element {
   );
 }
 
+interface PickedPreviewElement {
+  viewport: 'Desktop (1440×900)' | 'Mobile (390×844)';
+  tag: string;
+  selector: string;
+  text: string;
+  size: string;
+}
+
+const PREVIEW_RUNTIME_MONITOR_SCRIPT = `
+(() => {
+  if (window.__seaotterRuntimeMonitorInstalled) return;
+  window.__seaotterRuntimeMonitorInstalled = true;
+  window.__seaotterRuntimeQueue = [];
+  const pushErr = (msg) => {
+    if (!Array.isArray(window.__seaotterRuntimeQueue)) window.__seaotterRuntimeQueue = [];
+    if (window.__seaotterRuntimeQueue.length < 30) window.__seaotterRuntimeQueue.push(String(msg));
+  };
+  window.addEventListener('unhandledrejection', (ev) => {
+    const reason = ev.reason && ev.reason.message ? ev.reason.message : String(ev.reason || 'Promise rejected');
+    pushErr('[Unhandled Promise] ' + reason);
+  });
+  if (typeof window.fetch === 'function') {
+    const origFetch = window.fetch.bind(window);
+    window.fetch = async (...args) => {
+      const res = await origFetch(...args);
+      if (res && res.status >= 400) {
+        const target = typeof args[0] === 'string' ? args[0] : (args[0] && args[0].url) || 'request';
+        pushErr('[HTTP ' + res.status + '] ' + target);
+      }
+      return res;
+    };
+  }
+  window.__seaotterDrainRuntimeErrors = () => {
+    const out = Array.isArray(window.__seaotterRuntimeQueue) ? window.__seaotterRuntimeQueue.slice() : [];
+    window.__seaotterRuntimeQueue = [];
+    return out;
+  };
+})();
+`;
+
+const PREVIEW_DRAIN_ERRORS_SCRIPT =
+  'typeof window.__seaotterDrainRuntimeErrors === "function" ? window.__seaotterDrainRuntimeErrors() : []';
+
+function drainPreviewGuestRuntimeErrors(
+  el: WebviewTag,
+  onBatch: (items: string[]) => void,
+): void {
+  if (!isWebviewAttached(el)) return;
+  void el
+    .executeJavaScript(PREVIEW_DRAIN_ERRORS_SCRIPT)
+    .then((raw: unknown) => {
+      if (Array.isArray(raw) && raw.length > 0) {
+        const valid = raw.filter((item): item is string => typeof item === 'string' && item.trim().length > 0);
+        if (valid.length > 0) onBatch(valid);
+      }
+    })
+    .catch(() => {});
+}
+
+function syncPreviewGuestPickMode(
+  el: WebviewTag,
+  enabled: boolean,
+  viewport: 'Desktop (1440×900)' | 'Mobile (390×844)',
+  onPicked: (picked: PickedPreviewElement) => void,
+): void {
+  if (!isWebviewAttached(el)) return;
+  if (!enabled) {
+    void el
+      .executeJavaScript(
+        'if (window.__seaotterPickCleanup) { window.__seaotterPickCleanup(); window.__seaotterPickCleanup = null; }',
+      )
+      .catch(() => {});
+    return;
+  }
+  const script = `
+new Promise((resolve) => {
+  const BOX_ID = '__seaotter_pick_overlay__';
+  if (window.__seaotterPickCleanup) {
+    window.__seaotterPickCleanup();
+    window.__seaotterPickCleanup = null;
+  }
+  let box = document.getElementById(BOX_ID);
+  if (!box) {
+    box = document.createElement('div');
+    box.id = BOX_ID;
+    box.style.cssText = 'position:fixed;pointer-events:none;border:2px solid #2563eb;background:rgba(37,99,235,0.08);border-radius:4px;z-index:2147483647;display:none;transition:all 60ms ease-out;';
+    document.documentElement.appendChild(box);
+  }
+  const describeSelector = (node) => {
+    const parts = [];
+    let cur = node;
+    let depth = 0;
+    while (cur && cur.nodeType === 1 && depth < 4 && cur !== document.body && cur !== document.documentElement) {
+      let seg = cur.tagName.toLowerCase();
+      const oid = cur.getAttribute('data-oid') || cur.getAttribute('data-testid');
+      if (oid) {
+        seg += '[data-testid="' + oid + '"]';
+        parts.unshift(seg);
+        break;
+      }
+      if (cur.id) {
+        seg += '#' + cur.id;
+        parts.unshift(seg);
+        break;
+      }
+      const cls = Array.from(cur.classList || []).slice(0, 2).join('.');
+      if (cls) seg += '.' + cls;
+      parts.unshift(seg);
+      cur = cur.parentElement;
+      depth += 1;
+    }
+    return parts.join(' > ') || node.tagName.toLowerCase();
+  };
+  const cleanup = () => {
+    document.removeEventListener('mousemove', onMove, true);
+    document.removeEventListener('click', onClick, true);
+    document.documentElement.style.cursor = '';
+    const existing = document.getElementById(BOX_ID);
+    if (existing) existing.remove();
+  };
+  const onMove = (ev) => {
+    const t = ev.target;
+    if (!t || t === box || !t.getBoundingClientRect) return;
+    const r = t.getBoundingClientRect();
+    box.style.display = 'block';
+    box.style.left = r.left + 'px';
+    box.style.top = r.top + 'px';
+    box.style.width = Math.max(4, r.width) + 'px';
+    box.style.height = Math.max(4, r.height) + 'px';
+  };
+  const onClick = (ev) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    const t = ev.target;
+    if (!t || !t.tagName) return;
+    const r = t.getBoundingClientRect();
+    const payload = {
+      tag: t.tagName.toLowerCase(),
+      selector: describeSelector(t),
+      text: String(t.innerText || t.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 72),
+      size: Math.round(r.width) + '×' + Math.round(r.height) + 'px',
+    };
+    cleanup();
+    window.__seaotterPickCleanup = null;
+    resolve(payload);
+  };
+  document.addEventListener('mousemove', onMove, true);
+  document.addEventListener('click', onClick, true);
+  document.documentElement.style.cursor = 'crosshair';
+  window.__seaotterPickCleanup = () => {
+    cleanup();
+    resolve(null);
+  };
+})
+`;
+  void el
+    .executeJavaScript(script, true)
+    .then((raw: unknown) => {
+      if (!raw || typeof raw !== 'object') return;
+      const obj = raw as { tag?: unknown; selector?: unknown; text?: unknown; size?: unknown };
+      if (typeof obj.selector !== 'string' || !obj.selector) return;
+      onPicked({
+        viewport,
+        tag: typeof obj.tag === 'string' && obj.tag ? obj.tag : 'element',
+        selector: obj.selector,
+        text: typeof obj.text === 'string' ? obj.text : '',
+        size: typeof obj.size === 'string' ? obj.size : '',
+      });
+    })
+    .catch(() => {});
+}
+
 function PreviewWebview({
   url,
+  viewport,
+  pickMode,
   reloadNonce,
   navNonce,
   style,
+  onStartDevServer,
+  onRetry,
+  onRuntimeErrorsChange,
+  onPickElement,
 }: {
   url: string;
+  viewport: 'Desktop (1440×900)' | 'Mobile (390×844)';
+  pickMode: boolean;
   reloadNonce: number;
   navNonce: number;
   style: React.CSSProperties;
+  onStartDevServer: () => void;
+  onRetry: () => void;
+  onRuntimeErrorsChange: (errors: string[]) => void;
+  onPickElement: (picked: PickedPreviewElement) => void;
 }): React.JSX.Element {
   const webviewRef = useRef<WebviewTag | null>(null);
   const readyRef = useRef(false);
   const loadedUrlRef = useRef('');
   const latestUrlRef = useRef(url);
+  const pickModeRef = useRef(pickMode);
   const lastNavNonceRef = useRef(navNonce);
+  const failedDuringNavRef = useRef(false);
+  const runtimeErrorsRef = useRef<string[]>([]);
+  const onRuntimeErrorsRef = useRef(onRuntimeErrorsChange);
+  const onPickElementRef = useRef(onPickElement);
+  const [loadError, setLoadError] = useState<{ code: number; description: string } | null>(null);
+
+  useEffect(() => {
+    onRuntimeErrorsRef.current = onRuntimeErrorsChange;
+  }, [onRuntimeErrorsChange]);
+
+  useEffect(() => {
+    onPickElementRef.current = onPickElement;
+  }, [onPickElement]);
+
+  useEffect(() => {
+    pickModeRef.current = pickMode;
+    const el = webviewRef.current;
+    if (el && readyRef.current) {
+      syncPreviewGuestPickMode(el, pickMode, viewport, (picked) => onPickElementRef.current(picked));
+    }
+  }, [pickMode, viewport]);
 
   useEffect(() => {
     latestUrlRef.current = url;
@@ -324,23 +547,100 @@ function PreviewWebview({
     if (!el) return;
     readyRef.current = false;
     loadedUrlRef.current = '';
+    failedDuringNavRef.current = false;
+    runtimeErrorsRef.current = [];
+    onRuntimeErrorsRef.current([]);
+    setLoadError(null);
+
     const navigateOnceReady = () => {
       if (readyRef.current) return;
       readyRef.current = true;
       const target = latestUrlRef.current;
       if (target && loadedUrlRef.current !== target) {
         loadedUrlRef.current = target;
+        failedDuringNavRef.current = false;
+        runtimeErrorsRef.current = [];
+        onRuntimeErrorsRef.current([]);
+        setLoadError(null);
         void el.loadURL(target).catch(() => {});
       }
     };
+
+    const onDidFailLoad = (rawEvent: Event) => {
+      const ev = rawEvent as Event & {
+        errorCode?: number;
+        errorDescription?: string;
+        isMainFrame?: boolean;
+      };
+      if (ev.errorCode === -3) return;
+      if (ev.isMainFrame === false) return;
+      failedDuringNavRef.current = true;
+      setLoadError({
+        code: typeof ev.errorCode === 'number' ? ev.errorCode : -1,
+        description: ev.errorDescription || 'Connection refused',
+      });
+    };
+
+    const onRenderProcessGone = () => {
+      failedDuringNavRef.current = true;
+      setLoadError({
+        code: -1,
+        description: 'Preview renderer process exited unexpectedly',
+      });
+    };
+
+    const pushRuntimeErrors = (items: string[]) => {
+      const next = [...runtimeErrorsRef.current, ...items].slice(-20);
+      runtimeErrorsRef.current = next;
+      onRuntimeErrorsRef.current(next);
+    };
+
+    const onDidFinishLoad = () => {
+      if (failedDuringNavRef.current) return;
+      const currentLoaded = safeGetWebviewUrl(el);
+      if (currentLoaded === 'about:blank' || currentLoaded.startsWith('chrome-error://')) {
+        return;
+      }
+      setLoadError(null);
+      if (isWebviewAttached(el)) {
+        void el.executeJavaScript(PREVIEW_RUNTIME_MONITOR_SCRIPT).catch(() => {});
+        if (pickModeRef.current) {
+          syncPreviewGuestPickMode(el, true, viewport, (picked) => onPickElementRef.current(picked));
+        }
+      }
+    };
+
+    const onConsoleMessage = (rawEvent: Event) => {
+      const ev = rawEvent as Event & { level?: number; message?: string };
+      if (typeof ev.level === 'number' && ev.level >= 3) {
+        const cleanMsg = (ev.message ?? '').trim() || 'Runtime console error';
+        pushRuntimeErrors([cleanMsg]);
+      }
+    };
+
+    const drainTimer = setInterval(() => {
+      if (readyRef.current && !failedDuringNavRef.current) {
+        drainPreviewGuestRuntimeErrors(el, pushRuntimeErrors);
+      }
+    }, 1500);
+
     el.addEventListener('dom-ready', navigateOnceReady);
+    el.addEventListener('did-fail-load', onDidFailLoad);
+    el.addEventListener('render-process-gone', onRenderProcessGone);
+    el.addEventListener('did-finish-load', onDidFinishLoad);
+    el.addEventListener('console-message', onConsoleMessage);
     if (isWebviewAttached(el)) {
       navigateOnceReady();
     }
     return () => {
+      clearInterval(drainTimer);
       el.removeEventListener('dom-ready', navigateOnceReady);
+      el.removeEventListener('did-fail-load', onDidFailLoad);
+      el.removeEventListener('render-process-gone', onRenderProcessGone);
+      el.removeEventListener('did-finish-load', onDidFinishLoad);
+      el.removeEventListener('console-message', onConsoleMessage);
     };
-  }, [reloadNonce]);
+  }, [reloadNonce, viewport]);
 
   useEffect(() => {
     const el = webviewRef.current;
@@ -349,18 +649,84 @@ function PreviewWebview({
     if (!el || !readyRef.current || !url) return;
     if (forceNavigate || loadedUrlRef.current !== url) {
       loadedUrlRef.current = url;
+      failedDuringNavRef.current = false;
+      runtimeErrorsRef.current = [];
+      onRuntimeErrorsRef.current([]);
+      setLoadError(null);
       void el.loadURL(url).catch(() => {});
     }
   }, [url, navNonce]);
 
   return (
-    <webview
-      key={`preview-${String(reloadNonce)}`}
-      ref={webviewRef}
-      src="about:blank"
-      partition="persist:studio-frames"
-      style={style}
-    />
+    <>
+      <webview
+        key={`preview-${String(reloadNonce)}`}
+        ref={webviewRef}
+        src="about:blank"
+        partition="persist:studio-frames"
+        style={style}
+      />
+      {loadError !== null && (
+        <div
+          data-testid="preview-webview-recovery"
+          style={{
+            position: 'absolute',
+            inset: 0,
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 20,
+            textAlign: 'center',
+            gap: 10,
+            background: 'var(--studio-surface, #ffffff)',
+          }}
+        >
+          <div style={{ fontSize: 13.5, fontWeight: 650, color: 'var(--color-text-primary, #18181b)' }}>
+            Preview Server Offline or Unreachable
+          </div>
+          <div
+            className="wb-mono"
+            style={{
+              fontSize: 11.5,
+              color: 'var(--color-text-secondary, #52525b)',
+              maxWidth: 420,
+              wordBreak: 'break-word',
+              lineHeight: 1.45,
+            }}
+          >
+            {`${url} (${loadError.description})`}
+          </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 8, marginTop: 4 }}>
+            <button
+              type="button"
+              className="wb-btn-primary"
+              onClick={onStartDevServer}
+            >
+              Start Dev Server
+            </button>
+            <button
+              type="button"
+              className="wb-btn-secondary"
+              onClick={onRetry}
+            >
+              Retry
+            </button>
+            <button
+              type="button"
+              className="wb-btn-secondary"
+              onClick={() =>
+                dispatchWorkbenchPrompt(
+                  `Live Preview failed to load ${url} (${loadError.description}, code ${String(loadError.code)}). Inspect the dev server setup and fix the preview issue so it loads cleanly.`,
+                )
+              }
+            >
+              Ask AI to Fix
+            </button>
+          </div>
+        </div>
+      )}
+    </>
   );
 }
 
@@ -386,8 +752,31 @@ function PreviewStageView(): React.JSX.Element {
   const [appliedRoute, setAppliedRoute] = useState('/');
   const [reloadNonce, setReloadNonce] = useState(0);
   const [navNonce, setNavNonce] = useState(0);
+  const [desktopErrors, setDesktopErrors] = useState<string[]>([]);
+  const [mobileErrors, setMobileErrors] = useState<string[]>([]);
+  const [pickMode, setPickMode] = useState(false);
+  const [pickedElement, setPickedElement] = useState<PickedPreviewElement | null>(null);
+  const [pickInstruction, setPickInstruction] = useState('');
 
   const effectiveUrl = resolveEffectivePreviewUrl(basePreviewUrl, appliedRoute);
+  const handlePickedElement = (picked: PickedPreviewElement): void => {
+    setPickMode(false);
+    setPickedElement(picked);
+  };
+  const handleSendPickedInstruction = (): void => {
+    if (!pickedElement) return;
+    const detail = pickInstruction.trim() || 'Refine the layout, styling, and responsiveness of this element.';
+    const textHint = pickedElement.text ? ` (text: "${pickedElement.text}")` : '';
+    const sizeHint = pickedElement.size ? `, rendered size ${pickedElement.size}` : '';
+    dispatchWorkbenchPrompt(
+      `[Visual Pick in ${pickedElement.viewport} at ${effectiveUrl}]\nTarget element: \`<${pickedElement.tag}>\` selector \`${pickedElement.selector}\`${textHint}${sizeHint}\n\nRequested change: ${detail}`,
+    );
+    setPickInstruction('');
+    setPickedElement(null);
+  };
+  const handleRetryFrames = (): void => {
+    setReloadNonce((n) => n + 1);
+  };
 
   const handleApplyRoute = (): void => {
     setAppliedRoute(routeInput);
@@ -439,6 +828,18 @@ function PreviewStageView(): React.JSX.Element {
                 >
                   Go
                 </button>
+                <Tooltip content={pickMode ? 'Cancel Element Picker' : 'Pick Element in Preview to Edit with AI'} placement="below">
+                  <button
+                    type="button"
+                    className="wb-stage-icon-btn"
+                    data-testid="preview-pick-element-toggle"
+                    data-active={pickMode ? 'true' : undefined}
+                    aria-label={pickMode ? 'Cancel Element Picker' : 'Pick Element in Preview to Edit with AI'}
+                    onClick={() => setPickMode((v) => !v)}
+                  >
+                    <ElementPickerIcon width={15} height={15} />
+                  </button>
+                </Tooltip>
                 <Tooltip content="Reload Preview Frames" placement="below">
                   <button
                     type="button"
@@ -475,6 +876,88 @@ function PreviewStageView(): React.JSX.Element {
           </div>
         </div>
 
+        {pickMode && effectiveUrl && (
+          <div
+            className="wb-card"
+            data-testid="preview-pick-mode-banner"
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              padding: '8px 12px',
+              borderColor: '#2563eb',
+              background: '#eff6ff',
+              fontSize: 12,
+            }}
+          >
+            <span style={{ color: '#1d4ed8', fontWeight: 550 }}>
+              Click any element inside the Desktop or Mobile viewport to target it directly for AI editing.
+            </span>
+            <button
+              type="button"
+              className="wb-btn-secondary"
+              style={{ height: 26, padding: '0 10px', fontSize: 11.5 }}
+              onClick={() => setPickMode(false)}
+            >
+              Cancel
+            </button>
+          </div>
+        )}
+
+        {pickedElement !== null && (
+          <div
+            className="wb-card"
+            data-testid="preview-picked-element-bar"
+            style={{
+              padding: '10px 12px',
+              gap: 8,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', fontSize: 12 }}>
+                <span className="wb-badge wb-badge-info">{pickedElement.viewport}</span>
+                <code className="wb-mono" style={{ fontSize: 11.5, padding: '2px 6px', borderRadius: 4, background: '#f4f4f5' }}>
+                  {pickedElement.selector}
+                </code>
+                {pickedElement.text && (
+                  <span style={{ color: 'var(--color-text-secondary)', fontSize: 11.5 }}>
+                    {`"${pickedElement.text}"`}
+                  </span>
+                )}
+              </div>
+              <button
+                type="button"
+                className="wb-btn-secondary"
+                style={{ height: 24, padding: '0 8px', fontSize: 11 }}
+                onClick={() => setPickedElement(null)}
+              >
+                Clear
+              </button>
+            </div>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+              <input
+                className="wb-input"
+                aria-label="Describe change for picked element"
+                style={{ flex: 1, height: 30, fontSize: 12 }}
+                value={pickInstruction}
+                placeholder="Describe what to change on this element (e.g. step toggle, prevent mobile line wrap)…"
+                onChange={(e) => setPickInstruction(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') handleSendPickedInstruction();
+                }}
+              />
+              <button
+                type="button"
+                className="wb-btn-primary"
+                style={{ height: 30, padding: '0 12px', fontSize: 12 }}
+                onClick={handleSendPickedInstruction}
+              >
+                Ask AI to Edit
+              </button>
+            </div>
+          </div>
+        )}
+
         {!effectiveUrl ? (
           <div className="wb-card" style={{ alignItems: 'center', padding: 36, textAlign: 'center', gap: 12 }}>
             <div style={{ fontWeight: 600 }}>No Local Preview Server Running</div>
@@ -501,8 +984,25 @@ function PreviewStageView(): React.JSX.Element {
         ) : (
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 18, alignItems: 'flex-start' }}>
             <div className="wb-card" style={{ flex: '1 1 640px', minWidth: 320, padding: 10 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontWeight: 600 }}>Desktop Viewport (1440×900)</span>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <span style={{ fontWeight: 600 }}>Desktop Viewport (1440×900)</span>
+                  {desktopErrors.length > 0 && (
+                    <button
+                      type="button"
+                      className="wb-badge wb-badge-danger"
+                      style={{ border: 'none', cursor: 'pointer' }}
+                      title={desktopErrors[desktopErrors.length - 1]}
+                      onClick={() =>
+                        dispatchWorkbenchPrompt(
+                          `Desktop preview at ${effectiveUrl} logged ${String(desktopErrors.length)} runtime console ${desktopErrors.length === 1 ? 'error' : 'errors'}. Latest error:\n\n\`\`\`\n${desktopErrors.slice(-3).join('\n')}\n\`\`\`\n\nDiagnose and fix this runtime error.`,
+                        )
+                      }
+                    >
+                      {`${String(desktopErrors.length)} runtime ${desktopErrors.length === 1 ? 'error' : 'errors'} — Ask AI to Fix`}
+                    </button>
+                  )}
+                </div>
                 <span className="wb-mono" style={{ fontSize: 11, color: 'var(--color-text-secondary)' }}>
                   {effectiveUrl}
                 </span>
@@ -520,8 +1020,14 @@ function PreviewStageView(): React.JSX.Element {
               >
                 <PreviewWebview
                   url={effectiveUrl}
+                  viewport="Desktop (1440×900)"
+                  pickMode={pickMode}
                   reloadNonce={reloadNonce}
                   navNonce={navNonce}
+                  onStartDevServer={handleStartDevServer}
+                  onRetry={handleRetryFrames}
+                  onRuntimeErrorsChange={setDesktopErrors}
+                  onPickElement={handlePickedElement}
                   style={{
                     position: 'absolute',
                     inset: 0,
@@ -535,9 +1041,26 @@ function PreviewStageView(): React.JSX.Element {
             </div>
 
             <div className="wb-card" style={{ width: 344, flex: '0 0 auto', padding: 10 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                 <span style={{ fontWeight: 600 }}>Mobile Viewport (390×844)</span>
-                <span className="wb-badge wb-badge-info">390×844 (82%)</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  {mobileErrors.length > 0 && (
+                    <button
+                      type="button"
+                      className="wb-badge wb-badge-danger"
+                      style={{ border: 'none', cursor: 'pointer' }}
+                      title={mobileErrors[mobileErrors.length - 1]}
+                      onClick={() =>
+                        dispatchWorkbenchPrompt(
+                          `Mobile preview at ${effectiveUrl} logged ${String(mobileErrors.length)} runtime console ${mobileErrors.length === 1 ? 'error' : 'errors'}. Latest error:\n\n\`\`\`\n${mobileErrors.slice(-3).join('\n')}\n\`\`\`\n\nDiagnose and fix this runtime error.`,
+                        )
+                      }
+                    >
+                      {`${String(mobileErrors.length)} runtime ${mobileErrors.length === 1 ? 'error' : 'errors'} — Ask AI to Fix`}
+                    </button>
+                  )}
+                  <span className="wb-badge wb-badge-info">390×844 (82%)</span>
+                </div>
               </div>
               <div
                 style={{
@@ -552,8 +1075,14 @@ function PreviewStageView(): React.JSX.Element {
               >
                 <PreviewWebview
                   url={effectiveUrl}
+                  viewport="Mobile (390×844)"
+                  pickMode={pickMode}
                   reloadNonce={reloadNonce}
                   navNonce={navNonce}
+                  onStartDevServer={handleStartDevServer}
+                  onRetry={handleRetryFrames}
+                  onRuntimeErrorsChange={setMobileErrors}
+                  onPickElement={handlePickedElement}
                   style={{
                     position: 'absolute',
                     top: 0,

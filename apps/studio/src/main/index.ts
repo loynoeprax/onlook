@@ -14,7 +14,7 @@ import { app, autoUpdater, BrowserWindow, crashReporter, dialog, protocol, scree
 import { handle, off, on } from './ipc/bridge.js';
 import { electronApp, is, optimizer } from '@electron-toolkit/utils';
 import { IPC_EMIT, IPC_INVOKE, IPC_SEND, NO_LAUNCH_CHECK_QUEUED } from '@studio/events';
-import { disposeAgentHost, noteClaudeSetupChanged, noteCodexSetupChanged, registerAgentHost } from './agent-host/index.js';
+import { disposeAgentHost, noteAntigravitySetupChanged, noteClaudeSetupChanged, noteCodexSetupChanged, registerAgentHost } from './agent-host/index.js';
 import { checkAntigravitySetup, registerAntigravityHost } from './agent-host/acp/index.js';
 import { flushTranscripts, shutdownTranscripts, transcriptPersistenceStatus } from './agent-host/transcript.js';
 import { COMMIT_SHA } from './build-info.js';
@@ -535,7 +535,12 @@ void app.whenReady().then(() => {
       noteSetupSettled('claude', state.status);
     },
   });
-  registerAntigravityHost();
+  registerAntigravityHost({
+    onState: (state) => {
+      noteAntigravitySetupChanged(state);
+      if (state.status === 'ready') noteSetupSettled('antigravity', state.status);
+    },
+  });
   registerTelemetryHandlers();
   registerDevErrorHook();
   // Before the agent host, which writes captures into the image store (ONL-1881).

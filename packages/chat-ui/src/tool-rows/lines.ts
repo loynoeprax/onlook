@@ -2,8 +2,10 @@ import {
   PROJECT_SETUP_TOOL_NAMES,
   deleteProjectFilePaths,
   deleteProjectFilesOutcome,
+  GET_LIVING_SPEC_TOOL_NAME,
   RENAME_PROJECT_TOOL_NAME,
   renamedProjectName,
+  SAVE_LIVING_SPEC_TOOL_NAME,
   SERVER_RUNNING_TOOL_NAME,
   SHARE_CANVAS_ITEM_TOOL_NAME,
   STUDIO_TOOL_SERVER,
@@ -238,6 +240,8 @@ const STUDIO_LINES: Readonly<Record<string, Rule>> = {
   import_sample: (call) => line('artifactImport', { file: fileName(field(call, 'path')) ?? '' }),
   place_sample: (call, nameOf) => named('artifactPlace', 'artifactPlaceNamed', nameOfField(call, nameOf, 'sampleId') ?? nameOfField(call, nameOf, 'artifactId')),
   fork_sample: (call) => line('artifactFork', { name: field(call, 'title') ?? '' }),
+  [GET_LIVING_SPEC_TOOL_NAME]: (call) => line('artifactReadNamed', { name: field(call, 'task_id') ? `Living Spec (${field(call, 'task_id')})` : 'Living Spec' }),
+  [SAVE_LIVING_SPEC_TOOL_NAME]: (call) => line('artifactEditNamed', { name: field(call, 'title') ?? 'Living Spec' }),
   [SHARE_CANVAS_ITEM_TOOL_NAME]: () => line('other'),
 };
 
@@ -281,12 +285,18 @@ function helperLine(call: ToolCallView): ToolLine {
 export const BUILT_INS_WITH_LINES: ReadonlySet<string> = new Set([...HIDDEN_BUILT_INS, ...Object.keys(BUILT_IN_LINES)]);
 
 const STUDIO_PREFIX = `mcp__${STUDIO_TOOL_SERVER}__`;
+const ONLOOK_MCP_PREFIX = /^mcp__onlook__|^onlook[:/.]\s*/i;
 
 function studioLeaf(name: string): string | undefined {
   const fromStudio = name.startsWith(STUDIO_PREFIX);
-  const leaf = fromStudio ? name.slice(STUDIO_PREFIX.length) : name;
+  const fromOnlook = !fromStudio && ONLOOK_MCP_PREFIX.test(name);
+  const leaf = fromStudio
+    ? name.slice(STUDIO_PREFIX.length)
+    : fromOnlook
+      ? name.replace(ONLOOK_MCP_PREFIX, '').trim()
+      : name;
   const current = leaf.replace(/_artifact$/, '_sample');
-  return fromStudio || Object.hasOwn(STUDIO_LINES, current) ? current : undefined;
+  return fromStudio || fromOnlook || Object.hasOwn(STUDIO_LINES, current) ? current : undefined;
 }
 
 /**

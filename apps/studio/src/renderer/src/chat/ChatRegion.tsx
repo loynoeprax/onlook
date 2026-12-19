@@ -137,6 +137,30 @@ function artifactRefsOf(objects: readonly { sampleId?: string; name: string; pag
 
 const RESEND_STOP_BOUND_MS = 10_000;
 
+function scheduleAutoDevServerStart(): void {
+  setTimeout(() => {
+    const fn = (studio() as { serverIntent?: (req: { press: 'start' }) => void }).serverIntent;
+    if (typeof fn === 'function') {
+      fn({ press: 'start' });
+    }
+  }, 450);
+}
+
+async function rollbackChatTurnCheckpoint(
+  checkpointId: string,
+  notify: (opts: { body: string; type: 'info' | 'error' }) => void,
+): Promise<void> {
+  try {
+    const res = await useWorkbenchStore.getState().revertCheckpoint(checkpointId);
+    notify({
+      body: res.ok ? 'Rolled back workspace to before the turn.' : (res.error ?? 'Rollback failed.'),
+      type: res.ok ? 'info' : 'error',
+    });
+  } catch {
+    notify({ body: 'Rollback failed.', type: 'error' });
+  }
+}
+
 function wrapInArtifactPreview(attachment: Pick<ArtifactAttachment, 'artifactId' | 'pagePath' | 'title'>, pill: ReactNode): ReactNode {
   return (
     <SampleChipPreview sampleId={attachment.artifactId} {...(attachment.pagePath === undefined ? {} : { pagePath: attachment.pagePath })} title={attachment.title}>
@@ -201,6 +225,23 @@ function renderDefaultAntigravitySetup(props: AntigravitySetupSlotProps): ReactN
   return <DefaultAntigravitySetupDialog {...props} />;
 }
 
+async function recheckAntigravityAndProbe(
+  workspacePath: string | undefined,
+  startSession: (cwd: string) => void,
+): Promise<import('@studio/events').AgentConnection | null> {
+  await useAgentSetupStore.getState().checkAntigravity(true);
+  let probed: import('@studio/events').AgentConnection | null = null;
+  try {
+    probed = await studio().agentProbe({ fresh: true });
+  } catch {
+    probed = null;
+  }
+  if (workspacePath && useAgentSetupStore.getState().antigravity.status === 'ready') {
+    startSession(workspacePath);
+  }
+  return probed;
+}
+
 export function ChatRegion({
   moreMenu,
   overlay,
@@ -242,7 +283,15 @@ export function ChatRegion({
   const isSendInFlight = chat.send === 'sending';
   const sendRejected = chat.sendRejected;
   const [isNewChatOpen, setNewChatOpen] = useState(false);
+  const [freshAntigravityProbe, setFreshAntigravityProbe] = useState<import('@studio/events').AgentConnection | null>(null);
+  useEffect(() => {
+    setFreshAntigravityProbe(null);
+  }, [session.connection]);
   const attachmentAgent = session.state.harnessId ?? session.connection.harness ?? 'claude';
+  const effectiveConnectionStatus =
+    attachmentAgent === 'antigravity' && freshAntigravityProbe !== null
+      ? freshAntigravityProbe.status
+      : session.connection.status;
   const attachments = useAttachments(session.sessionCwd, workspace?.workspacePath, attachmentAgent);
   const skillComposer = useSkillComposer({
     text: composerValue,
@@ -252,7 +301,7 @@ export function ChatRegion({
     skills: session.state.skills ?? EMPTY_SKILLS,
     heard: session.state.skills !== undefined,
     unavailable: session.state.skillsUnavailable === true,
-    disabled: session.sessionCwd === undefined || !isComposerConnected(session.connection.status),
+    disabled: session.sessionCwd === undefined || !isComposerConnected(effectiveConnectionStatus),
     onActed: attachments.dismissFailure,
   });
   const isPicking = useCanvasStore((state) => state.isPicking);
@@ -312,7 +361,7 @@ export function ChatRegion({
   // The same predicate the panel disables itself by; a looser one accepts chips into an input nobody can send from.
   const isImageDropActive = useEditorImageDrop(
     recall.payload.acceptFiles,
-    session.sessionCwd !== undefined && isComposerConnected(session.connection.status),
+    session.sessionCwd !== undefined && isComposerConnected(effectiveConnectionStatus),
   );
   const openLocalLink = useCanvasStore((state) => state.openLocalLink);
   const flyToFrame = useCanvasStore((state) => state.flyToFrame);
@@ -570,10 +619,14 @@ export function ChatRegion({
       configuredHarness);
   const setupClaude = useAgentSetupStore((state) => state.claude);
   const setupCodex = useAgentSetupStore((state) => state.codex);
+  const effectiveSessionConnection =
+    harnessId === 'antigravity' && freshAntigravityProbe !== null
+      ? freshAntigravityProbe
+      : session.connection;
   const isPreWorkspaceOrPick = (!workspacePath && !DEV_CWD) || needsEnginePick;
   const connection = isPreWorkspaceOrPick
     ? ({ status: 'ok', ...(harnessId === undefined ? {} : { harness: harnessId }) } as const)
-    : connectionForChat(session.connection, setupCodex);
+    : connectionForChat(effectiveSessionConnection, setupCodex);
   const [setupOpen, setSetupOpen] = useState<HarnessId | null>(null);
   const codexReady = isCodexConnected(setupCodex);
   const claudeReady = isClaudeConnected(setupClaude);
@@ -1075,9 +1128,93 @@ export function ChatRegion({
     return registerChatSubmit({ submit: submitChat });
   }, [isSwitching, submitChat]);
 
+  const externalPromptBridge = useLatestRef({
+    isSwitching,
+    needsEnginePick,
+    workspacePath,
+    sessionCwd: session.sessionCwd,
+    isStreaming: session.state.isStreaming,
+    isSendInFlight,
+    isAgentSwitching,
+    isConnected: isComposerConnected(effectiveSessionConnection.status),
+    submitChat,
+    model,
+    showToast,
+  });
+
+  useEffect(() => {
+    const onSendPromptEvent = (rawEvent: Event): void => {
+      const detail = (rawEvent as CustomEvent<{ prompt?: unknown }>).detail;
+      const prompt = typeof detail?.prompt === 'string' ? detail.prompt.trim() : '';
+      if (!prompt) return;
+      const current = externalPromptBridge.current;
+      const canvas = useCanvasStore.getState();
+      if (isRailHidden(canvas, 'right')) {
+        canvas.toggleRail('right');
+      }
+      const canSubmitNow =
+        !current.isSwitching &&
+        !current.needsEnginePick &&
+        Boolean(current.workspacePath || DEV_CWD) &&
+        current.sessionCwd !== undefined &&
+        current.isConnected &&
+        !current.isStreaming &&
+        !current.isSendInFlight &&
+        !current.isAgentSwitching;
+      if (!canSubmitNow) {
+        current.model.put(prompt);
+        requestAnimationFrame(() => composerHandle.current?.focus());
+        current.showToast({
+          body:
+            !current.isConnected || current.needsEnginePick
+              ? 'Prompt placed in chat composer — connect or select an AI engine to send.'
+              : 'AI is busy — prompt placed in chat composer.',
+          type: 'info',
+        });
+        return;
+      }
+      void current
+        .submitChat({ text: prompt })
+        .then((res) => {
+          if (res.outcome !== 'accepted') {
+            current.model.put(prompt);
+            requestAnimationFrame(() => composerHandle.current?.focus());
+            current.showToast({
+              body: 'Prompt placed in chat composer — press Enter to send.',
+              type: 'info',
+            });
+          }
+        })
+        .catch(() => {
+          current.model.put(prompt);
+          requestAnimationFrame(() => composerHandle.current?.focus());
+          current.showToast({
+            body: 'Prompt placed in chat composer — press Enter to send.',
+            type: 'info',
+          });
+        });
+    };
+    window.addEventListener('seaotter:send-chat-prompt', onSendPromptEvent);
+    return () => {
+      window.removeEventListener('seaotter:send-chat-prompt', onSendPromptEvent);
+    };
+  }, [externalPromptBridge]);
+
   useEffect(() => {
     syncSessionToProductionStore(hasWorkbenchProfile ? workspacePath : undefined, session.state);
   }, [hasWorkbenchProfile, workspacePath, session.state]);
+
+  const latestTurnCheckpoint = useWorkbenchStore((s) =>
+    workspacePath && s.profile?.workspacePath === workspacePath ? (s.checkpoints[0] ?? null) : null,
+  );
+  const [undoingCheckpointId, setUndoingCheckpointId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!hasWorkbenchProfile || !workspacePath || session.state.isStreaming) return;
+    const wb = useWorkbenchStore.getState();
+    void wb.refreshCheckpoints(workspacePath);
+    void wb.refreshDiff(workspacePath);
+  }, [hasWorkbenchProfile, workspacePath, session.state.isStreaming, session.state.latestTurnId]);
 
   useEffect(
     () => () => {
@@ -1117,17 +1254,37 @@ export function ChatRegion({
     }
   }, [needsEnginePick, harnessId, setupAntigravity.status, checkAntigravity]);
 
+  const handleRecheckAntigravity = useCallback(() => {
+    void recheckAntigravityAndProbe(workspacePath, session.startSession).then((probed) => {
+      if (probed !== null) {
+        setFreshAntigravityProbe(probed);
+      } else if (useAgentSetupStore.getState().antigravity.status === 'ready') {
+        setFreshAntigravityProbe({ status: 'ok', harness: 'antigravity' });
+      }
+    });
+  }, [workspacePath, session.startSession]);
+
   const antigravityIssue = useMemo((): { kind: 'cli_missing' | 'unauthenticated' | 'error'; command: string; title: string; body: string } | null => {
     if (needsEnginePick || harnessId !== 'antigravity') return null;
-    const connStatus = session.connection.harness === 'antigravity' ? session.connection.status : undefined;
+    const connStatus =
+      effectiveSessionConnection.harness === 'antigravity'
+        ? effectiveSessionConnection.status
+        : undefined;
+    if (setupAntigravity.status === 'ready' && connStatus === 'ok') return null;
     const effective =
-      connStatus === 'cli_missing' || setupAntigravity.status === 'cli_missing'
-        ? 'cli_missing'
-        : connStatus === 'unauthenticated' || setupAntigravity.status === 'unauthenticated'
-          ? 'unauthenticated'
-          : connStatus === 'error' || setupAntigravity.status === 'error'
-            ? 'error'
-            : null;
+      setupAntigravity.status === 'ready'
+        ? connStatus === 'cli_missing'
+          ? 'cli_missing'
+          : connStatus === 'unauthenticated'
+            ? 'unauthenticated'
+            : null
+        : connStatus === 'cli_missing' || setupAntigravity.status === 'cli_missing'
+          ? 'cli_missing'
+          : connStatus === 'unauthenticated' || setupAntigravity.status === 'unauthenticated'
+            ? 'unauthenticated'
+            : connStatus === 'error' || setupAntigravity.status === 'error'
+              ? 'error'
+              : null;
     if (effective === null) return null;
     if (effective === 'cli_missing') {
       return {
@@ -1149,29 +1306,112 @@ export function ChatRegion({
       kind: 'error',
       command: setupAntigravity.installCommand,
       title: 'Antigravity ACP connection needs attention',
-      body: session.connection.detail ?? setupAntigravity.detail ?? 'Verify agy CLI installation and login status:',
+      body: effectiveSessionConnection.detail ?? setupAntigravity.detail ?? 'Verify agy CLI installation and login status:',
     };
-  }, [needsEnginePick, harnessId, session.connection, setupAntigravity]);
+  }, [needsEnginePick, harnessId, effectiveSessionConnection, setupAntigravity]);
 
   const creatingRepoRef = useRef(false);
-  const pendingAutoWorkspacePrompt = useRef<{ cwd: string; text: string } | null>(null);
+  const pendingAutoWorkspacePrompt = useRef<{
+    cwd: string;
+    text: string;
+    attempts: number;
+    inFlight: boolean;
+  } | null>(null);
+  const autoSendFallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const autoSendRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [autoSendRetryTick, setAutoSendRetryTick] = useState(0);
+
+  useEffect(
+    () => () => {
+      if (autoSendFallbackTimerRef.current !== null) {
+        clearTimeout(autoSendFallbackTimerRef.current);
+        autoSendFallbackTimerRef.current = null;
+      }
+      if (autoSendRetryTimerRef.current !== null) {
+        clearTimeout(autoSendRetryTimerRef.current);
+        autoSendRetryTimerRef.current = null;
+      }
+    },
+    [],
+  );
+
   useEffect(() => {
+    void autoSendRetryTick;
     const pending = pendingAutoWorkspacePrompt.current;
     if (
       pending !== null &&
+      !pending.inFlight &&
       workspacePath === pending.cwd &&
       session.sessionCwd === pending.cwd &&
       session.announcedSessionId !== undefined &&
-      !session.state.isStreaming
+      !isSwitching &&
+      !session.state.isStreaming &&
+      isComposerConnected(effectiveSessionConnection.status)
     ) {
-      pendingAutoWorkspacePrompt.current = null;
-      void submitChat({ text: pending.text }).then((result) => {
-        if (result.outcome === 'accepted') {
-          model.put('');
+      const targetCwd = pending.cwd;
+      const promptText = pending.text;
+      pendingAutoWorkspacePrompt.current = { ...pending, inFlight: true };
+      const handleNotAccepted = (): void => {
+        const latest = pendingAutoWorkspacePrompt.current;
+        if (!latest || latest.cwd !== targetCwd) return;
+        if (latest.attempts < 8) {
+          pendingAutoWorkspacePrompt.current = {
+            ...latest,
+            attempts: latest.attempts + 1,
+            inFlight: false,
+          };
+          if (autoSendRetryTimerRef.current !== null) {
+            clearTimeout(autoSendRetryTimerRef.current);
+          }
+          autoSendRetryTimerRef.current = setTimeout(() => {
+            autoSendRetryTimerRef.current = null;
+            setAutoSendRetryTick((n) => n + 1);
+          }, 250);
+        } else {
+          if (autoSendFallbackTimerRef.current !== null) {
+            clearTimeout(autoSendFallbackTimerRef.current);
+            autoSendFallbackTimerRef.current = null;
+          }
+          pendingAutoWorkspacePrompt.current = null;
+          model.put(latest.text);
+          setRepoCommandStatus({
+            type: 'warning',
+            message: 'Project created — press Enter to send your prompt once the AI engine is ready.',
+          });
         }
-      });
+      };
+      void submitChat({ text: promptText })
+        .then((result) => {
+          if (result.outcome === 'accepted') {
+            if (autoSendFallbackTimerRef.current !== null) {
+              clearTimeout(autoSendFallbackTimerRef.current);
+              autoSendFallbackTimerRef.current = null;
+            }
+            if (autoSendRetryTimerRef.current !== null) {
+              clearTimeout(autoSendRetryTimerRef.current);
+              autoSendRetryTimerRef.current = null;
+            }
+            pendingAutoWorkspacePrompt.current = null;
+            model.put('');
+            return;
+          }
+          handleNotAccepted();
+        })
+        .catch(() => {
+          handleNotAccepted();
+        });
     }
-  }, [workspacePath, session.sessionCwd, session.announcedSessionId, session.state.isStreaming, submitChat, model]);
+  }, [
+    autoSendRetryTick,
+    workspacePath,
+    session.sessionCwd,
+    session.announcedSessionId,
+    isSwitching,
+    session.state.isStreaming,
+    effectiveSessionConnection.status,
+    submitChat,
+    model,
+  ]);
 
   const shownComposerSlots = useMemo<ComposerSlots>(
     () => ({ ...composerSlots, aboveComposer: ({ isComposerHeld, isQuestionOpen }: ComposerFacts) => <div style={{ display: 'flex', width: '100%', flexDirection: 'column', alignItems: 'flex-start', gap: 'var(--spacing-2)' }}>
@@ -1242,7 +1482,25 @@ export function ChatRegion({
           >
             {antigravityIssue.command}
           </code>
-          <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
+          <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              data-testid="antigravity-switch-engine"
+              onClick={() =>
+                handleSelectEngine(
+                  isCodexConnected(setupCodex)
+                    ? 'codex'
+                    : isClaudeConnected(setupClaude)
+                      ? 'claude'
+                      : 'codex',
+                )
+              }
+              style={{ border: '1px solid var(--color-border, #e4e4e7)', background: 'transparent', borderRadius: 6, padding: '4px 9px', fontSize: 11, fontWeight: 500, cursor: 'pointer' }}
+            >
+              {!isCodexConnected(setupCodex) && isClaudeConnected(setupClaude)
+                ? 'Switch to Claude'
+                : 'Switch to Codex'}
+            </button>
             <button
               type="button"
               onClick={() => {
@@ -1263,13 +1521,7 @@ export function ChatRegion({
             <button
               type="button"
               disabled={setupAntigravity.status === 'checking'}
-              onClick={() => {
-                void checkAntigravity(true).then(() => {
-                  if (workspacePath && useAgentSetupStore.getState().antigravity.status === 'ready') {
-                    session.startSession(workspacePath);
-                  }
-                });
-              }}
+              onClick={handleRecheckAntigravity}
               style={{ border: 0, background: '#18181b', color: '#ffffff', borderRadius: 6, padding: '4px 10px', fontSize: 11, fontWeight: 600, cursor: 'pointer' }}
             >
               {setupAntigravity.status === 'checking' ? 'Checking…' : 'Re-check'}
@@ -1278,11 +1530,83 @@ export function ChatRegion({
         </div>
       )}
       <AppRunNotice />
+      {latestTurnCheckpoint !== null && !session.state.isStreaming && (
+        <div
+          data-testid="chat-turn-checkpoint-bar"
+          style={{
+            width: '100%',
+            padding: '5px 8px',
+            borderRadius: 7,
+            border: '1px solid var(--color-border, #e4e4e7)',
+            background: 'var(--color-background-secondary, #f4f4f5)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 8,
+            fontSize: 11,
+          }}
+        >
+          <span
+            style={{
+              color: 'var(--color-text-secondary, #52525b)',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+            }}
+            title={latestTurnCheckpoint.label}
+          >
+            {`Checkpoint · ${latestTurnCheckpoint.label}`}
+          </span>
+          <div style={{ display: 'flex', gap: 5, flexShrink: 0 }}>
+            <button
+              type="button"
+              data-testid="chat-turn-view-diff"
+              onClick={() => void useWorkbenchStore.getState().setStage('release')}
+              style={{
+                border: '1px solid var(--color-border, #e4e4e7)',
+                background: '#ffffff',
+                color: '#18181b',
+                borderRadius: 5,
+                padding: '2px 7px',
+                fontSize: 11,
+                fontWeight: 500,
+                cursor: 'pointer',
+              }}
+            >
+              View Diff
+            </button>
+            <button
+              type="button"
+              data-testid="chat-turn-undo"
+              disabled={undoingCheckpointId === latestTurnCheckpoint.id}
+              onClick={() => {
+                const targetId = latestTurnCheckpoint.id;
+                setUndoingCheckpointId(targetId);
+                void rollbackChatTurnCheckpoint(targetId, showToast).then(() => {
+                  setUndoingCheckpointId(null);
+                });
+              }}
+              style={{
+                border: '1px solid var(--color-border, #e4e4e7)',
+                background: '#ffffff',
+                color: '#18181b',
+                borderRadius: 5,
+                padding: '2px 7px',
+                fontSize: 11,
+                fontWeight: 550,
+                cursor: undoingCheckpointId === latestTurnCheckpoint.id ? 'default' : 'pointer',
+              }}
+            >
+              {undoingCheckpointId === latestTurnCheckpoint.id ? 'Rolling back…' : 'Undo Turn'}
+            </button>
+          </div>
+        </div>
+      )}
       <TouchedFilesCard key={`${workspacePath ?? ''}:${session.state.sessionId ?? ''}`} files={session.state.touchedFiles} isStreaming={session.state.isStreaming} turnId={session.state.latestTurnId} scope={workspacePath === undefined ? undefined : `${workspacePath}:${session.state.sessionId ?? ''}`} />
       {showsComposerTipsPill({ isDismissed: isTipsPillDismissed, isHidden: isFootOn, isComposerEmpty, hasStatus: hasComposerStatus, isSkillUnsettled, isComposerHeld, isQuestionOpen }) && <TipsPill />}
     </div>,
     ...(showsDesignToolsNotice ? { overChat: <ConnectorsNotice onOpen={() => openConnectors('notice')} onDismiss={() => { studio().telemetryEvent({ event: 'connector_action', properties: { action: 'dismiss-notice' } }); retireConnectorsNotice(); }} /> } : {}) }),
-    [antigravityIssue, setupAntigravity.status, checkAntigravity, showToast, session, workspacePath, session.state.sessionId, session.state.latestTurnId, session.state.isStreaming, session.state.touchedFiles, isTipsPillDismissed, isFootOn, isComposerEmpty, hasComposerStatus, isSkillUnsettled, showsDesignToolsNotice, composerSlots, openConnectors, retireConnectorsNotice],
+    [antigravityIssue, setupAntigravity.status, handleRecheckAntigravity, handleSelectEngine, setupCodex, setupClaude, showToast, workspacePath, latestTurnCheckpoint, undoingCheckpointId, session.state.sessionId, session.state.latestTurnId, session.state.isStreaming, session.state.touchedFiles, isTipsPillDismissed, isFootOn, isComposerEmpty, hasComposerStatus, isSkillUnsettled, showsDesignToolsNotice, composerSlots, openConnectors, retireConnectorsNotice],
   );
 
   const hasSetupCard = useMemo(() => setupTurnCards(transcriptStructure).length > 0, [transcriptStructure]);
@@ -1582,13 +1906,7 @@ export function ChatRegion({
         {(renderAntigravitySetup ?? renderDefaultAntigravitySetup)({
           state: setupAntigravity,
           onClose: () => setSetupOpen(null),
-          onRecheck: () => {
-            void checkAntigravity(true).then(() => {
-              if (workspacePath && useAgentSetupStore.getState().antigravity.status === 'ready') {
-                session.startSession(workspacePath);
-              }
-            });
-          },
+          onRecheck: handleRecheckAntigravity,
         })}
       </div>
     ) : (
@@ -1677,6 +1995,7 @@ export function ChatRegion({
                 const opened = await openCreated(res.workspace);
                 if (opened.kind === 'ready') {
                   await landProject(opened.workspace);
+                  scheduleAutoDevServerStart();
                 }
               } catch (error) {
                 const msg = error instanceof Error ? error.message : 'Failed to create GitHub repository';
@@ -1724,11 +2043,36 @@ export function ChatRegion({
                 }
                 model.put('');
                 setRepoCommandStatus(undefined);
-                pendingAutoWorkspacePrompt.current = { cwd: res.workspace.workspacePath, text: trimmed };
+                const createdCwd = res.workspace.workspacePath;
+                if (autoSendFallbackTimerRef.current !== null) {
+                  clearTimeout(autoSendFallbackTimerRef.current);
+                }
+                pendingAutoWorkspacePrompt.current = {
+                  cwd: createdCwd,
+                  text: trimmed,
+                  attempts: 0,
+                  inFlight: false,
+                };
+                autoSendFallbackTimerRef.current = setTimeout(() => {
+                  autoSendFallbackTimerRef.current = null;
+                  const stuck = pendingAutoWorkspacePrompt.current;
+                  if (!stuck || stuck.cwd !== createdCwd) return;
+                  if (stuck.inFlight) {
+                    pendingAutoWorkspacePrompt.current = { ...stuck, attempts: 8 };
+                    return;
+                  }
+                  pendingAutoWorkspacePrompt.current = null;
+                  model.put(stuck.text);
+                  setRepoCommandStatus({
+                    type: 'warning',
+                    message: 'Project created — press Enter to send your prompt once the AI engine is ready.',
+                  });
+                }, 6_000);
                 await refreshProjects();
                 const opened = await openCreated(res.workspace);
                 if (opened.kind === 'ready') {
                   await landProject(opened.workspace);
+                  scheduleAutoDevServerStart();
                 }
               } catch (error) {
                 const msg = error instanceof Error ? error.message : 'Create or open a project workspace first.';

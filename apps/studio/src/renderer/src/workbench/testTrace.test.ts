@@ -48,7 +48,7 @@ describe('testTrace helpers', () => {
     expect(steps[2]?.category).toBe('command');
   });
 
-  it('links locked criteria to matching discovered test cases', () => {
+  it('requires explicit @spec/[id] tags or >=2 meaningful domain token matches (or 1 token >=5 chars)', () => {
     const files: DiscoveredTestFile[] = [
       {
         filePath: 'test-calc.mjs',
@@ -63,18 +63,31 @@ describe('testTrace helpers', () => {
             assertions: 5,
             framework: 'node-script',
           },
+          {
+            id: 'c2',
+            title: '@spec spec:tagged renders summary header',
+            filePath: 'test-calc.mjs',
+            line: 24,
+            assertions: 2,
+            framework: 'node-script',
+          },
         ],
       },
     ];
     const cov = computeCriteriaCoverage(
       [
-        { id: 'spec:1', source: 'requirements', category: 'Logic', text: 'Prevent decimal drift', target: 'both', status: 'pending' },
+        { id: 'spec:1', source: 'requirements', category: 'Logic', text: 'Prevent decimal arithmetic drift', target: 'both', status: 'pending' },
+        { id: 'spec:weak', source: 'requirements', category: 'Logic', text: 'Prevent decimal overflow', target: 'both', status: 'pending' },
+        { id: 'spec:single', source: 'requirements', category: 'Logic', text: 'User page division', target: 'both', status: 'pending' },
+        { id: 'spec:tagged', source: 'requirements', category: 'Copy', text: 'Unrelated phrasing matched via explicit tag', target: 'both', status: 'pending' },
         { id: 'spec:2', source: 'blueprint', category: 'Deploy', text: 'Publish workflow check', target: 'both', status: 'pending' },
       ],
       files,
     );
-    expect(cov.coveredCount).toBe(1);
+    expect(cov.coveredCount).toBe(3);
     expect(cov.byCriterionId['spec:1']).toHaveLength(1);
-    expect(cov.uncoveredIds).toEqual(['spec:2']);
+    expect(cov.byCriterionId['spec:single']).toHaveLength(1);
+    expect(cov.byCriterionId['spec:tagged']).toHaveLength(1);
+    expect(cov.uncoveredIds).toEqual(['spec:weak', 'spec:2']);
   });
 });

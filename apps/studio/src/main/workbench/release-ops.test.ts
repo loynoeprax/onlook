@@ -1,6 +1,13 @@
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'bun:test';
 import {
+  createWorkspacePullRequest,
+  getGhInstallCommand,
   isValidRepoSlug,
+  parseGhAuthAccount,
   parseGhRunsJson,
   parseGithubRepoSlug,
   parseGitLogLines,
@@ -57,5 +64,45 @@ describe('release-ops pure parsers & validators', () => {
         refs: 'HEAD -> main',
       },
     ]);
+  });
+
+  it('resolves platform gh install hints and parses gh auth account output', () => {
+    expect(getGhInstallCommand('darwin')).toBe('brew install gh');
+    expect(getGhInstallCommand('win32')).toBe('winget install --id GitHub.cli');
+    expect(getGhInstallCommand('linux')).toBe('sudo apt install gh');
+
+    expect(parseGhAuthAccount('✓ Logged in to github.com account seaotter-dev (keyring)')).toBe('seaotter-dev');
+    expect(parseGhAuthAccount('✓ Logged in to github.com as octocat (hosts.yml)')).toBe('octocat');
+    expect(parseGhAuthAccount('You are not logged into any GitHub hosts.')).toBeUndefined();
+  });
+
+  it('blocks creating a Pull Request directly from main branch or with invalid baseBranch', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'seaotter-pr-guard-'));
+    try {
+      execFileSync('git', ['init', '-b', 'main'], { cwd: dir });
+      execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: dir });
+      execFileSync('git', ['config', 'user.name', 'Test'], { cwd: dir });
+      writeFileSync(join(dir, 'README.md'), '# Demo\n');
+      execFileSync('git', ['add', '-A'], { cwd: dir });
+      execFileSync('git', ['commit', '-m', 'init'], { cwd: dir });
+
+      const onMain = await createWorkspacePullRequest({
+        workspacePath: dir,
+        title: 'feat: counter',
+      });
+      expect(onMain).toEqual({
+        ok: false,
+        error: 'Switch to a feature branch before creating a Pull Request (currently on main).',
+      });
+
+      const badBase = await createWorkspacePullRequest({
+        workspacePath: dir,
+        title: 'feat: counter',
+        baseBranch: '--evil-flag',
+      });
+      expect(badBase.ok).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

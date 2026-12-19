@@ -2,6 +2,7 @@ import { Tooltip } from '@astryxdesign/core/Tooltip';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AcceptanceCriterion,
+  DiffGuardReport,
   DiscoveredTestCase,
   DiscoveredTestFile,
   LivingSpec,
@@ -31,7 +32,6 @@ import {
   useProjectSetupStore,
 } from '../project-setup/store.js';
 import { resolveImage } from '../chat/imageCache.js';
-import { submitChatPrompt } from '../chat/submitRegistry.js';
 import { studio } from '../bridge.js';
 import { RailActivityGlyph, RailSlidersGlyph } from './RailGlyphs.js';
 import { useProductionStore } from './productionStore.js';
@@ -58,6 +58,22 @@ const STALE_SCAFFOLD_VERIFY = new Set([
   'node --check index.mjs',
   'node --check index.js',
 ]);
+
+function dispatchTestWorkbenchPrompt(prompt: string): void {
+  window.dispatchEvent(
+    new CustomEvent('seaotter:send-chat-prompt', {
+      detail: { prompt },
+    }),
+  );
+}
+
+function computeDiffSignature(diffReport: DiffGuardReport | null): string {
+  const files = diffReport?.files ?? [];
+  const totalChanged = files.length;
+  const totalAdded = files.reduce((sum, f) => sum + f.added, 0);
+  const totalDeleted = files.reduce((sum, f) => sum + f.deleted, 0);
+  return `${diffReport?.branch ?? 'HEAD'}:${String(totalChanged)}:${String(totalAdded)}:${String(totalDeleted)}:${files.map((f) => `${f.path}:${String(f.added)}:${String(f.deleted)}`).join(',')}`;
+}
 
 interface StreamCaseRow {
   title: string;
@@ -175,6 +191,7 @@ export function TestWorkbenchStudio({
   diffBanner?: React.ReactNode;
 }): React.JSX.Element {
   const profile = useWorkbenchStore((s) => s.profile);
+  const diffReport = useWorkbenchStore((s) => s.diffReport);
   const saveProfile = useWorkbenchStore((s) => s.saveProfile);
   const refreshDiff = useWorkbenchStore((s) => s.refreshDiff);
   const setStage = useWorkbenchStore((s) => s.setStage);
@@ -347,7 +364,9 @@ export function TestWorkbenchStudio({
     () => mergeVerificationChecklist(spec ? deriveSpecCriteria(spec) : [], savedCriteria),
     [spec, savedCriteria],
   );
+  const currentDiffSignature = useMemo(() => computeDiffSignature(diffReport), [diffReport]);
   const testFiles = discovery?.files ?? [];
+  const effectiveVerifyCommand = (verifyDraft.trim() || discovery?.suggestedCommand || '').trim();
   const coverage = useMemo(() => computeCriteriaCoverage(checklist, testFiles), [checklist, testFiles]);
   const aiSteps = useMemo(() => deriveAiVerificationSteps(toolCalls), [toolCalls]);
   const browserFrames = useMemo(
@@ -406,14 +425,15 @@ export function TestWorkbenchStudio({
     if (filePath) {
       setFileResults((prev) => ({ ...prev, [filePath]: result.ok ? 'passed' : 'failed' }));
     } else if (result.ok) {
-      // Full suite passed: auto-mark covered verification criteria as passed.
+      // Full suite passed: auto-mark covered verification criteria as passed and stamp diff signature.
+      const latestSig = computeDiffSignature(useWorkbenchStore.getState().diffReport);
       const latestCriteria = useWorkbenchStore.getState().profile?.acceptanceCriteria ?? savedCriteria;
       let nextCriteria = latestCriteria;
       let changed = false;
       for (const item of checklist) {
         const isCovered = (coverage.byCriterionId[item.id]?.length ?? 0) > 0;
-        if (isCovered && item.status !== 'passed') {
-          nextCriteria = applyVerificationStatusUpdate(nextCriteria, item, 'passed');
+        if (isCovered && (item.status !== 'passed' || item.verifiedAtSha !== latestSig)) {
+          nextCriteria = applyVerificationStatusUpdate(nextCriteria, item, 'passed', latestSig);
           changed = true;
         }
       }
@@ -421,6 +441,35 @@ export function TestWorkbenchStudio({
         void saveProfile({ acceptanceCriteria: nextCriteria });
       }
     }
+  };
+
+  const handlePlayAllTests = (): void => {
+    setLens('live');
+    if (testFiles.length === 0) {
+      if (effectiveVerifyCommand.length > 0) {
+        void handleRunCommand(effectiveVerifyCommand, undefined, true);
+      } else {
+        setLastRun(null);
+        setStreamCases([]);
+        setStreamLog('No automated test files (*.test.* / *.spec.*) detected in this project yet.');
+      }
+      return;
+    }
+    void handleRunCommand(effectiveVerifyCommand || undefined, undefined, true);
+  };
+
+  const handleGenerateTestsWithAi = (): void => {
+    const criteriaLines = checklist.map(
+      (u) => `- [${u.id}] (${u.source.toUpperCase()} · ${u.category}) ${u.text}`,
+    );
+    dispatchTestWorkbenchPrompt(
+      [
+        `Inspect the files in this project and generate real automated test files covering the application's core behavior${discovery?.detectedRunner && discovery.detectedRunner !== 'unknown' ? ` using ${discovery.detectedRunner}` : ''}.`,
+        criteriaLines.length > 0
+          ? `Tag each test case with \`@spec <id>\` where applicable so coverage links cleanly:\n${criteriaLines.join('\n')}`
+          : 'Run the generated test suite afterwards to verify all cases pass.',
+      ].join('\n\n'),
+    );
   };
 
   const handleStopRun = async (): Promise<void> => {
@@ -441,44 +490,49 @@ export function TestWorkbenchStudio({
   };
 
   const handleFlagCase = (tc: DiscoveredTestCase): void => {
-    void submitChatPrompt({
-      text: `Review test case \`${tc.filePath}:${tc.line}\` ("${tc.title}"). Verify it enforces real assertions rather than mocks or weak checks, and strengthen it if needed.`,
-    });
+    dispatchTestWorkbenchPrompt(
+      `Review test case \`${tc.filePath}:${tc.line}\` ("${tc.title}"). Verify it enforces real assertions rather than mocks or weak checks, and strengthen it if needed.`,
+    );
   };
 
   const handleGenerateMissingTests = (): void => {
     const uncovered = checklist.filter((item) => coverage.uncoveredIds.includes(item.id));
     if (uncovered.length === 0) return;
-    const lines = uncovered.map((u) => `- [${u.source.toUpperCase()} · ${u.category}] ${u.text}`);
-    void submitChatPrompt({
-      text: `Add focused automated test cases covering the following uncovered locked invariants using the repository's existing test runner (${discovery?.detectedRunner ?? 'node-script'}):\n\n${lines.join('\n')}`,
-    });
+    const lines = uncovered.map((u) => `- [${u.id}] (${u.source.toUpperCase()} · ${u.category}) ${u.text}`);
+    dispatchTestWorkbenchPrompt(
+      `Add focused automated test cases (tagged with \`@spec <id>\` in the test title) covering the following uncovered invariants using the repository's test runner (${discovery?.detectedRunner ?? 'node-script'}):\n\n${lines.join('\n')}`,
+    );
   };
 
   const handleSendFailureToAi = (): void => {
     if (!lastRun || lastRun.ok) return;
-    void submitChatPrompt({
-      text: `Test command \`${lastRun.command}\` failed (exit code ${lastRun.exitCode}). Diagnose and fix the underlying errors while preserving existing invariants:\n\n\`\`\`\n${streamLog.slice(-2400)}\n\`\`\``,
-    });
+    dispatchTestWorkbenchPrompt(
+      `Test command \`${lastRun.command}\` failed (exit code ${lastRun.exitCode}). Diagnose and fix the underlying errors while preserving existing invariants:\n\n\`\`\`\n${streamLog.slice(-2400)}\n\`\`\``,
+    );
   };
 
   const handleSendStepFailureToAi = (step: AiVerificationStep): void => {
-    void submitChatPrompt({
-      text: `AI verification step "${step.title}" (${step.toolName}) reported a failure. Investigate and resolve:\n\n${step.errorMessage ?? step.output?.slice(0, 1800) ?? 'No detail captured.'}`,
-    });
+    dispatchTestWorkbenchPrompt(
+      `AI verification step "${step.title}" (${step.toolName}) reported a failure. Investigate and resolve:\n\n${step.errorMessage ?? step.output?.slice(0, 1800) ?? 'No detail captured.'}`,
+    );
   };
 
   const handleSendFailedCriteriaToAi = (): void => {
     if (failedItems.length === 0) return;
     const lines = failedItems.map((item) => `- [${item.source.toUpperCase()} · ${item.category}] ${item.text}`);
-    void submitChatPrompt({
-      text: `The following locked verification criteria failed during Test sign-off. Fix the implementation while preserving all other invariants:\n\n${lines.join('\n')}`,
-    });
+    dispatchTestWorkbenchPrompt(
+      `The following locked verification criteria failed during Test sign-off. Fix the implementation while preserving all other invariants:\n\n${lines.join('\n')}`,
+    );
   };
 
   const handleStatusChange = (item: MergedVerificationItem, nextStatus: AcceptanceCriterion['status']): void => {
     void saveProfile({
-      acceptanceCriteria: applyVerificationStatusUpdate(savedCriteria, item, nextStatus),
+      acceptanceCriteria: applyVerificationStatusUpdate(
+        savedCriteria,
+        item,
+        nextStatus,
+        nextStatus === 'passed' ? currentDiffSignature : undefined,
+      ),
     });
   };
 
@@ -487,7 +541,7 @@ export function TestWorkbenchStudio({
     let changed = false;
     for (const item of checklist) {
       if (item.status === 'pending') {
-        nextCriteria = applyVerificationStatusUpdate(nextCriteria, item, 'passed');
+        nextCriteria = applyVerificationStatusUpdate(nextCriteria, item, 'passed', currentDiffSignature);
         changed = true;
       }
     }
@@ -599,7 +653,7 @@ export function TestWorkbenchStudio({
                 type="button"
                 className="wb-stage-icon-btn"
                 aria-label="Run All Tests & Checks"
-                onClick={() => void handleRunCommand(verifyDraft.trim() || discovery?.suggestedCommand || undefined, undefined, true)}
+                onClick={handlePlayAllTests}
               >
                 <GlyphPlay mode="raw" size={15} color="inherit" />
               </button>
@@ -884,6 +938,10 @@ export function TestWorkbenchStudio({
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                     {visibleChecklist.map((item) => {
                       const matched = coverage.byCriterionId[item.id] ?? [];
+                      const isStalePassed =
+                        item.status === 'passed' &&
+                        Boolean(item.verifiedAtSha) &&
+                        item.verifiedAtSha !== currentDiffSignature;
                       return (
                         <div key={item.id} className="wb-verify-row" data-status={item.status}>
                           <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8, minWidth: 0, flex: '1 1 auto' }}>
@@ -903,6 +961,15 @@ export function TestWorkbenchStudio({
                               ) : (
                                 <span className="wb-badge wb-badge-warn" style={{ fontSize: 10, padding: '1px 5px' }}>
                                   Uncovered
+                                </span>
+                              )}
+                              {isStalePassed && (
+                                <span
+                                  className="wb-badge wb-badge-warn"
+                                  style={{ fontSize: 10, padding: '1px 6px' }}
+                                  data-testid={`verify-stale-${item.id}`}
+                                >
+                                  Modified — Re-run Tests
                                 </span>
                               )}
                             </span>
@@ -971,7 +1038,7 @@ export function TestWorkbenchStudio({
                         type="button"
                         className="wb-btn-primary"
                         style={{ height: 28, flexShrink: 0 }}
-                        onClick={() => void handleRunCommand(verifyDraft.trim() || discovery?.suggestedCommand || undefined, undefined, false)}
+                        onClick={handlePlayAllTests}
                       >
                         Run
                       </button>
@@ -1003,6 +1070,22 @@ export function TestWorkbenchStudio({
                   <pre ref={logRef} className="wb-mono wb-test-log">
                     {streamLog || 'Waiting for process output…'}
                   </pre>
+                )}
+
+                {!isRunning && testFiles.length === 0 && (
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                    <span style={{ fontSize: 11.5, color: 'var(--color-text-secondary)' }}>
+                      Let AI inspect your workspace and author automated tests for this project.
+                    </span>
+                    <button
+                      type="button"
+                      className="wb-btn-primary"
+                      data-testid="live-generate-tests-ai"
+                      onClick={handleGenerateTestsWithAi}
+                    >
+                      ✨ Generate Tests with AI
+                    </button>
+                  </div>
                 )}
 
                 {!isRunning && lastRun && !lastRun.ok && (

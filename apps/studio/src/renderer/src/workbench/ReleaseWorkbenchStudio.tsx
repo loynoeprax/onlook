@@ -11,6 +11,9 @@ import type {
   ReleaseWorkflowRun,
   WorkbenchCommitRequest,
   WorkbenchCommitResult,
+  WorkbenchCreatePrRequest,
+  WorkbenchCreatePrResult,
+  WorkbenchFileDiffResult,
 } from '@studio/events';
 import {
   GlyphBranch,
@@ -30,7 +33,6 @@ import {
   refreshArtifactListing,
   useArtifactListing,
 } from '../canvas/sample/listing.js';
-import { submitChatPrompt } from '../chat/submitRegistry.js';
 import { studio } from '../bridge.js';
 import { RailActivityGlyph, RailComponentsGlyph } from './RailGlyphs.js';
 import {
@@ -94,6 +96,40 @@ async function safeCreateReleaseTag(req: ReleaseTagRequest): Promise<ReleaseTagR
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : 'Failed to create tag' };
   }
+}
+
+async function safeFetchFileDiff(
+  workspacePath: string,
+  filePath: string,
+): Promise<WorkbenchFileDiffResult> {
+  try {
+    return await studio().workbenchFileDiff({ workspacePath, filePath });
+  } catch (error) {
+    return {
+      ok: false,
+      filePath,
+      diff: '',
+      error: error instanceof Error ? error.message : 'Failed to load file diff',
+    };
+  }
+}
+
+async function safeCreatePullRequest(
+  req: WorkbenchCreatePrRequest,
+): Promise<WorkbenchCreatePrResult> {
+  try {
+    return await studio().workbenchCreatePr(req);
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : 'Failed to create Pull Request' };
+  }
+}
+
+function dispatchReleaseWorkbenchPrompt(prompt: string): void {
+  window.dispatchEvent(
+    new CustomEvent('seaotter:send-chat-prompt', {
+      detail: { prompt },
+    }),
+  );
 }
 
 async function safeStartDeployLog(
@@ -194,6 +230,14 @@ export function ReleaseWorkbenchStudio({
   const [tagName, setTagName] = useState('');
   const [tagMessage, setTagMessage] = useState('');
   const [tagging, setTagging] = useState(false);
+  const [expandedDiffs, setExpandedDiffs] = useState<Record<string, boolean>>({});
+  const [fileDiffs, setFileDiffs] = useState<
+    Record<string, { loading: boolean; diff: string; truncated?: boolean; error?: string }>
+  >({});
+  const [prTitle, setPrTitle] = useState('');
+  const [prBody, setPrBody] = useState('');
+  const [creatingPr, setCreatingPr] = useState(false);
+  const [createdPrUrl, setCreatedPrUrl] = useState<string | null>(null);
 
   // Live deployment log stream state
   const [deployDraft, setDeployDraft] = useState(profile?.deployCommand ?? '');
@@ -218,6 +262,11 @@ export function ReleaseWorkbenchStudio({
 
   useEffect(() => {
     mountedWorkspaceRef.current = workspacePath;
+    setExpandedDiffs({});
+    setFileDiffs({});
+    setPrTitle('');
+    setPrBody('');
+    setCreatedPrUrl(null);
     return () => {
       mountedWorkspaceRef.current = '';
     };
@@ -397,6 +446,8 @@ export function ReleaseWorkbenchStudio({
       setShipNotice({ tone: 'ok', text: res.message ?? 'Committed successfully.' });
       setCommitMessage('');
       setUncheckedFiles({});
+      setExpandedDiffs({});
+      setFileDiffs({});
       await Promise.all([refreshDiff(targetPath), loadOverview()]);
       if (mountedWorkspaceRef.current === targetPath && push && repoSlug) {
         setLens('deployments');
@@ -437,9 +488,62 @@ export function ReleaseWorkbenchStudio({
       .slice(0, 12)
       .map((f) => `- ${f.path} (+${f.added}/-${f.deleted})`)
       .join('\n');
-    void submitChatPrompt({
-      text: `Draft a concise conventional commit message and 3-bullet release note for branch \`${branchLabel}\`:\n\n${filesSummary || '(working tree clean — summarize recent changes)'}`,
+    dispatchReleaseWorkbenchPrompt(
+      `Draft a concise conventional commit message and 3-bullet release note for branch \`${branchLabel}\`:\n\n${filesSummary || '(working tree clean — summarize recent changes)'}`,
+    );
+  };
+
+  const handleToggleFileDiff = async (filePath: string): Promise<void> => {
+    if (!workspacePath) return;
+    const isCurrentlyOpen = expandedDiffs[filePath] === true;
+    if (isCurrentlyOpen) {
+      setExpandedDiffs((prev) => ({ ...prev, [filePath]: false }));
+      return;
+    }
+    const targetPath = workspacePath;
+    setExpandedDiffs((prev) => ({ ...prev, [filePath]: true }));
+    setFileDiffs((prev) => ({
+      ...prev,
+      [filePath]: { loading: true, diff: prev[filePath]?.diff ?? '' },
+    }));
+    const res = await safeFetchFileDiff(targetPath, filePath);
+    if (mountedWorkspaceRef.current !== targetPath) return;
+    setFileDiffs((prev) => ({
+      ...prev,
+      [filePath]: res.ok
+        ? {
+            loading: false,
+            diff: res.diff,
+            ...(res.truncated ? { truncated: true } : {}),
+          }
+        : {
+            loading: false,
+            diff: '',
+            error: res.error ?? 'Failed to load diff.',
+          },
+    }));
+  };
+
+  const handleCreatePr = async (): Promise<void> => {
+    if (!isProjectReady || !workspacePath) return;
+    const targetPath = workspacePath;
+    const effectiveTitle = prTitle.trim() || commitMessage.trim() || `feat: ${branchLabel}`;
+    setCreatingPr(true);
+    setShipNotice(null);
+    const res = await safeCreatePullRequest({
+      workspacePath: targetPath,
+      title: effectiveTitle,
+      ...(prBody.trim() ? { body: prBody.trim() } : {}),
     });
+    if (mountedWorkspaceRef.current !== targetPath) return;
+    setCreatingPr(false);
+    if (res.ok) {
+      setCreatedPrUrl(res.url);
+      setShipNotice({ tone: 'ok', text: `Created Pull Request on ${res.branch}: ${res.url}` });
+      await loadOverview();
+    } else {
+      setShipNotice({ tone: 'danger', text: res.error });
+    }
   };
 
   const startGhStream = async (
@@ -526,9 +630,9 @@ export function ReleaseWorkbenchStudio({
 
   const handleSendDeployErrorToAi = (): void => {
     const context = buildDeployErrorContext(streamLog, 3000) || 'No log output captured.';
-    void submitChatPrompt({
-      text: `Deployment log stream "${streamLabel || 'deploy'}" failed${streamRunId ? ` (run #${streamRunId})` : ''}. Diagnose and fix the failure:\n\n\`\`\`\n${context}\n\`\`\``,
-    });
+    dispatchReleaseWorkbenchPrompt(
+      `Deployment log stream "${streamLabel || 'deploy'}" failed${streamRunId ? ` (run #${streamRunId})` : ''}. Diagnose and fix the failure:\n\n\`\`\`\n${context}\n\`\`\``,
+    );
   };
 
   const activeStreamRun = overview?.workflows.find((w) => w.id === streamRunId);
@@ -873,39 +977,217 @@ export function ReleaseWorkbenchStudio({
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
                     {(diffReport?.files ?? []).map((file) => {
                       const isChecked = !uncheckedFiles[file.path];
+                      const isDiffOpen = expandedDiffs[file.path] === true;
+                      const diffState = fileDiffs[file.path];
                       return (
-                        <div key={file.path} className="wb-test-case-row" style={{ border: '1px solid var(--color-border, #e4e4e7)', borderRadius: 7 }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                            <input
-                              type="checkbox"
-                              checked={isChecked}
-                              aria-label={`Stage ${file.path}`}
-                              onChange={() =>
-                                setUncheckedFiles((prev) => ({
-                                  ...prev,
-                                  [file.path]: !prev[file.path],
-                                }))
-                              }
-                            />
-                            <span className="wb-mono" style={{ fontSize: 11.5, opacity: isChecked ? 1 : 0.55 }}>{file.path}</span>
-                            {file.isProtected && <span className="wb-badge wb-badge-warn" style={{ fontSize: 10 }}>Protected</span>}
+                        <div
+                          key={file.path}
+                          style={{
+                            border: '1px solid var(--color-border, #e4e4e7)',
+                            borderRadius: 7,
+                            overflow: 'hidden',
+                          }}
+                        >
+                          <div className="wb-test-case-row">
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                              <input
+                                type="checkbox"
+                                checked={isChecked}
+                                aria-label={`Stage ${file.path}`}
+                                onChange={() =>
+                                  setUncheckedFiles((prev) => ({
+                                    ...prev,
+                                    [file.path]: !prev[file.path],
+                                  }))
+                                }
+                              />
+                              <button
+                                type="button"
+                                className="wb-mono"
+                                onClick={() => void handleToggleFileDiff(file.path)}
+                                style={{
+                                  appearance: 'none',
+                                  border: 0,
+                                  background: 'transparent',
+                                  padding: 0,
+                                  fontSize: 11.5,
+                                  color: 'inherit',
+                                  opacity: isChecked ? 1 : 0.55,
+                                  cursor: 'pointer',
+                                  textAlign: 'left',
+                                  overflow: 'hidden',
+                                  textOverflow: 'ellipsis',
+                                  whiteSpace: 'nowrap',
+                                }}
+                                title="Toggle inline git diff"
+                              >
+                                {file.path}
+                              </button>
+                              {file.isProtected && <span className="wb-badge wb-badge-warn" style={{ fontSize: 10 }}>Protected</span>}
+                            </div>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                              <span className="wb-mono" style={{ fontSize: 11, color: '#047857' }}>+{file.added}</span>
+                              <span className="wb-mono" style={{ fontSize: 11, color: '#be123c' }}>-{file.deleted}</span>
+                              <button
+                                type="button"
+                                className="wb-test-inline-btn"
+                                aria-expanded={isDiffOpen}
+                                data-testid={`release-diff-btn-${file.path}`}
+                                onClick={() => void handleToggleFileDiff(file.path)}
+                              >
+                                {isDiffOpen ? 'Hide Diff' : 'Diff'}
+                              </button>
+                              <button
+                                type="button"
+                                className="wb-test-inline-btn"
+                                aria-label={`Open ${file.path}`}
+                                onClick={() => handleOpenCode(file.path)}
+                              >
+                                <GlyphCode mode="raw" size={12} color="inherit" />
+                              </button>
+                            </div>
                           </div>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
-                            <span className="wb-mono" style={{ fontSize: 11, color: '#047857' }}>+{file.added}</span>
-                            <span className="wb-mono" style={{ fontSize: 11, color: '#be123c' }}>-{file.deleted}</span>
-                            <button
-                              type="button"
-                              className="wb-test-inline-btn"
-                              aria-label={`Open ${file.path}`}
-                              onClick={() => handleOpenCode(file.path)}
+                          {isDiffOpen && (
+                            <div
+                              className="wb-mono"
+                              data-testid={`release-inline-diff-${file.path}`}
+                              style={{
+                                borderTop: '1px solid var(--color-border, #e4e4e7)',
+                                background: 'var(--color-background-secondary, #f8f9fa)',
+                                padding: '8px 10px',
+                                maxHeight: 280,
+                                overflow: 'auto',
+                                fontSize: 11,
+                                lineHeight: 1.5,
+                              }}
                             >
-                              <GlyphCode mode="raw" size={12} color="inherit" />
-                            </button>
-                          </div>
+                              {diffState?.loading && !diffState.diff ? (
+                                <div style={{ color: 'var(--color-text-secondary)' }}>Loading diff…</div>
+                              ) : diffState?.error ? (
+                                <div style={{ color: '#be123c' }}>{diffState.error}</div>
+                              ) : !diffState?.diff.trim() ? (
+                                <div style={{ color: 'var(--color-text-secondary)' }}>
+                                  No textual diff lines available for this file.
+                                </div>
+                              ) : (
+                                <>
+                                  {diffState.diff.split('\n').map((line, idx) => {
+                                    const isAdd = line.startsWith('+') && !line.startsWith('+++');
+                                    const isDel = line.startsWith('-') && !line.startsWith('---');
+                                    const isHunkOrMeta =
+                                      line.startsWith('@@') ||
+                                      line.startsWith('diff ') ||
+                                      line.startsWith('index ') ||
+                                      line.startsWith('---') ||
+                                      line.startsWith('+++');
+                                    return (
+                                      <div
+                                        key={idx}
+                                        style={{
+                                          whiteSpace: 'pre',
+                                          padding: '0 4px',
+                                          borderRadius: 3,
+                                          color: isAdd
+                                            ? '#047857'
+                                            : isDel
+                                              ? '#be123c'
+                                              : isHunkOrMeta
+                                                ? 'var(--color-text-secondary, #71717a)'
+                                                : 'var(--color-text-primary, #18181b)',
+                                          background: isAdd
+                                            ? 'rgba(16, 185, 129, 0.08)'
+                                            : isDel
+                                              ? 'rgba(244, 63, 94, 0.08)'
+                                              : 'transparent',
+                                        }}
+                                      >
+                                        {line || '\u00A0'}
+                                      </div>
+                                    );
+                                  })}
+                                  {diffState.truncated && (
+                                    <div style={{ marginTop: 6, color: 'var(--color-text-secondary)' }}>
+                                      Diff preview truncated — open file in Build → Code to inspect full contents.
+                                    </div>
+                                  )}
+                                </>
+                              )}
+                            </div>
+                          )}
                         </div>
                       );
                     })}
                   </div>
+                )}
+              </div>
+
+              <div className="wb-card" data-testid="release-pr-card">
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                  <span style={{ fontWeight: 650 }}>Pull Request</span>
+                  <span className="wb-badge wb-badge-neutral wb-mono">{branchLabel}</span>
+                </div>
+                {branchLabel === 'main' || branchLabel === 'master' ? (
+                  <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', lineHeight: 1.45 }}>
+                    {`On default branch ${branchLabel} — switch to a feature branch in Branch menu to open a Pull Request`}
+                  </div>
+                ) : (
+                  <>
+                    <input
+                      className="wb-input"
+                      value={prTitle}
+                      onChange={(e) => setPrTitle(e.target.value)}
+                      placeholder={commitMessage.trim() || `feat: ${branchLabel}`}
+                      aria-label="Pull Request title"
+                    />
+                    <textarea
+                      className="wb-input"
+                      rows={2}
+                      style={{ height: 'auto', padding: '7px 10px', resize: 'vertical' }}
+                      value={prBody}
+                      onChange={(e) => setPrBody(e.target.value)}
+                      placeholder="Summary & verification notes (optional)"
+                      aria-label="Pull Request description"
+                    />
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        className="wb-btn-primary"
+                        disabled={creatingPr || !isProjectReady}
+                        data-testid="release-create-pr-btn"
+                        onClick={() => void handleCreatePr()}
+                      >
+                        {creatingPr ? 'Creating PR…' : 'Create PR'}
+                      </button>
+                      {createdPrUrl && (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                          <a
+                            href={createdPrUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="wb-mono"
+                            style={{
+                              fontSize: 11.5,
+                              color: '#047857',
+                              textDecoration: 'underline',
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            {createdPrUrl}
+                          </a>
+                          <button
+                            type="button"
+                            className="wb-btn-secondary"
+                            style={{ height: 24, padding: '0 8px', fontSize: 11 }}
+                            onClick={() => handleCopyUrl(createdPrUrl)}
+                          >
+                            Copy
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </>
                 )}
               </div>
 

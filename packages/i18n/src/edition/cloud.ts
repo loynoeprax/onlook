@@ -8,10 +8,22 @@ import zhTeams from '../locales/zh-CN/teams.json' with { type: 'json' };
 export type EditionKey =
   | keyof typeof account
   | keyof typeof teams
+  | 'chat.tipsPill.label'
   | 'menu.resetStudio'
+  | 'rail.logoMenu.label'
+  | 'rail.mark'
   | 'reset.confirm.message'
   | 'reset.confirm.detail'
-  | 'settings.agentApps.description';
+  | 'reset.failed.message'
+  | 'reset.failed.detail'
+  | 'settings.agentApps.description'
+  | 'settings.agentApps.noServer'
+  | 'settings.agentApps.approved.description'
+  | 'settings.agentApps.approved.line'
+  | 'settings.agentApps.approved.selfNamed'
+  | 'tour.label'
+  | 'update.move.message'
+  | 'update.move.detail';
 
 export interface Edition {
   /** Applies in every language: a product name is never translated. */

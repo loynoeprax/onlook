@@ -1,14 +1,18 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { homedir } from 'node:os';
 import { promisify } from 'node:util';
 import type {
   DeployLogRequest,
   DeployStreamEvent,
+  GhCliStatusResult,
   ReleaseCommitItem,
   ReleaseOverviewResult,
   ReleaseTagRequest,
   ReleaseTagResult,
   ReleaseWorkflowRun,
+  WorkbenchCreatePrRequest,
+  WorkbenchCreatePrResult,
 } from '@studio/events';
 import { hostExecutable } from '../env/executable.js';
 import { runtimeEnvSync, type Env } from '../env/shell-env.js';
@@ -320,6 +324,154 @@ export async function createReleaseTag(request: ReleaseTagRequest): Promise<Rele
     return { ok: true, tag: validated.tag, pushed: true };
   }
   return { ok: true, tag: validated.tag, pushed: false };
+}
+
+export function getGhInstallCommand(platform: NodeJS.Platform = process.platform): string {
+  if (platform === 'darwin') return 'brew install gh';
+  if (platform === 'win32') return 'winget install --id GitHub.cli';
+  return 'sudo apt install gh';
+}
+
+export function parseGhAuthAccount(output: string): string | undefined {
+  const match = /Logged in to [^\s]+ (?:account|as) ([A-Za-z0-9_.-]+)/i.exec(output);
+  return match?.[1] || undefined;
+}
+
+export async function checkGhCliStatus(): Promise<GhCliStatusResult> {
+  const installCommand = getGhInstallCommand();
+  const loginCommand = 'gh auth login';
+  const cwd = homedir();
+
+  const versionRes = await execBin('gh', ['--version'], cwd, 10_000);
+  if (!versionRes.ok) {
+    return {
+      installed: false,
+      authenticated: false,
+      installCommand,
+      loginCommand,
+      detail: 'GitHub CLI (gh) is not installed.',
+    };
+  }
+
+  const authRes = await execBin('gh', ['auth', 'status'], cwd, 15_000);
+  const combined = [authRes.stdout, authRes.stderr].filter(Boolean).join('\n').trim();
+  const account = parseGhAuthAccount(combined);
+
+  if (!authRes.ok) {
+    const firstLine = combined.split(/\r?\n/).find((line) => line.trim().length > 0)?.trim();
+    return {
+      installed: true,
+      authenticated: false,
+      ...(account ? { account } : {}),
+      installCommand,
+      loginCommand,
+      detail: firstLine || 'GitHub CLI (gh) is not authenticated.',
+    };
+  }
+
+  const versionLine = versionRes.stdout.split(/\r?\n/)[0]?.trim();
+  return {
+    installed: true,
+    authenticated: true,
+    ...(account ? { account } : {}),
+    installCommand,
+    loginCommand,
+    ...(versionLine ? { detail: versionLine } : {}),
+  };
+}
+
+function isValidPrBranchArg(raw: string): boolean {
+  if (!raw || raw.startsWith('-') || raw.startsWith('/') || raw.endsWith('/') || raw.endsWith('.')) {
+    return false;
+  }
+  return !(
+    raw.includes('..') ||
+    raw.includes('@{') ||
+    raw.includes('//') ||
+    raw.endsWith('.lock') ||
+    /[\s\x00-\x1f\x7f~^:?*[\\]/.test(raw)
+  );
+}
+
+export async function createWorkspacePullRequest(
+  request: WorkbenchCreatePrRequest,
+): Promise<WorkbenchCreatePrResult> {
+  const title = request.title.trim();
+  if (!title) {
+    return { ok: false, error: 'Pull Request title cannot be empty.' };
+  }
+
+  const rawBase = request.baseBranch?.trim();
+  if (rawBase && !isValidPrBranchArg(rawBase)) {
+    return { ok: false, error: 'Invalid base branch name.' };
+  }
+
+  const root = await repoRoot(request.workspacePath);
+  if (!root) {
+    return { ok: false, error: 'Current project is not a Git repository.' };
+  }
+
+  const branchRes = await execGit(['rev-parse', '--abbrev-ref', 'HEAD'], root);
+  const branch = branchRes.ok ? branchRes.stdout.trim() : '';
+  const targetBase = rawBase ?? (branch === 'master' ? 'master' : 'main');
+  if (!branch || branch === 'HEAD') {
+    return {
+      ok: false,
+      error: 'Switch to a feature branch before creating a Pull Request (currently on HEAD).',
+    };
+  }
+  if ((branch === 'main' || branch === 'master' || branch === targetBase) && branch === targetBase) {
+    return {
+      ok: false,
+      error: `Switch to a feature branch before creating a Pull Request (currently on ${branch}).`,
+    };
+  }
+
+  const ghStatus = await checkGhCliStatus();
+  if (!ghStatus.installed) {
+    return {
+      ok: false,
+      error: `GitHub CLI (gh) is not installed. Run "${ghStatus.installCommand}" first.`,
+    };
+  }
+  if (!ghStatus.authenticated) {
+    return {
+      ok: false,
+      error: `GitHub CLI (gh) is not authenticated. Run "${ghStatus.loginCommand}" first.`,
+    };
+  }
+
+  const pushRes = await execGit(['push', '-u', 'origin', 'HEAD'], root, 60_000);
+  if (!pushRes.ok) {
+    return {
+      ok: false,
+      error: `Failed to push branch "${branch}" to origin: ${pushRes.stderr || pushRes.stdout || 'check remote permissions'}`,
+    };
+  }
+
+  const prArgs = ['pr', 'create', '--title', title, '--body', request.body ?? ''];
+  if (rawBase) {
+    prArgs.push('--base', rawBase);
+  }
+  const prRes = await execBin('gh', prArgs, root, 60_000);
+  if (!prRes.ok) {
+    return {
+      ok: false,
+      error: prRes.stderr || prRes.stdout || 'Failed to create Pull Request.',
+    };
+  }
+
+  const combined = [prRes.stdout, prRes.stderr].filter(Boolean).join('\n');
+  const stdoutUrl =
+    combined.match(/https:\/\/github\.com\/[^\s]+/i)?.[0] ??
+    prRes.stdout.split(/\r?\n/).find((line) => /^https?:\/\//i.test(line.trim()))?.trim() ??
+    prRes.stdout;
+
+  return {
+    ok: true,
+    url: stdoutUrl,
+    branch,
+  };
 }
 
 function isProcessGroupAlive(pid: number): boolean {

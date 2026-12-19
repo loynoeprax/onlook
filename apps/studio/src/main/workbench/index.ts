@@ -12,6 +12,7 @@ import {
   commitWorkspaceChanges,
   createGithubRepository,
   createTurnCheckpoint,
+  getWorkspaceFileDiff,
   importCustomRepository,
   inspectRepository,
   revertTurnCheckpoint,
@@ -25,7 +26,9 @@ import {
 } from './spec-store.js';
 import { setSpecChangeListener, stopAllSpecWatchers } from './spec-watcher.js';
 import {
+  checkGhCliStatus,
   createReleaseTag,
+  createWorkspacePullRequest,
   inspectWorkspaceRelease,
   setDeployStreamListener,
   startDeployLogStream,
@@ -79,7 +82,11 @@ export function registerWorkbenchHandlers(): void {
 
   handle(IPC_INVOKE.workbenchGetProfile, (event, request) => {
     const workspacePath = assertWorkbenchAccess(event.sender.id, request.workspacePath);
-    return getWorkbenchProfile(workspacePath);
+    const profile = getWorkbenchProfile(workspacePath);
+    if (profile.devCommand.trim()) {
+      syncDevCommandToProjectSetup(workspacePath, profile.devCommand, false);
+    }
+    return profile;
   });
   handle(IPC_INVOKE.workbenchSaveProfile, (event, profile) => {
     const workspacePath = assertWorkbenchAccess(event.sender.id, profile.workspacePath);
@@ -173,5 +180,14 @@ export function registerWorkbenchHandlers(): void {
   handle(IPC_INVOKE.workbenchStopDeployLog, (event, request) => {
     const workspacePath = assertWorkbenchAccess(event.sender.id, request.workspacePath);
     return stopDeployLogStream(workspacePath);
+  });
+  handle(IPC_INVOKE.workbenchCheckGh, () => checkGhCliStatus());
+  handle(IPC_INVOKE.workbenchFileDiff, (event, request) => {
+    const workspacePath = assertWorkbenchAccess(event.sender.id, request.workspacePath);
+    return getWorkspaceFileDiff({ ...request, workspacePath });
+  });
+  handle(IPC_INVOKE.workbenchCreatePr, (event, request) => {
+    const workspacePath = assertWorkbenchAccess(event.sender.id, request.workspacePath);
+    return createWorkspacePullRequest({ ...request, workspacePath });
   });
 }

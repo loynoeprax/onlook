@@ -16,11 +16,13 @@ import {
   CAPTURE_FRAME_TOOL_NAME,
   DELETE_PROJECT_FILE_TOOL_NAME,
   DELETE_PAGE_TOOL_NAME,
+  GET_LIVING_SPEC_TOOL_NAME,
   REMOVE_FRAME_TOOL_NAME,
   SET_FRAME_URL_TOOL_NAME,
   REMOVE_FRAMES_TOOL_NAME,
   REDO_CANVAS_TOOL_NAME,
   RENAME_PROJECT_TOOL_NAME,
+  SAVE_LIVING_SPEC_TOOL_NAME,
   SERVER_RUNNING_TOOL_NAME,
   SUGGEST_NEXT_TASKS_TOOL_NAME,
   UNDO_CANVAS_TOOL_NAME,
@@ -275,5 +277,68 @@ describe('send_feedback for the Onlook Agent (ONL-3737)', () => {
     expect(example).toBeDefined();
     expect(names(sinks({ onSendFeedback: async () => ({ ok: true, text: '' }) }))).toContain(example!);
     expect(OUTSIDE_TOOL_NAMES).toContain(example!);
+  });
+});
+
+describe('get_living_spec and save_living_spec parity across Claude and Codex', () => {
+  const validSpec = {
+    schemaVersion: 1 as const,
+    taskId: 'task-default',
+    title: 'Main Task',
+    version: 1,
+    thesis: { id: 'thesis', facet: 'brief' as const, text: 'Align spec first.', locked: true, struck: false },
+    activeFacets: ['brief' as const],
+    items: [],
+    flowNodes: [],
+    flowEdges: [],
+    archNodes: [],
+    archEdges: [],
+    entities: [],
+    entityEdges: [],
+    excluded: [],
+    updatedAt: '2026-12-19T00:00:00.000Z',
+  };
+
+  it('exposes get_living_spec and save_living_spec to both Claude and Codex with valid schemas and executes without approval cards', async () => {
+    const seen: unknown[] = [];
+    const configured = sinks({
+      livingSpec: {
+        get: (args) => {
+          seen.push({ op: 'get', args });
+          return validSpec;
+        },
+        save: (args) => {
+          seen.push({ op: 'save', taskId: args.taskId });
+          return { ...args.spec, version: 2, updatedAt: '2026-12-19T02:00:00.000Z' };
+        },
+      },
+    });
+
+    const claudeNames = studioToolDefinitions(configured).map((d) => d.name);
+    const codexSpecs = appServerToolSpecs(configured);
+    expect(claudeNames).toContain(GET_LIVING_SPEC_TOOL_NAME);
+    expect(claudeNames).toContain(SAVE_LIVING_SPEC_TOOL_NAME);
+    expect(codexSpecs.map((s) => s.name)).toContain(GET_LIVING_SPEC_TOOL_NAME);
+    expect(codexSpecs.map((s) => s.name)).toContain(SAVE_LIVING_SPEC_TOOL_NAME);
+
+    for (const toolName of [GET_LIVING_SPEC_TOOL_NAME, SAVE_LIVING_SPEC_TOOL_NAME]) {
+      const spec = codexSpecs.find((s) => s.name === toolName);
+      expect(spec?.inputSchema['type']).toBe('object');
+      expect(spec?.inputSchema['additionalProperties']).toBe(false);
+      expect(spec?.inputSchema).not.toHaveProperty('$schema');
+    }
+
+    const runner = appServerToolRunner(configured);
+    const got = await runner(GET_LIVING_SPEC_TOOL_NAME, { task_id: 'task-default' });
+    expect(got.success).toBe(true);
+    expect(JSON.stringify(got.contentItems)).toContain('Main Task');
+
+    const saved = await runner(SAVE_LIVING_SPEC_TOOL_NAME, { spec: validSpec });
+    expect(saved.success).toBe(true);
+    expect((saved.contentItems[0] as { text?: string })?.text).toContain('"version": 2');
+    expect(seen).toEqual([
+      { op: 'get', args: { taskId: 'task-default' } },
+      { op: 'save', taskId: 'task-default' },
+    ]);
   });
 });

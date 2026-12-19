@@ -192,13 +192,18 @@ let heldAntigravitySetup: AntigravitySetupState = {
   ...antigravityCommandsFor(hostPlatform()),
 };
 let inFlightAntigravityCheck: Promise<AntigravitySetupState> | null = null;
+let registeredAntigravityOnState: ((state: AntigravitySetupState) => void) | undefined;
 
 function publishAntigravitySetup(
   next: AntigravitySetupState,
   onState?: (state: AntigravitySetupState) => void,
 ): AntigravitySetupState {
   heldAntigravitySetup = next;
-  onState?.(next);
+  const primary = onState ?? registeredAntigravityOnState;
+  primary?.(next);
+  if (onState !== undefined && registeredAntigravityOnState !== undefined && onState !== registeredAntigravityOnState) {
+    registeredAntigravityOnState(next);
+  }
   broadcastToRenderers(IPC_EMIT.antigravityState, next);
   return next;
 }
@@ -251,14 +256,16 @@ export async function checkAntigravitySetup(
   return inFlightAntigravityCheck;
 }
 
-export function registerAntigravityHost(opts: { onState?: (state: AntigravitySetupState) => void } = {}): void {
-  handle(IPC_INVOKE.antigravityStatus, (_event, req) => checkAntigravitySetup(req ?? {}, opts.onState));
+export function registerAntigravityHost(opts?: { onState?: (state: AntigravitySetupState) => void }): void {
+  registeredAntigravityOnState = opts?.onState;
+  handle(IPC_INVOKE.antigravityStatus, (_event, req) => checkAntigravitySetup(req ?? {}, opts?.onState));
 }
 
 export function createAcpSession(options: Omit<AcpSessionOptions, 'bin'>): AcpSession {
   const bin = agyBin();
   return new AcpSession({
     ...options,
+    permissionMode: options.permissionMode ?? 'acceptEdits',
     bin: bin ?? executableName('agy'),
     resolveBin: (env) => agyBin(env),
   });

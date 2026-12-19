@@ -4,7 +4,6 @@ import type {
   LivingSpec,
   SpecDocBlock,
   SpecEntityField,
-  SpecItem,
   SpecTableRow,
 } from '@studio/events';
 import {
@@ -15,7 +14,6 @@ import {
   GlyphSparkles,
   GlyphTable,
 } from '../icons/glyphs.js';
-import { submitChatPrompt } from '../chat/submitRegistry.js';
 import { studio } from '../bridge.js';
 import { useWorkbenchStore } from './store.js';
 import { RailCrossAppGlyph, RailDecisionsGlyph } from './RailGlyphs.js';
@@ -74,6 +72,56 @@ function maxBpPin(spec: LivingSpec): number {
   });
   spec.entities.forEach((e) => e.fields.forEach((f) => { m = Math.max(m, f.pin ?? 0); }));
   return m;
+}
+
+function dispatchBlueprintPrompt(prompt: string): void {
+  window.dispatchEvent(
+    new CustomEvent('seaotter:send-chat-prompt', {
+      detail: { prompt },
+    }),
+  );
+}
+
+function describeBlueprintTarget(
+  spec: LivingSpec,
+  target: BpTargetRef,
+): { label: string; text: string } | null {
+  if (target.kind === 'decision') {
+    const dec = (spec.techDecisions ?? []).find((d) => d.id === target.id);
+    if (!dec) return null;
+    return { label: `Technical decision id="${dec.id}" (${dec.topic})`, text: dec.question };
+  }
+  if (target.kind === 'item') {
+    const item = spec.items.find((x) => x.id === target.id);
+    if (!item) return null;
+    return { label: `Item id="${item.id}" (facet="${item.facet}")`, text: item.text };
+  }
+  if (target.kind === 'block') {
+    const blk = (spec.blocks ?? []).find((x) => x.id === target.id);
+    if (!blk) return null;
+    return { label: `Block id="${blk.id}" (facet="${blk.facet}")`, text: blk.body ?? blk.title ?? blk.id };
+  }
+  if (target.kind === 'tableRow') {
+    const blk = (spec.blocks ?? []).find((b) => b.id === target.blockId);
+    const row = blk?.rows?.find((r) => r.id === target.id);
+    if (!blk || !row) return null;
+    return { label: `Table row id="${row.id}" in block="${blk.id}"`, text: row.cells.join(' | ') };
+  }
+  if (target.kind === 'crossAppNode') {
+    const node = (spec.crossAppNodes ?? []).find((n) => n.id === target.id);
+    if (!node) return null;
+    return { label: `Cross-App node id="${node.id}"`, text: `${node.title}${node.subtitle ? ` — ${node.subtitle}` : ''}` };
+  }
+  if (target.kind === 'archNode') {
+    const node = spec.archNodes.find((n) => n.id === target.id);
+    if (!node) return null;
+    return { label: `Architecture node id="${node.id}"`, text: `${node.title}${node.subtitle ? ` — ${node.subtitle}` : ''}` };
+  }
+  for (const ent of spec.entities) {
+    const f = ent.fields.find((x) => x.id === target.id);
+    if (f) return { label: `Entity "${ent.name}" field id="${f.id}"`, text: `${f.name}: ${f.type}` };
+  }
+  return null;
 }
 
 async function fetchBlueprintSpec(
@@ -302,31 +350,33 @@ export function BuildBlueprintStudio({
       setActiveFacet('sec');
       return;
     }
-    const secItems: SpecItem[] = [
-      { id: 'sc-1', facet: 'sec', label: 'Auth', text: 'Verify tenant & identity scope at API gateway; never trust client-supplied tenant IDs.', locked: true, struck: false },
-      { id: 'sc-2', facet: 'sec', label: 'Webhook', text: 'Validate HMAC signature and replay window on all inbound cross-app callbacks.', locked: true, struck: false },
-      { id: 'sc-3', facet: 'sec', label: 'Data', text: 'Reject unguarded destructive migrations and preserve audit history across retries.', locked: false, struck: false },
-    ];
     setActiveFacet('sec');
     void persist({
       ...spec,
-      version: spec.version + 1,
       activeFacets: [...spec.activeFacets, 'sec'],
-      items: [...spec.items, ...secItems],
     });
-    flashToast('Drafted Security & Reliability guardrails.');
+    dispatchBlueprintPrompt(
+      `Inspect the files in this workspace and call save_living_spec (taskId: "${taskId}") to populate accurate security & reliability guardrails (facet: "sec") matching the actual codebase.`,
+    );
+    flashToast('Requesting AI to populate Security & Reliability guardrails.');
+  };
+
+  const handleScanWorkspaceWithAi = () => {
+    dispatchBlueprintPrompt(
+      'Inspect the files in this workspace and call save_living_spec to populate an accurate Technical Blueprint (technical decisions, module boundaries, cross-app flows if any, and data entities) matching the actual codebase.',
+    );
+    flashToast('Scanning workspace with AI — watch the chat panel for updates.');
   };
 
   const handleRefineWithAi = () => {
     if (!spec) return;
-    void submitChatPrompt({
-      text: [
-        `Review and refine the Technical Blueprint for "${spec.title}" (v1.${spec.version}):`,
-        '- Validate cross-app choreography, sync vs async boundaries, idempotency keys, and failure fallbacks.',
-        '- Check code framework layers, protected modules, and database schema / PK-FK constraints.',
-        '- Propose concrete open technical decisions we should confirm before writing code.',
+    dispatchBlueprintPrompt(
+      [
+        `Review and refine the Technical Blueprint for "${spec.title}" (taskId: "${taskId}", v1.${spec.version}) and persist updates via save_living_spec:`,
+        '- Inspect actual files, runtime boundaries, and module layout in this workspace.',
+        '- Populate or refine concrete technical decisions, architecture nodes, and data entities.',
       ].join('\n'),
-    });
+    );
     flashToast('Sent blueprint review request to Project Chat.');
   };
 
@@ -339,8 +389,8 @@ export function BuildBlueprintStudio({
     });
     const xappLines = (spec.crossAppEdges ?? []).map((e) => `- ${e.source} --[${e.protocol ?? 'SYNC'} · ${e.label ?? ''}]--> ${e.target}`);
     onStartProduction();
-    void submitChatPrompt({
-      text: [
+    dispatchBlueprintPrompt(
+      [
         `Technical Blueprint approved for "${spec.title}" (v1.${spec.version}). Begin AI Production following these locked constraints:`,
         decisionLines.length > 0 ? `Decisions:\n${decisionLines.join('\n')}` : '',
         xappLines.length > 0 ? `Cross-App Flows:\n${xappLines.join('\n')}` : '',
@@ -348,7 +398,7 @@ export function BuildBlueprintStudio({
       ]
         .filter(Boolean)
         .join('\n\n'),
-    });
+    );
   };
 
   const decisions = spec?.techDecisions ?? [];
@@ -448,6 +498,15 @@ export function BuildBlueprintStudio({
           </span>
         </div>
         <div className="wb-spec-top-actions">
+          <button
+            type="button"
+            className="wb-btn-secondary"
+            style={{ height: 28, padding: '0 10px', fontSize: 11.5, gap: 5 }}
+            onClick={handleScanWorkspaceWithAi}
+          >
+            <GlyphSparkles mode="raw" size={13} color="inherit" />
+            <span>Scan Workspace with AI</span>
+          </button>
           <Tooltip content="Ask AI to refine technical blueprint" placement="below">
             <button
               type="button"
@@ -812,8 +871,13 @@ export function BuildBlueprintStudio({
               type="button"
               className="wb-spec-mp-btn"
               onClick={() => {
-                mutateTarget((obj) => ({ ...obj, answer: obj.aiAnswer || 'Verified against current module boundaries.' }));
+                const described = describeBlueprintTarget(spec, markup.target);
                 setMarkup(null);
+                if (!described) return;
+                dispatchBlueprintPrompt(
+                  `Evaluate this Technical Blueprint item against the workspace codebase (taskId: "${taskId}"):\n- Target: ${described.label}\n- Statement: "${described.text}"\n\nCall save_living_spec to update its aiAnswer (and answer) field with a concise assessment.`,
+                );
+                flashToast('Sent inline question to AI chat.');
               }}
             >
               ? Ask

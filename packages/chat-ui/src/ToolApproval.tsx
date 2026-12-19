@@ -172,11 +172,12 @@ export function subjectRowFor(call: ToolCallView, lines: ToolLineContext, verbs:
   }
 
   const target = call.target;
-  if (call.name.startsWith('mcp__')) {
+  if (call.name.startsWith('mcp__') || /^onlook[:/.]/i.test(call.name)) {
     const input = call.input as { arguments?: unknown } | undefined;
+    const mcpLabel = said.target ?? (call.title && call.title !== 'tool' ? call.title : call.name);
     return {
       verb: said.verb,
-      ...(said.target !== undefined ? { target: said.target } : {}),
+      ...(mcpLabel !== undefined ? { target: mcpLabel } : {}),
       status: 'completed',
       detail: { kind: 'raw', text: JSON.stringify(paths === undefined ? input?.arguments ?? call.input ?? {} : { path: paths[0] }, null, 2) },
       defaultOpen: true,
@@ -184,7 +185,16 @@ export function subjectRowFor(call: ToolCallView, lines: ToolLineContext, verbs:
   }
   const isPath = target != null && PATH_KINDS.has(call.kind) && target.includes('/');
   if (!isPath) {
-    return { verb: said.verb, ...(said.target !== undefined ? { target: said.target } : {}), status: 'completed' };
+    const fallbackTitle = said.target ?? (call.title && call.title !== 'tool' ? call.title : call.name !== 'tool' ? call.name : undefined);
+    const hasInputFields = call.input != null && typeof call.input === 'object' && Object.keys(call.input as Record<string, unknown>).length > 0;
+    return {
+      verb: said.verb,
+      ...(fallbackTitle !== undefined ? { target: fallbackTitle } : {}),
+      status: 'completed',
+      ...(hasInputFields
+        ? { detail: { kind: 'raw' as const, text: JSON.stringify(call.input, null, 2) }, defaultOpen: true }
+        : {}),
+    };
   }
 
   return {
@@ -210,12 +220,19 @@ function spokenSubject(call: ToolCallView, lines: ToolLineContext, verbs: ChatSt
 
 /** A command is approved by what it would run, so the card shows all of it, open (ONL-2285). */
 function shellSubject(call: ToolCallView): { command: string; description?: string } | undefined {
-  if (call.name !== 'Bash') return undefined;
-  const input = (call.input ?? {}) as { command?: unknown; description?: unknown };
-  const command = typeof input.command === 'string' && input.command !== '' ? input.command : call.target;
-  if (command == null || command === '') return undefined;
+  if (call.name !== 'Bash' && call.name !== 'PowerShell' && call.kind !== 'execute') return undefined;
+  const input = (call.input ?? {}) as { command?: unknown; CommandLine?: unknown; cmd?: unknown; description?: unknown };
+  const rawCmd =
+    typeof input.command === 'string' && input.command !== ''
+      ? input.command
+      : typeof input.CommandLine === 'string' && input.CommandLine !== ''
+        ? input.CommandLine
+        : typeof input.cmd === 'string' && input.cmd !== ''
+          ? input.cmd
+          : call.target;
+  if (rawCmd == null || rawCmd === '') return undefined;
   const description = typeof input.description === 'string' && input.description !== '' ? input.description : undefined;
-  return { command, ...(description ? { description } : {}) };
+  return { command: rawCmd, ...(description ? { description } : {}) };
 }
 
 function PermissionActions({

@@ -141,6 +141,7 @@ import type {
   DeployLogRequest,
   DeployStreamEvent,
   DiffGuardReport,
+  GhCliStatusResult,
   ProjectWorkbenchProfile,
   ReleaseOverviewResult,
   ReleaseTagRequest,
@@ -158,6 +159,10 @@ import type {
   TurnCheckpoint,
   VerifyRunRequest,
   VerifyRunResult,
+  WorkbenchCreatePrRequest,
+  WorkbenchCreatePrResult,
+  WorkbenchFileDiffRequest,
+  WorkbenchFileDiffResult,
   WorkbenchCommitRequest,
   WorkbenchCommitResult,
 } from './workbench.js';
@@ -409,6 +414,9 @@ export const CHANNELS = {
     workbenchCreateTag: { name: 'workbench:createTag', from: TAB, request: one<ReleaseTagRequest>(), response: of<ReleaseTagResult>(), tab: 'workbenchCreateTag' },
     workbenchStartDeployLog: { name: 'workbench:startDeployLog', from: TAB, request: one<DeployLogRequest>(), response: of<{ ok: boolean; streamId: string; error?: string }>(), tab: 'workbenchStartDeployLog' },
     workbenchStopDeployLog: { name: 'workbench:stopDeployLog', from: TAB, request: one<{ workspacePath: string }>(), response: of<boolean>(), tab: 'workbenchStopDeployLog' },
+    workbenchCheckGh: { name: 'workbench:checkGh', from: TAB, request: none, response: of<GhCliStatusResult>(), tab: 'workbenchCheckGh' },
+    workbenchFileDiff: { name: 'workbench:fileDiff', from: TAB, request: one<WorkbenchFileDiffRequest>(), response: of<WorkbenchFileDiffResult>(), tab: 'workbenchFileDiff' },
+    workbenchCreatePr: { name: 'workbench:createPr', from: TAB, request: one<WorkbenchCreatePrRequest>(), response: of<WorkbenchCreatePrResult>(), tab: 'workbenchCreatePr' },
   },
   send: {
     previewAction: { name: 'preview:action', from: PREVIEW, request: one<PreviewAction>(), preview: 'act' },

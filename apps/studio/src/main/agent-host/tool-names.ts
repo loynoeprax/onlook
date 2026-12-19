@@ -1,8 +1,10 @@
 // Own file: imported by both `studio-tools.ts` and `canvas-tools.ts`, and a cycle between them surfaces as `Cannot access 'X' before initialization`.
 
 import {
+  GET_LIVING_SPEC_TOOL_NAME,
   PROJECT_SETUP_TOOL_NAMES,
   RENAME_PROJECT_TOOL_NAME,
+  SAVE_LIVING_SPEC_TOOL_NAME,
   SERVER_RUNNING_TOOL_NAME,
   SHARE_CANVAS_ITEM_TOOL_NAME,
   STUDIO_TOOL_SERVER,
@@ -25,7 +27,14 @@ export const ARTIFACT_TOOL_NAMES = {
 } as const;
 
 /** Defined in `@studio/events`: the chat's row classifier reads it by name (ONL-2181). */
-export { PROJECT_SETUP_TOOL_NAMES, RENAME_PROJECT_TOOL_NAME, SERVER_RUNNING_TOOL_NAME, SUGGEST_NEXT_TASKS_TOOL_NAME };
+export {
+  GET_LIVING_SPEC_TOOL_NAME,
+  PROJECT_SETUP_TOOL_NAMES,
+  RENAME_PROJECT_TOOL_NAME,
+  SAVE_LIVING_SPEC_TOOL_NAME,
+  SERVER_RUNNING_TOOL_NAME,
+  SUGGEST_NEXT_TASKS_TOOL_NAME,
+};
 
 export const CREATE_PROJECT_TAB_TOOL_NAME = 'create_project_tab';
 export const CREATE_PROJECT_TAB_TOOL = named(CREATE_PROJECT_TAB_TOOL_NAME);
@@ -121,6 +130,8 @@ export const STUDIO_TOOLS = {
   [RENAME_PAGE_TOOL_NAME]: { approval: 'auto', turnKind: 'canvas_edit', codexRow: false },
   [REORDER_PAGE_TOOL_NAME]: { approval: 'auto', turnKind: 'canvas_edit', codexRow: false },
   [MOVE_NODES_TO_PAGE_TOOL_NAME]: { approval: 'auto', turnKind: 'canvas_edit', codexRow: false },
+  [GET_LIVING_SPEC_TOOL_NAME]: { approval: 'auto', turnKind: 'read', codexRow: true },
+  [SAVE_LIVING_SPEC_TOOL_NAME]: { approval: 'auto', turnKind: 'other', codexRow: true },
 
   [PROJECT_SETUP_TOOL_NAMES.save]: { approval: 'card-once-setup-verified', turnKind: 'other', codexRow: false },
   [PROJECT_SETUP_TOOL_NAMES.run]: { approval: 'card-once-setup-verified', turnKind: 'shell', codexRow: false },

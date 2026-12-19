@@ -6,12 +6,14 @@ import { describe, expect, test } from 'bun:test';
 import {
   analyzeWorkspaceDiff,
   createTurnCheckpoint,
+  getWorkspaceFileDiff,
   importCustomRepository,
   inspectRepository,
   revertTurnCheckpoint,
+  starterIndexHtml,
   validateGitBranchName,
 } from './git-ops.js';
-import { formatSpecContextForTurn, getLivingSpec } from './spec-store.js';
+import { formatSpecContextForTurn, getLivingSpec, saveLivingSpec } from './spec-store.js';
 import { stopAllSpecWatchers } from './spec-watcher.js';
 
 function makeTempGitRepo(): string {
@@ -97,9 +99,19 @@ describe('workbench code protection guard', () => {
     }
   });
 
-  test('backs up corrupt spec.json without silent data loss and formats locked spec context for AI turns', () => {
+  test('seeds clean unlocked starter spec without prompt pollution, backs up corrupt spec.json, and formats locked context', () => {
     const dir = makeTempGitRepo();
     try {
+      const fresh = getLivingSpec({ workspacePath: dir, taskId: 'task-clean', taskTitle: 'Counter Demo' });
+      expect(fresh.thesis.locked).toBe(false);
+      expect(fresh.items).toEqual([]);
+      expect(fresh.entities).toEqual([]);
+      expect(fresh.techDecisions ?? []).toEqual([]);
+      expect(JSON.stringify(fresh)).not.toContain('SessionState');
+      expect(JSON.stringify(fresh)).not.toContain('Transactional Outbox');
+      expect(formatSpecContextForTurn(fresh)).toBe('');
+      expect(formatSpecContextForTurn(dir, 'task-clean')).toBe('');
+
       const specDir = join(dir, '.onlook', 'specs', 'task-default');
       mkdirSync(specDir, { recursive: true });
       writeFileSync(join(specDir, 'spec.json'), '{ broken json !!!');
@@ -108,6 +120,35 @@ describe('workbench code protection guard', () => {
       const backups = readdirSync(specDir).filter((f) => f.startsWith('spec.corrupt-'));
       expect(backups.length).toBe(1);
       expect(recovered.thesis.mark).toContain('Recovered malformed spec.json');
+      expect(formatSpecContextForTurn(dir, 'task-default')).toContain('User Redline Annotations');
+
+      saveLivingSpec(dir, {
+        ...recovered,
+        version: 2,
+        items: [
+          {
+            id: 'it-locked-1',
+            facet: 'brief',
+            label: 'Objective',
+            text: 'Keep zero external runtime dependencies.',
+            locked: true,
+            struck: false,
+          },
+        ],
+        techDecisions: [
+          {
+            id: 'td-arch',
+            facet: 'arch',
+            topic: 'State Ownership',
+            question: 'Where does counter state live?',
+            impact: 'Keeps component predictable.',
+            options: [{ id: 'local', label: 'Local State', summary: 'Keep state inside component' }],
+            selectedOptionId: 'local',
+            locked: true,
+            struck: false,
+          },
+        ],
+      });
 
       const turnContext = formatSpecContextForTurn(dir, 'task-default');
       expect(turnContext).toContain('[Active Living Spec — Main Task');
@@ -115,6 +156,139 @@ describe('workbench code protection guard', () => {
       expect(turnContext).toContain('Locked Blueprint Decisions');
     } finally {
       stopAllSpecWatchers();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('treats small package.json and index.html edits as non-risk info while warning on >=25 deletions, file removal, or Blueprint Read-Only edits', async () => {
+    const dir = makeTempGitRepo();
+    try {
+      const pkgLines = [
+        '{',
+        '  "name": "demo",',
+        '  "version": "0.1.0",',
+        ...Array.from({ length: 40 }, (_, i) => `  "field${i}": "${i}",`),
+        '  "private": true',
+        '}',
+      ].join('\n');
+      const htmlLines = [
+        '<!doctype html>',
+        '<html>',
+        '  <head><title>Demo</title></head>',
+        '  <body>',
+        '    <h1>Hello</h1>',
+        '    <p>Line A</p>',
+        '    <p>Line B</p>',
+        '  </body>',
+        '</html>',
+      ].join('\n');
+      mkdirSync(join(dir, 'src', 'legacy'), { recursive: true });
+      writeFileSync(join(dir, 'package.json'), `${pkgLines}\n`);
+      writeFileSync(join(dir, 'index.html'), `${htmlLines}\n`);
+      writeFileSync(join(dir, 'src', 'legacy', 'ledger.ts'), 'export const rate = 1;\n');
+      execFileSync('git', ['add', '-A'], { cwd: dir });
+      execFileSync('git', ['commit', '-m', 'seed protected files'], { cwd: dir });
+
+      // Routine +4 / -2 edits in package.json and index.html -> non-risk (hasRisk: false)
+      const updatedPkg = pkgLines
+        .replace('  "field0": "0",\n  "field1": "1",', '  "field0": "updated",\n  "extraA": "1",\n  "extraB": "2",\n  "extraC": "3",');
+      const updatedHtml = htmlLines.replace(
+        '    <p>Line A</p>\n    <p>Line B</p>',
+        '    <p>Line 1</p>\n    <p>Line 2</p>\n    <p>Line 3</p>\n    <p>Line 4</p>',
+      );
+      writeFileSync(join(dir, 'package.json'), `${updatedPkg}\n`);
+      writeFileSync(join(dir, 'index.html'), `${updatedHtml}\n`);
+
+      const routineReport = await analyzeWorkspaceDiff(dir);
+      expect(routineReport.hasRisk).toBe(false);
+      const pkgEntry = routineReport.files.find((f) => f.path === 'package.json');
+      const htmlEntry = routineReport.files.find((f) => f.path === 'index.html');
+      expect(pkgEntry?.status).toBe('ok');
+      expect(pkgEntry?.reason).toBe('Protected entry/config updated; review diff before shipping');
+      expect(htmlEntry?.status).toBe('ok');
+      expect(htmlEntry?.reason).toBe('Protected entry/config updated; review diff before shipping');
+
+      // Heavy deletion (>= 25 deleted lines, with replacements so it is warning rather than >35% net shrink blocked)
+      const heavyDeletedPkg = [
+        '{',
+        '  "name": "demo",',
+        '  "version": "0.2.0",',
+        ...Array.from({ length: 26 }, (_, i) => `  "replacement${i}": "${i}",`),
+        ...Array.from({ length: 14 }, (_, i) => `  "field${i + 26}": "${i + 26}",`),
+        '  "private": true',
+        '}',
+      ].join('\n');
+      writeFileSync(join(dir, 'package.json'), `${heavyDeletedPkg}\n`);
+      const heavyReport = await analyzeWorkspaceDiff(dir);
+      expect(heavyReport.hasRisk).toBe(true);
+      expect(heavyReport.files.find((f) => f.path === 'package.json')?.status).toBe('warning');
+
+      // Deleted protected file (even with < 25 lines) -> warning (hasRisk: true)
+      writeFileSync(join(dir, 'package.json'), `${pkgLines}\n`);
+      rmSync(join(dir, 'index.html'));
+      const deletedReport = await analyzeWorkspaceDiff(dir);
+      expect(deletedReport.hasRisk).toBe(true);
+      const deletedHtml = deletedReport.files.find((f) => f.path === 'index.html');
+      expect(deletedHtml?.status).toBe('warning');
+      expect(deletedHtml?.reason).toBe('Protected entry/route/config has heavy deletions or was removed');
+
+      // Restore index.html and configure Blueprint Read-Only module prefix
+      writeFileSync(join(dir, 'index.html'), `${htmlLines}\n`);
+      const spec = getLivingSpec({ workspacePath: dir, taskId: 'task-default', taskTitle: 'Main Task' });
+      saveLivingSpec(dir, {
+        ...spec,
+        blocks: [
+          {
+            id: 'module-table',
+            facet: 'arch',
+            kind: 'table',
+            title: 'Module Ownership',
+            columns: ['Module / Path', 'Ownership'],
+            rows: [
+              { id: 'r1', cells: ['src/legacy/', 'Read-Only'], locked: true, struck: false },
+            ],
+            locked: true,
+            struck: false,
+          },
+        ],
+      });
+      writeFileSync(join(dir, 'src', 'legacy', 'ledger.ts'), 'export const rate = 2;\n');
+      const roReport = await analyzeWorkspaceDiff(dir);
+      expect(roReport.hasRisk).toBe(true);
+      const roEntry = roReport.files.find((f) => f.path === 'src/legacy/ledger.ts');
+      expect(roEntry?.status).toBe('warning');
+      expect(roEntry?.reason).toBe('Modified Blueprint Read-Only module; review carefully');
+    } finally {
+      stopAllSpecWatchers();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('provides bounded inline file diffs, rejects path traversal, and brands starter template as SeaOtter Ready', async () => {
+    const dir = makeTempGitRepo();
+    try {
+      expect((await getWorkspaceFileDiff({ workspacePath: dir, filePath: '' })).ok).toBe(false);
+      expect((await getWorkspaceFileDiff({ workspacePath: dir, filePath: '../outside.ts' })).ok).toBe(false);
+      expect((await getWorkspaceFileDiff({ workspacePath: dir, filePath: '/etc/passwd' })).ok).toBe(false);
+      expect((await getWorkspaceFileDiff({ workspacePath: dir, filePath: 'bad\0file.ts' })).ok).toBe(false);
+
+      writeFileSync(join(dir, 'untracked.txt'), 'alpha\nbeta\n');
+      const untrackedDiff = await getWorkspaceFileDiff({ workspacePath: dir, filePath: 'untracked.txt' });
+      expect(untrackedDiff.ok).toBe(true);
+      expect(untrackedDiff.truncated).toBe(false);
+      expect(untrackedDiff.diff).toBe('+ alpha\n+ beta');
+
+      const hugeUntracked = Array.from({ length: 260 }, (_, i) => `row-${i}`).join('\n');
+      writeFileSync(join(dir, 'large-untracked.txt'), `${hugeUntracked}\n`);
+      const cappedDiff = await getWorkspaceFileDiff({ workspacePath: dir, filePath: 'large-untracked.txt' });
+      expect(cappedDiff.ok).toBe(true);
+      expect(cappedDiff.truncated).toBe(true);
+      expect(cappedDiff.diff.split('\n').length).toBe(220);
+
+      const html = starterIndexHtml('counter-app', '');
+      expect(html).toContain('SeaOtter Ready');
+      expect(html).not.toContain('Onlook');
+    } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   });

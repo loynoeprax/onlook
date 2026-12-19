@@ -10,4 +10,12 @@
   .astryx-chat-composer *:has(> .chat-composer-controls) {
     min-width: 0;
   }
+
+  /* Keep the bottom-left engine & model switcher interactive even when Astryx
+     ChatComposer disables pointer events while the active engine is disconnected. */
+  .chat-composer-controls {
+    pointer-events: auto;
+    position: relative;
+    z-index: var(--studio-layer-raised);
+  }
 }

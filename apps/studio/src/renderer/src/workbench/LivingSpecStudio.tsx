@@ -1,6 +1,6 @@
 import { Tooltip } from '@astryxdesign/core/Tooltip';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type { LivingSpec, SpecDocBlock, SpecEntityField, SpecFacetId, SpecGraphNode, SpecItem, SpecTableRow } from '@studio/events';
+import type { LivingSpec, SpecDocBlock, SpecFacetId, SpecItem } from '@studio/events';
 import {
   GlyphChevronDown,
   GlyphCompass,
@@ -13,7 +13,6 @@ import {
   GlyphTable,
   GlyphTextLines,
 } from '../icons/glyphs.js';
-import { submitChatPrompt } from '../chat/submitRegistry.js';
 import { studio } from '../bridge.js';
 import { useWorkbenchStore } from './store.js';
 import { SpecArchDiagram, SpecErDiagram, SpecFlowDiagram, type MarkupSelectPayload } from './SpecDiagrams.js';
@@ -80,6 +79,74 @@ function renderFacetIcon(id: SpecFacetId | 'all', size = 15): React.JSX.Element 
 
 function sanitizeTaskSlug(taskId: string): string {
   return taskId.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || 'task-default';
+}
+
+function dispatchLivingSpecPrompt(prompt: string): void {
+  window.dispatchEvent(
+    new CustomEvent('seaotter:send-chat-prompt', {
+      detail: { prompt },
+    }),
+  );
+}
+
+function describeSpecTarget(
+  spec: LivingSpec,
+  target: TargetRef,
+): { label: string; text: string } | null {
+  if (target.kind === 'thesis') {
+    return { label: 'Thesis (id="thesis")', text: spec.thesis.text };
+  }
+  if (target.kind === 'item') {
+    const item = spec.items.find((x) => x.id === target.id);
+    if (!item) return null;
+    return {
+      label: `Item id="${item.id}" (facet="${item.facet}"${item.label ? `, label="${item.label}"` : ''})`,
+      text: item.text,
+    };
+  }
+  if (target.kind === 'block') {
+    const blk = (spec.blocks ?? []).find((x) => x.id === target.id);
+    if (!blk) return null;
+    return {
+      label: `Block id="${blk.id}" (facet="${blk.facet}", kind="${blk.kind}")`,
+      text: blk.body?.trim() || blk.title?.trim() || blk.id,
+    };
+  }
+  if (target.kind === 'tableRow') {
+    const blk = (spec.blocks ?? []).find((x) => x.id === target.blockId);
+    const row = blk?.rows?.find((r) => r.id === target.id);
+    if (!blk || !row) return null;
+    return {
+      label: `Table row id="${row.id}" in block id="${blk.id}" (facet="${blk.facet}")`,
+      text: row.cells.join(' | '),
+    };
+  }
+  if (target.kind === 'flowNode') {
+    const node = spec.flowNodes.find((x) => x.id === target.id);
+    if (!node) return null;
+    return {
+      label: `Flow node id="${node.id}"`,
+      text: `${node.title}${node.subtitle ? ` — ${node.subtitle}` : ''}`,
+    };
+  }
+  if (target.kind === 'archNode') {
+    const node = spec.archNodes.find((x) => x.id === target.id);
+    if (!node) return null;
+    return {
+      label: `Architecture node id="${node.id}"`,
+      text: `${node.title}${node.subtitle ? ` — ${node.subtitle}` : ''}`,
+    };
+  }
+  for (const ent of spec.entities) {
+    const f = ent.fields.find((x) => x.id === target.id);
+    if (f) {
+      return {
+        label: `Entity "${ent.name}" field id="${f.id}"`,
+        text: `${f.name}: ${f.type}`,
+      };
+    }
+  }
+  return null;
 }
 
 function getTargetState(spec: LivingSpec, target: TargetRef): { locked: boolean; struck: boolean; mark?: string; pin?: number; aiAnswer?: string; facet: SpecFacetId } | null {
@@ -399,13 +466,22 @@ export function LivingSpecStudio(): React.JSX.Element {
     setNoteOpen(false);
   };
 
+  const handleScanWorkspaceWithAi = () => {
+    dispatchLivingSpecPrompt(
+      'Inspect the files in this workspace and call save_living_spec to populate an accurate Living Spec (product brief, UI copy, technical architecture boundaries, and data entities) matching the actual codebase.',
+    );
+    flashToast('Scanning workspace with AI — watch the chat panel for updates.');
+  };
+
   const handleAskInline = () => {
     if (!spec || !markup) return;
-    mutateTarget((obj) => ({
-      ...obj,
-      answer: obj.aiAnswer || 'Checked against workspace files; safe to keep in scope.',
-    }));
+    const described = describeSpecTarget(spec, markup.target);
     setMarkup(null);
+    if (!described) return;
+    dispatchLivingSpecPrompt(
+      `Evaluate this Living Spec item against the workspace files (taskId: "${taskId}"):\n- Target: ${described.label}\n- Text: "${described.text}"\n\nCall save_living_spec to update its aiAnswer (and answer) field with a concise, accurate assessment grounded in the actual codebase.`,
+    );
+    flashToast('Sent inline question to AI chat.');
   };
 
   const handleActivateSec = () => {
@@ -414,147 +490,116 @@ export function LivingSpecStudio(): React.JSX.Element {
       setActiveFacet('sec');
       return;
     }
-    const secItems: SpecItem[] = [
-      { id: 'sc-1', facet: 'sec', label: 'Host', text: 'Accept loopback Host headers only on local preview server to prevent DNS rebinding.', locked: true, struck: false, revised: true, aiAnswer: 'Matches starter server security check.' },
-      { id: 'sc-2', facet: 'sec', label: 'Path', text: 'Block dotfiles and symlink escapes when serving sandbox preview files.', locked: true, struck: false, revised: true, aiAnswer: 'Enforced by realpath prefix guard.' },
-      { id: 'sc-3', facet: 'sec', label: 'DOM', text: 'Render event messages with textContent rather than raw innerHTML.', locked: false, struck: false, revised: true, aiAnswer: 'Eliminates script injection risk.' },
-    ];
     const next: LivingSpec = {
       ...spec,
-      version: spec.version + 1,
       activeFacets: [...spec.activeFacets, 'sec'],
-      items: [...spec.items, ...secItems],
     };
     setActiveFacet('sec');
-    setShowDiff(true);
     void persistSpec(next);
-    flashToast('Drafted sec.md on demand.');
+    dispatchLivingSpecPrompt(
+      `Inspect the files in this workspace and call save_living_spec (taskId: "${taskId}") to populate accurate security & reliability rules (facet: "sec") matching the actual codebase.`,
+    );
+    flashToast('Requesting AI to populate security rules from workspace.');
   };
 
   const handleApplyMarks = () => {
     if (!spec) return;
-    const summaryLines: string[] = [];
-    const excludedNext = [...spec.excluded];
-    let applied = 0;
+    const revisionLines: string[] = [];
 
-    const applyItem = (it: SpecItem): SpecItem | null => {
-      if (it.struck && !it.locked) {
-        excludedNext.push(it.text);
-        summaryLines.push(`- [STRIKE/${it.facet}] ${it.text}`);
-        applied += 1;
-        return null;
-      }
-      if (it.mark && !it.locked) {
-        summaryLines.push(`- [MARK #${it.pin ?? 0}/${it.facet}] "${it.text}" -> ${it.mark}`);
-        applied += 1;
-        const { mark: _m, ...rest } = it;
-        return { ...rest, oldText: it.text, text: `${it.text} (${it.mark})`, revised: true };
-      }
-      return it;
-    };
+    if (spec.thesis.mark?.trim() && !spec.thesis.locked) {
+      revisionLines.push(
+        `- #${String(spec.thesis.pin ?? 1)} [thesis id="thesis", facet="${spec.thesis.facet}"] Current: "${spec.thesis.text}" -> Revision note: "${spec.thesis.mark.trim()}"`,
+      );
+    }
 
-    const applyNode = (n: SpecGraphNode): SpecGraphNode => {
-      if (n.mark && !n.locked) {
-        summaryLines.push(`- [NODE #${n.pin ?? 0}/${n.facet}] "${n.title}" -> ${n.mark}`);
-        applied += 1;
-        const { mark: _m, ...rest } = n;
-        return { ...rest, subtitle: n.mark, revised: true };
+    for (const it of spec.items) {
+      if (it.locked) continue;
+      if (it.struck) {
+        revisionLines.push(
+          `- [STRIKE item id="${it.id}", facet="${it.facet}"] Remove item and add to excluded: "${it.text}"`,
+        );
+      } else if (it.mark?.trim()) {
+        revisionLines.push(
+          `- #${String(it.pin ?? 0)} [item id="${it.id}", facet="${it.facet}"] Current: "${it.text}" -> Revision note: "${it.mark.trim()}"`,
+        );
       }
-      if (n.struck && !n.locked) {
-        excludedNext.push(`${n.title}${n.subtitle ? ` (${n.subtitle})` : ''}`);
-        summaryLines.push(`- [STRIKE NODE/${n.facet}] ${n.title}`);
-        applied += 1;
-        return { ...n, struck: true };
-      }
-      return n;
-    };
+    }
 
-    const applyField = (f: SpecEntityField): SpecEntityField => {
-      if (f.mark && !f.locked) {
-        summaryLines.push(`- [FIELD #${f.pin ?? 0}/data] ${f.name} -> ${f.mark}`);
-        applied += 1;
-        const { mark: _m, ...rest } = f;
-        return { ...rest, oldType: f.type, type: f.mark, revised: true };
-      }
-      if (f.struck && !f.locked) {
-        excludedNext.push(`${f.name}: ${f.type}`);
-        summaryLines.push(`- [STRIKE FIELD/data] ${f.name}`);
-        applied += 1;
-        return f;
-      }
-      return f;
-    };
-
-    const applyBlock = (b: SpecDocBlock): SpecDocBlock | null => {
-      const nextRows = b.rows?.map((r: SpecTableRow): SpecTableRow => {
-        if (r.struck && !r.locked) {
-          excludedNext.push(r.cells.join(' / '));
-          summaryLines.push(`- [STRIKE ROW/${b.facet}] ${r.cells[0] ?? r.id}`);
-          applied += 1;
-          return r;
+    for (const b of spec.blocks ?? []) {
+      if (!b.locked) {
+        if (b.struck) {
+          revisionLines.push(
+            `- [STRIKE block id="${b.id}", facet="${b.facet}"] Remove block "${b.title ?? b.id}" and add to excluded`,
+          );
+        } else if (b.mark?.trim()) {
+          revisionLines.push(
+            `- #${String(b.pin ?? 0)} [block id="${b.id}", facet="${b.facet}"] Current "${b.title ?? b.id}": "${(b.body ?? '').slice(0, 140)}" -> Revision note: "${b.mark.trim()}"`,
+          );
         }
-        if (r.mark && !r.locked) {
-          summaryLines.push(`- [ROW #${r.pin ?? 0}/${b.facet}] "${r.cells[0] ?? r.id}" -> ${r.mark}`);
-          applied += 1;
-          const { mark: _m, answer: _a, ...rest } = r;
-          return { ...rest, oldCells: r.cells, revised: true };
+      }
+      for (const r of b.rows ?? []) {
+        if (r.locked) continue;
+        if (r.struck) {
+          revisionLines.push(
+            `- [STRIKE tableRow id="${r.id}" in block="${b.id}", facet="${b.facet}"] Remove row: "${r.cells.join(' | ')}"`,
+          );
+        } else if (r.mark?.trim()) {
+          revisionLines.push(
+            `- #${String(r.pin ?? 0)} [tableRow id="${r.id}" in block="${b.id}", facet="${b.facet}"] Current: "${r.cells.join(' | ')}" -> Revision note: "${r.mark.trim()}"`,
+          );
         }
-        return r;
-      });
-      if (b.struck && !b.locked) {
-        excludedNext.push(b.title ?? b.id);
-        summaryLines.push(`- [STRIKE BLOCK/${b.facet}] ${b.title ?? b.id}`);
-        applied += 1;
-        return null;
       }
-      if (b.mark && !b.locked) {
-        summaryLines.push(`- [BLOCK #${b.pin ?? 0}/${b.facet}] "${b.title ?? b.id}" -> ${b.mark}`);
-        applied += 1;
-        const { mark: _m, ...rest } = b;
-        return {
-          ...rest,
-          ...(nextRows ? { rows: nextRows } : {}),
-          oldText: b.body,
-          body: b.body ? `${b.body}\n\n${b.mark}` : b.mark,
-          revised: true,
-        };
+    }
+
+    for (const n of spec.flowNodes) {
+      if (n.locked) continue;
+      if (n.struck) {
+        revisionLines.push(`- [STRIKE flowNode id="${n.id}"] Remove node "${n.title}"`);
+      } else if (n.mark?.trim()) {
+        revisionLines.push(
+          `- #${String(n.pin ?? 0)} [flowNode id="${n.id}"] Current: "${n.title}${n.subtitle ? ` (${n.subtitle})` : ''}" -> Revision note: "${n.mark.trim()}"`,
+        );
       }
-      return nextRows ? { ...b, rows: nextRows } : b;
-    };
+    }
 
-    const nextItems = spec.items.map(applyItem).filter((x): x is SpecItem => x !== null);
-    const nextBlocks = (spec.blocks ?? []).map(applyBlock).filter((x): x is SpecDocBlock => x !== null);
-    const nextThesis =
-      spec.thesis.mark && !spec.thesis.locked
-        ? (() => {
-            summaryLines.push(`- [THESIS #${spec.thesis.pin ?? 0}] -> ${spec.thesis.mark}`);
-            applied += 1;
-            const { mark: _m, ...rest } = spec.thesis;
-            return { ...rest, oldText: spec.thesis.text, text: `${spec.thesis.text} (${spec.thesis.mark})`, revised: true };
-          })()
-        : spec.thesis;
+    for (const n of spec.archNodes) {
+      if (n.locked) continue;
+      if (n.struck) {
+        revisionLines.push(`- [STRIKE archNode id="${n.id}"] Remove node "${n.title}"`);
+      } else if (n.mark?.trim()) {
+        revisionLines.push(
+          `- #${String(n.pin ?? 0)} [archNode id="${n.id}"] Current: "${n.title}${n.subtitle ? ` (${n.subtitle})` : ''}" -> Revision note: "${n.mark.trim()}"`,
+        );
+      }
+    }
 
-    if (applied === 0) return;
+    for (const ent of spec.entities) {
+      for (const f of ent.fields) {
+        if (f.locked) continue;
+        if (f.struck) {
+          revisionLines.push(
+            `- [STRIKE entityField entity="${ent.name}" id="${f.id}"] Remove field "${f.name}: ${f.type}"`,
+          );
+        } else if (f.mark?.trim()) {
+          revisionLines.push(
+            `- #${String(f.pin ?? 0)} [entityField entity="${ent.name}" id="${f.id}"] Current: "${f.name}: ${f.type}" -> Revision note: "${f.mark.trim()}"`,
+          );
+        }
+      }
+    }
 
-    const next: LivingSpec = {
-      ...spec,
-      version: spec.version + 1,
-      thesis: nextThesis,
-      items: nextItems,
-      ...(spec.blocks ? { blocks: nextBlocks } : {}),
-      flowNodes: spec.flowNodes.map(applyNode),
-      archNodes: spec.archNodes.map(applyNode),
-      entities: spec.entities.map((e) => ({ ...e, fields: e.fields.map(applyField) })),
-      excluded: excludedNext,
-    };
+    if (revisionLines.length === 0) return;
 
-    setShowDiff(true);
-    void persistSpec(next);
-    flashToast(`Applied ${applied} mark${applied > 1 ? 's' : ''} · Updated spec to v1.${next.version}`);
-
-    void submitChatPrompt({
-      text: `Updated living spec .onlook/specs/${sanitizeTaskSlug(taskId)}/ (v1.${next.version}) with these inline marks:\n\n${summaryLines.join('\n')}\n\nPreserve all [LOCKED] items and confirm alignment.`,
-    });
+    dispatchLivingSpecPrompt(
+      [
+        `Apply the following redline revisions to Living Spec "${spec.title}" (taskId: "${taskId}", .onlook/specs/${sanitizeTaskSlug(taskId)}/) by calling save_living_spec:`,
+        '',
+        revisionLines.join('\n'),
+        '',
+        'Rewrite each targeted statement cleanly to incorporate the revision note (do not simply append the raw note in parentheses), clear resolved `mark` fields, move struck entries into `excluded`, and preserve all `locked: true` invariants.',
+      ].join('\n'),
+    );
+    flashToast('Sent redline revisions to AI chat.');
   };
 
   const handleHandOffToDesign = async () => {
@@ -563,8 +608,8 @@ export function LivingSpecStudio(): React.JSX.Element {
     await setStage('design');
     const lockedItems = spec.items.filter((i) => i.locked).map((i) => `- [LOCKED] ${i.text}`);
     const nonGoals = spec.excluded.map((e) => `- ${e}`);
-    void submitChatPrompt({
-      text: [
+    dispatchLivingSpecPrompt(
+      [
         `Design an interactive desktop (1440×900) and mobile (390×844) prototype on the canvas from the aligned spec at .onlook/specs/${sanitizeTaskSlug(taskId)}/ (v1.${spec.version}).`,
         `Thesis: ${spec.thesis.text}`,
         lockedItems.length > 0 ? `Locked invariants:\n${lockedItems.join('\n')}` : '',
@@ -572,7 +617,7 @@ export function LivingSpecStudio(): React.JSX.Element {
       ]
         .filter(Boolean)
         .join('\n\n'),
-    });
+    );
   };
 
   const pendingTotal = useMemo(() => (spec ? countPending(spec) : 0), [spec]);
@@ -804,6 +849,16 @@ export function LivingSpecStudio(): React.JSX.Element {
           </span>
         </div>
         <div className="wb-spec-top-actions">
+          <button
+            type="button"
+            className="wb-btn-secondary"
+            style={{ height: 28, padding: '0 10px', fontSize: 11.5, gap: 5 }}
+            data-testid="spec-scan-workspace-ai"
+            onClick={handleScanWorkspaceWithAi}
+          >
+            <GlyphSparkles mode="raw" size={13} color="inherit" />
+            <span>Scan Workspace with AI</span>
+          </button>
           {hasRevisions && (
             <Tooltip content={showDiff ? 'Hide Revision Diff' : 'Show Revision Diff'} placement="below">
               <button
@@ -924,59 +979,92 @@ export function LivingSpecStudio(): React.JSX.Element {
               {spec.thesis.answer && <div className="wb-spec-answer" style={{ marginLeft: 0 }}>AI: {spec.thesis.answer}</div>}
             </div>
 
-            {shownFacets.map((f) => {
-              const locked = countLocked(spec, f.id);
-              const facetItems = spec.items.filter((i) => i.facet === f.id);
-              const facetBlocks = (spec.blocks ?? []).filter((b) => b.facet === f.id);
-              const isCollapsed = collapsedFacets[f.id] === true;
-              return (
-                <section key={f.id} className="wb-spec-facet" data-facet-section={f.id}>
-                  <div className="wb-spec-facet-head">
-                    <button
-                      type="button"
-                      className="wb-spec-facet-toggle"
-                      aria-expanded={!isCollapsed}
-                      onClick={() => setCollapsedFacets((prev) => ({ ...prev, [f.id]: !isCollapsed }))}
-                    >
-                      <span className="wb-spec-facet-chevron" data-collapsed={isCollapsed ? 'true' : undefined}>
-                        <GlyphChevronDown mode="raw" size={13} color="inherit" />
+            {spec.items.length === 0 &&
+            (spec.blocks ?? []).length === 0 &&
+            spec.flowNodes.length === 0 &&
+            spec.archNodes.length === 0 &&
+            spec.entities.length === 0 ? (
+              <div
+                className="wb-card"
+                data-testid="living-spec-empty-state"
+                style={{
+                  marginTop: 14,
+                  padding: '24px 20px',
+                  alignItems: 'flex-start',
+                  gap: 10,
+                }}
+              >
+                <div style={{ fontSize: 13, fontWeight: 650, color: 'var(--color-text-primary, #18181b)' }}>
+                  Living Spec starts blank — grow rules from real code &amp; conversation
+                </div>
+                <div style={{ fontSize: 12, color: 'var(--color-text-secondary, #52525b)', lineHeight: 1.5 }}>
+                  No pre-filled templates or fake constraints are injected into AI prompts. Start building in Project Chat first, or extract 3–5 concise constraints directly from your current workspace files.
+                </div>
+                <button
+                  type="button"
+                  className="wb-btn-primary"
+                  style={{ height: 30, padding: '0 12px', fontSize: 12, gap: 6 }}
+                  onClick={handleScanWorkspaceWithAi}
+                >
+                  <GlyphSparkles mode="raw" size={13} color="inherit" />
+                  <span>Extract Real Constraints with AI</span>
+                </button>
+              </div>
+            ) : (
+              shownFacets.map((f) => {
+                const locked = countLocked(spec, f.id);
+                const facetItems = spec.items.filter((i) => i.facet === f.id);
+                const facetBlocks = (spec.blocks ?? []).filter((b) => b.facet === f.id);
+                const isCollapsed = collapsedFacets[f.id] === true;
+                return (
+                  <section key={f.id} className="wb-spec-facet" data-facet-section={f.id}>
+                    <div className="wb-spec-facet-head">
+                      <button
+                        type="button"
+                        className="wb-spec-facet-toggle"
+                        aria-expanded={!isCollapsed}
+                        onClick={() => setCollapsedFacets((prev) => ({ ...prev, [f.id]: !isCollapsed }))}
+                      >
+                        <span className="wb-spec-facet-chevron" data-collapsed={isCollapsed ? 'true' : undefined}>
+                          <GlyphChevronDown mode="raw" size={13} color="inherit" />
+                        </span>
+                        <span className="wb-spec-facet-icon">{renderFacetIcon(f.id, 14)}</span>
+                        <h2 className="wb-spec-facet-title">{f.label}</h2>
+                      </button>
+                      <span className="wb-spec-facet-meta">
+                        {locked > 0 ? (
+                          <>
+                            <span className="wb-breathe-dot" style={{ width: 5.5, height: 5.5 }} aria-hidden="true" />
+                            <span>{locked} locked</span>
+                          </>
+                        ) : (
+                          <span>draft</span>
+                        )}
                       </span>
-                      <span className="wb-spec-facet-icon">{renderFacetIcon(f.id, 14)}</span>
-                      <h2 className="wb-spec-facet-title">{f.label}</h2>
-                    </button>
-                    <span className="wb-spec-facet-meta">
-                      {locked > 0 ? (
-                        <>
-                          <span className="wb-breathe-dot" style={{ width: 5.5, height: 5.5 }} aria-hidden="true" />
-                          <span>{locked} locked</span>
-                        </>
-                      ) : (
-                        <span>draft</span>
-                      )}
-                    </span>
-                  </div>
+                    </div>
 
-                  {!isCollapsed && (
-                    <>
-                      {f.id === 'brief' && spec.flowNodes.length > 0 && (
-                        <SpecFlowDiagram nodes={spec.flowNodes} edges={spec.flowEdges} onSelect={handleDiagramSelect} />
-                      )}
+                    {!isCollapsed && (
+                      <>
+                        {f.id === 'brief' && spec.flowNodes.length > 0 && (
+                          <SpecFlowDiagram nodes={spec.flowNodes} edges={spec.flowEdges} onSelect={handleDiagramSelect} />
+                        )}
 
-                      {f.id === 'arch' && spec.archNodes.length > 0 && (
-                        <SpecArchDiagram nodes={spec.archNodes} edges={spec.archEdges} onSelect={handleDiagramSelect} />
-                      )}
+                        {f.id === 'arch' && spec.archNodes.length > 0 && (
+                          <SpecArchDiagram nodes={spec.archNodes} edges={spec.archEdges} onSelect={handleDiagramSelect} />
+                        )}
 
-                      {f.id === 'data' && spec.entities.length > 0 && (
-                        <SpecErDiagram entities={spec.entities} edges={spec.entityEdges} onSelect={handleDiagramSelect} />
-                      )}
+                        {f.id === 'data' && spec.entities.length > 0 && (
+                          <SpecErDiagram entities={spec.entities} edges={spec.entityEdges} onSelect={handleDiagramSelect} />
+                        )}
 
-                      {facetItems.length > 0 && <div className="wb-spec-items">{facetItems.map(renderItemRow)}</div>}
-                      {facetBlocks.length > 0 && <div className="wb-spec-blocks">{facetBlocks.map(renderDocBlock)}</div>}
-                    </>
-                  )}
-                </section>
-              );
-            })}
+                        {facetItems.length > 0 && <div className="wb-spec-items">{facetItems.map(renderItemRow)}</div>}
+                        {facetBlocks.length > 0 && <div className="wb-spec-blocks">{facetBlocks.map(renderDocBlock)}</div>}
+                      </>
+                    )}
+                  </section>
+                );
+              })
+            )}
 
             {spec.excluded.length > 0 && (
               <footer className="wb-spec-excluded">

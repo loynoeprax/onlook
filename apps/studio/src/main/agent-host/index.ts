@@ -36,12 +36,14 @@ import {
   type AgentStateEvent,
   type AgentProbeRequest,
   type AgentSwitchEntry,
+  type AntigravitySetupState,
   type ClaudeSetupState,
   type ClaudeSetupStatus,
   type ClientCommand,
   type CodexSetupStatus,
   type HarnessId,
   isInPlaceWorkspace,
+  type LivingSpec,
   type PenView,
   type ProjectSelected,
   type QuestionEndOutcome,
@@ -124,7 +126,7 @@ import { capture, resolveWorkspaceTelemetryProperties, workspaceTelemetryPropert
 import { connectorInventoryProperties, connectorMenuProperties, connectorToolProperties } from './connector-telemetry.js';
 import { knownProject, noteWorkspaceOpened } from '../workspace/index.js';
 import { createTurnCheckpoint } from '../workbench/git-ops.js';
-import { formatSpecContextForTurn } from '../workbench/spec-store.js';
+import { formatSpecContextForTurn, getLivingSpec, saveLivingSpec } from '../workbench/spec-store.js';
 import { activeTaskScopeFor, getWorkbenchProfile, hasWorkbenchProfile } from '../workbench/store.js';
 import { renameProjectByAgent } from '../workspace/rename.js';
 import { createProjectTabByAgent } from '../workspace/agent-tab.js';
@@ -891,13 +893,16 @@ export class AgentHost {
         return;
       }
       if (connection.status !== 'error' && connection.status !== 'ok') {
-        if (harness === 'appserver' && connection.status === 'cli_missing') {
+        if ((harness === 'appserver' && connection.status === 'cli_missing') || harness === 'acp') {
           const key = projectKey(cwd);
           this.own.set(key, { cwd, harness, connection });
           this.stale.add(key);
         }
         this.emitMachine(connection, harness);
         return;
+      }
+      if (harness === 'acp' && connection.status === 'error') {
+        this.stale.add(projectKey(cwd));
       }
       this.own.set(projectKey(cwd), { cwd, harness, connection });
       views.routeTo(cwd, IPC_EMIT.agentConnection, connection);
@@ -1273,6 +1278,63 @@ export class AgentHost {
       this.own.set(key, { ...held, connection: derived });
     }
     this.emitMachine(derived, 'appserver');
+  }
+
+  noteAntigravitySetup(state: AntigravitySetupState): void {
+    if (state.status === 'idle' || state.status === 'checking') return;
+    const verdict: AgentConnection =
+      state.status === 'ready'
+        ? { status: 'ok', harness: 'antigravity' }
+        : {
+            status:
+              state.status === 'cli_missing'
+                ? 'cli_missing'
+                : state.status === 'unauthenticated'
+                  ? 'unauthenticated'
+                  : 'error',
+            harness: 'antigravity',
+            ...(state.detail ? { detail: state.detail } : {}),
+          };
+
+    for (const session of this.sessions.values()) {
+      if (session.harness !== 'acp' || wslProject(session.cwd) !== undefined) continue;
+      const key = projectKey(session.cwd);
+      if (!this.own.has(key)) {
+        const previous = this.verdictFor(session.cwd);
+        this.own.set(key, { cwd: session.cwd, harness: 'acp', connection: previous });
+        if (previous.status !== 'ok') this.stale.add(key);
+      }
+    }
+
+    const targets: { key: ProjectKey; cwd: string; wasBroken: boolean }[] = [];
+    for (const [key, own] of this.own.entries()) {
+      if (own.harness !== 'acp' || wslProject(own.cwd) !== undefined) continue;
+      const wasBroken = own.connection.status !== 'ok' || this.stale.has(key);
+      if (verdict.status !== 'ok') this.stale.add(key);
+      this.own.set(key, { ...own, connection: verdict });
+      targets.push({ key, cwd: own.cwd, wasBroken });
+    }
+
+    this.machineByHarness.set('acp', verdict);
+    if (this.inPlay('acp')) {
+      this.probed = verdict;
+      this.emitMachine(verdict, 'acp');
+    }
+
+    for (const { key, cwd, wasBroken } of targets) {
+      views.routeTo(cwd, IPC_EMIT.agentConnection, verdict);
+      if (verdict.status === 'ok') {
+        const existing = this.sessions.get(cwd);
+        if (existing === undefined) {
+          if (this.isWanted(cwd)) {
+            void this.lifecycle.run(key, () => this.startSession(cwd));
+          }
+        } else if (wasBroken) {
+          this.stale.add(key);
+          void this.restartIfStale(cwd);
+        }
+      }
+    }
   }
 
   snapshot(req: AgentSnapshotRequest = {}, cwd: string | undefined): AgentSnapshot {
@@ -1667,6 +1729,29 @@ export class AgentHost {
           ? projectSetupService().run(cwd, action)
           : observeSetupCommand(cwd, () => projectSetupService().run(cwd, action)),
       }),
+      livingSpec: {
+        get: (args) => {
+          const profile = getWorkbenchProfile(cwd);
+          const taskId = args.taskId ?? profile.activeTaskId ?? 'task-default';
+          const task = (profile.tasks ?? []).find((item) => item.id === taskId);
+          const taskTitle = args.taskTitle ?? task?.title;
+          return getLivingSpec({
+            workspacePath: cwd,
+            taskId,
+            ...(taskTitle ? { taskTitle } : {}),
+            ...(args.summaryHint ? { summaryHint: args.summaryHint } : {}),
+            createIfMissing: false,
+          });
+        },
+        save: (args) => {
+          const profile = getWorkbenchProfile(cwd);
+          const specTaskId = typeof args.spec['taskId'] === 'string' && args.spec['taskId'].trim() !== ''
+            ? args.spec['taskId'].trim()
+            : undefined;
+          const taskId = args.taskId ?? specTaskId ?? profile.activeTaskId ?? 'task-default';
+          return saveLivingSpec(cwd, { ...args.spec, taskId } as unknown as LivingSpec);
+        },
+      },
       onSaveAttachment: (id, path) => saveAttachment(cwd, this.sessions.get(cwd)?.events ?? [], id, path),
       onDeleteProjectFile: (paths, signal) => deleteProjectFiles(projectKey(cwd), paths, signal),
       onArtifact: createArtifactAccess({
@@ -2309,6 +2394,10 @@ export function noteCodexSetupChanged(status: CodexSetupStatus): void {
 
 export function noteClaudeSetupChanged(state: ClaudeSetupState, meta: { afterLogin: boolean }): void {
   host?.noteClaudeSetup(state, meta);
+}
+
+export function noteAntigravitySetupChanged(state: AntigravitySetupState): void {
+  host?.noteAntigravitySetup(state);
 }
 
 export function activateChosenHarness(harness: HarnessId): Promise<void> {

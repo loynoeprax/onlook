@@ -3,6 +3,7 @@ import type {
   CreateGithubRepoRequest,
   CreateGithubRepoResult,
   DesignWritePolicy,
+  GhCliStatusResult,
   RepoImportCustomRequest,
   RepoImportCustomResult,
   RepoInspectResult,
@@ -52,6 +53,14 @@ async function safeCreateNewGithubRepo(req: CreateGithubRepoRequest): Promise<Cr
     return await studio().workbenchCreateGithubRepo(req);
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : 'Failed to create GitHub repository' };
+  }
+}
+
+async function safeCheckGhCli(): Promise<GhCliStatusResult | null> {
+  try {
+    return await studio().workbenchCheckGh();
+  } catch {
+    return null;
   }
 }
 
@@ -108,8 +117,43 @@ export function RepoImportModal({
   const [newRepoDescription, setNewRepoDescription] = useState('');
   const [newRepoScaffold, setNewRepoScaffold] = useState<'web-starter' | 'empty'>('web-starter');
   const [importing, setImporting] = useState(false);
+  const [ghStatus, setGhStatus] = useState<GhCliStatusResult | null>(null);
+  const [checkingGh, setCheckingGh] = useState(false);
+  const [copiedGhCmd, setCopiedGhCmd] = useState(false);
+  const copyResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const wasOpenRef = useRef(false);
+
+  useEffect(
+    () => () => {
+      if (copyResetTimerRef.current !== null) {
+        clearTimeout(copyResetTimerRef.current);
+        copyResetTimerRef.current = null;
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (!isOpen || tab !== 'new-github') return;
+    let cancelled = false;
+    setCheckingGh(true);
+    void safeCheckGhCli().then((res) => {
+      if (cancelled) return;
+      setCheckingGh(false);
+      if (res) setGhStatus(res);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, tab]);
+
+  const handleRecheckGh = async (): Promise<void> => {
+    setCheckingGh(true);
+    const res = await safeCheckGhCli();
+    setCheckingGh(false);
+    if (res) setGhStatus(res);
+  };
 
   useEffect(() => {
     if (!isOpen) {
@@ -322,6 +366,75 @@ export function RepoImportModal({
               </div>
             ) : tab === 'new-github' ? (
               <>
+                {ghStatus !== null && (!ghStatus.installed || !ghStatus.authenticated) && (
+                  <div
+                    data-testid="gh-cli-preflight-banner"
+                    style={{
+                      padding: '10px 12px',
+                      borderRadius: 8,
+                      border: '1px solid rgba(180, 83, 9, 0.28)',
+                      background: '#fffbeb',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 7,
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                      <span style={{ fontWeight: 650, fontSize: 12, color: '#92400e' }}>
+                        GitHub CLI (gh) setup required
+                      </span>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <button
+                          type="button"
+                          className="wb-btn-secondary"
+                          style={{ height: 24, padding: '0 8px', fontSize: 11, background: '#ffffff' }}
+                          onClick={() => {
+                            const cmd = ghStatus.installed ? ghStatus.loginCommand : ghStatus.installCommand;
+                            void navigator.clipboard?.writeText(cmd);
+                            setCopiedGhCmd(true);
+                            if (copyResetTimerRef.current !== null) clearTimeout(copyResetTimerRef.current);
+                            copyResetTimerRef.current = setTimeout(() => {
+                              copyResetTimerRef.current = null;
+                              setCopiedGhCmd(false);
+                            }, 1800);
+                          }}
+                        >
+                          {copiedGhCmd ? 'Copied' : 'Copy'}
+                        </button>
+                        <button
+                          type="button"
+                          className="wb-btn-primary"
+                          style={{ height: 24, padding: '0 9px', fontSize: 11 }}
+                          disabled={checkingGh}
+                          onClick={() => void handleRecheckGh()}
+                        >
+                          {checkingGh ? 'Checking…' : 'Re-check'}
+                        </button>
+                      </div>
+                    </div>
+                    <div style={{ fontSize: 11.5, color: '#78350f', lineHeight: 1.45 }}>
+                      {ghStatus.installed
+                        ? ghStatus.detail || 'Sign in to GitHub CLI in Terminal so SeaOtter can create and push your repository:'
+                        : 'Install GitHub CLI in Terminal so SeaOtter can create and push your remote repository:'}
+                    </div>
+                    <code
+                      className="wb-mono"
+                      style={{
+                        padding: '6px 8px',
+                        borderRadius: 6,
+                        border: '1px solid rgba(180, 83, 9, 0.2)',
+                        background: '#ffffff',
+                        color: '#18181b',
+                        fontSize: 11,
+                        overflowX: 'auto',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {ghStatus.installed ? ghStatus.loginCommand : ghStatus.installCommand}
+                    </code>
+                  </div>
+                )}
+
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 160px', gap: 12 }}>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
                     <label htmlFor="wb-imp-repo-name" style={{ fontWeight: 600 }}>Repository Name</label>

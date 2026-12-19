@@ -277,7 +277,29 @@ function classifyCall(call: ToolCallView, lines: ToolLineContext): ToolRowNode |
     };
   }
 
-  return { kind: 'row', key, verb: 'use', ...said(lines, 'other', status), status, ...(call.result ? { detail: { kind: 'raw' as const, text: call.result } } : {}) };
+  const fallbackCommand = input(call, 'command') ?? input(call, 'CommandLine') ?? input(call, 'cmd');
+  const fallbackPath = filePath(call);
+  const fallbackLabel =
+    fallbackCommand ??
+    (fallbackPath ? baseName(fallbackPath) : undefined) ??
+    input(call, 'query') ??
+    input(call, 'pattern') ??
+    input(call, 'url') ??
+    (call.title && call.title !== 'tool' && call.title !== call.name ? call.title : undefined);
+
+  return {
+    kind: 'row',
+    key,
+    verb: 'use',
+    ...said(lines, 'other', status),
+    ...(fallbackLabel ? { target: truncate(fallbackLabel, TARGET_MAX) } : {}),
+    status,
+    ...(fallbackCommand
+      ? { detail: { kind: 'shell' as const, command: fallbackCommand } }
+      : call.result
+        ? { detail: { kind: 'raw' as const, text: call.result } }
+        : {}),
+  };
 }
 
 function lineCount(call: ToolCallView): { lineCount?: number } {

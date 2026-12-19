@@ -485,6 +485,14 @@ const answers: Omit<StudioBridge, Inert> & Partial<Pick<StudioBridge, Inert>> = 
   workbenchCreateTag: async () => ({ ok: false, error: 'lab mode' }),
   workbenchStartDeployLog: async () => ({ ok: false, streamId: 'lab', error: 'lab mode' }),
   workbenchStopDeployLog: async () => false,
+  workbenchCheckGh: async () => ({
+    installed: false,
+    authenticated: false,
+    installCommand: 'brew install gh',
+    loginCommand: 'gh auth login',
+  }),
+  workbenchFileDiff: async ({ filePath }) => ({ ok: true, filePath, diff: '' }),
+  workbenchCreatePr: async () => ({ ok: false, error: 'lab mode' }),
 };
 
 window.studio = { ...inertMethods(), ...answers };
