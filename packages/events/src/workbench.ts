@@ -244,6 +244,40 @@ export interface SpecEntity {
   fields: SpecEntityField[];
 }
 
+export interface SpecTableRow {
+  id: string;
+  cells: string[];
+  locked: boolean;
+  struck: boolean;
+  mark?: string;
+  pin?: number;
+  revised?: boolean;
+  oldCells?: string[];
+  answer?: string;
+  aiAnswer?: string;
+}
+
+export interface SpecDocBlock {
+  id: string;
+  facet: SpecFacetId;
+  kind: 'prose' | 'table' | 'callout';
+  title?: string;
+  tone?: 'info' | 'warn' | 'constraint';
+  /** Multi-paragraph text separated by blank lines (\n\n) for prose/callout blocks. */
+  body?: string;
+  collapsedByDefault?: boolean;
+  columns?: string[];
+  rows?: SpecTableRow[];
+  locked: boolean;
+  struck: boolean;
+  mark?: string;
+  pin?: number;
+  revised?: boolean;
+  oldText?: string;
+  answer?: string;
+  aiAnswer?: string;
+}
+
 export interface LivingSpec {
   schemaVersion: 1;
   taskId: string;
@@ -252,6 +286,7 @@ export interface LivingSpec {
   thesis: SpecItem;
   activeFacets: SpecFacetId[];
   items: SpecItem[];
+  blocks?: SpecDocBlock[];
   flowNodes: SpecGraphNode[];
   flowEdges: SpecGraphEdge[];
   archNodes: SpecGraphNode[];

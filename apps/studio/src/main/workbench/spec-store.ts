@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
-import type { LivingSpec, SpecFacetId, SpecLoadRequest } from '@studio/events';
+import type { LivingSpec, SpecDocBlock, SpecFacetId, SpecLoadRequest } from '@studio/events';
 
 const facetSchema = z.enum(['brief', 'copy', 'arch', 'data', 'sec']);
 
@@ -66,6 +66,39 @@ const specEntitySchema = z.object({
   fields: z.array(specEntityFieldSchema),
 });
 
+const specTableRowSchema = z.object({
+  id: z.string().min(1),
+  cells: z.array(z.string()),
+  locked: z.boolean(),
+  struck: z.boolean(),
+  mark: z.string().optional(),
+  pin: z.number().int().positive().optional(),
+  revised: z.boolean().optional(),
+  oldCells: z.array(z.string()).optional(),
+  answer: z.string().optional(),
+  aiAnswer: z.string().optional(),
+});
+
+const specDocBlockSchema = z.object({
+  id: z.string().min(1),
+  facet: facetSchema,
+  kind: z.enum(['prose', 'table', 'callout']),
+  title: z.string().optional(),
+  tone: z.enum(['info', 'warn', 'constraint']).optional(),
+  body: z.string().optional(),
+  collapsedByDefault: z.boolean().optional(),
+  columns: z.array(z.string()).optional(),
+  rows: z.array(specTableRowSchema).optional(),
+  locked: z.boolean(),
+  struck: z.boolean(),
+  mark: z.string().optional(),
+  pin: z.number().int().positive().optional(),
+  revised: z.boolean().optional(),
+  oldText: z.string().optional(),
+  answer: z.string().optional(),
+  aiAnswer: z.string().optional(),
+});
+
 const livingSpecSchema = z.object({
   schemaVersion: z.literal(1),
   taskId: z.string().min(1),
@@ -74,6 +107,7 @@ const livingSpecSchema = z.object({
   thesis: specItemSchema,
   activeFacets: z.array(facetSchema),
   items: z.array(specItemSchema),
+  blocks: z.array(specDocBlockSchema).optional(),
   flowNodes: z.array(specGraphNodeSchema),
   flowEdges: z.array(specGraphEdgeSchema),
   archNodes: z.array(specGraphNodeSchema),
@@ -106,8 +140,36 @@ function formatItemLine(item: { label?: string; text: string; locked: boolean; s
   return `- ${prefix}${tag}${item.text}${note}`;
 }
 
+function formatBlockMarkdown(block: SpecDocBlock): string[] {
+  const lines: string[] = [];
+  if (block.kind === 'prose') {
+    if (block.title) lines.push(`### ${block.title}`, '');
+    if (block.body) lines.push(block.body, '');
+    return lines;
+  }
+  if (block.kind === 'callout') {
+    const label = block.title ? `**${block.title}**: ` : '';
+    const body = (block.body ?? '').replace(/\n+/g, ' ');
+    lines.push(`> ${label}${body}`, '');
+    return lines;
+  }
+  if (block.kind === 'table' && block.columns && block.columns.length > 0) {
+    if (block.title) lines.push(`### ${block.title}`, '');
+    lines.push(`| ${block.columns.join(' | ')} |`);
+    lines.push(`| ${block.columns.map(() => '---').join(' | ')} |`);
+    for (const row of block.rows ?? []) {
+      const cells = block.columns.map((_, idx) => (row.cells[idx] ?? '').replace(/\|/g, '\\|'));
+      lines.push(`| ${cells.join(' | ')} |`);
+    }
+    lines.push('');
+  }
+  return lines;
+}
+
 function exportMarkdownSlices(dir: string, spec: LivingSpec): void {
   const facets = new Set<SpecFacetId>(spec.activeFacets);
+  const blocksFor = (facet: SpecFacetId): string[] =>
+    (spec.blocks ?? []).filter((b) => b.facet === facet).flatMap(formatBlockMarkdown);
 
   // brief.md
   if (facets.has('brief')) {
@@ -135,6 +197,7 @@ function exportMarkdownSlices(dir: string, spec: LivingSpec): void {
       '## Logic',
       ...spec.items.filter((i) => i.facet === 'brief').map(formatItemLine),
       '',
+      ...blocksFor('brief'),
       ...(spec.excluded.length > 0 ? ['## Excluded / Non-Goals', ...spec.excluded.map((e) => `- ~~${e}~~`), ''] : []),
     ].join('\n');
     writeAtomic(join(dir, 'brief.md'), md);
@@ -147,6 +210,7 @@ function exportMarkdownSlices(dir: string, spec: LivingSpec): void {
       '',
       ...spec.items.filter((i) => i.facet === 'copy').map(formatItemLine),
       '',
+      ...blocksFor('copy'),
     ].join('\n');
     writeAtomic(join(dir, 'copy.md'), md);
   }
@@ -174,6 +238,7 @@ function exportMarkdownSlices(dir: string, spec: LivingSpec): void {
       '## Boundaries & Decisions',
       ...spec.items.filter((i) => i.facet === 'arch').map(formatItemLine),
       '',
+      ...blocksFor('arch'),
     ].join('\n');
     writeAtomic(join(dir, 'arch.md'), md);
   }
@@ -206,6 +271,7 @@ function exportMarkdownSlices(dir: string, spec: LivingSpec): void {
       '## Invariants & Rules',
       ...spec.items.filter((i) => i.facet === 'data').map(formatItemLine),
       '',
+      ...blocksFor('data'),
     ].join('\n');
     writeAtomic(join(dir, 'data.md'), md);
   }
@@ -217,6 +283,7 @@ function exportMarkdownSlices(dir: string, spec: LivingSpec): void {
       '',
       ...spec.items.filter((i) => i.facet === 'sec').map(formatItemLine),
       '',
+      ...blocksFor('sec'),
     ].join('\n');
     writeAtomic(join(dir, 'sec.md'), md);
   }
@@ -276,7 +343,7 @@ function buildStarterSpec(req: SpecLoadRequest): LivingSpec {
       {
         id: 'bl-2',
         facet: 'brief',
-        text: 'Preserve existing session uptime, connection heartbeat, and unrelated view state.',
+        text: 'Preserve existing application state, routes, and unrelated components outside the task scope.',
         locked: true,
         struck: false,
         aiAnswer: `Protected scope verified against ${clientFile}.`,
@@ -284,10 +351,10 @@ function buildStarterSpec(req: SpecLoadRequest): LivingSpec {
       {
         id: 'bl-3',
         facet: 'brief',
-        text: 'Record previous state value and UTC timestamp in the event stream before applying mutations.',
+        text: 'Surface deterministic empty, loading, and validation states without silent failures.',
         locked: false,
         struck: false,
-        aiAnswer: 'Keeps lightweight auditability without introducing backend database migrations.',
+        aiAnswer: 'Keeps user flows predictable across edge cases.',
       },
       {
         id: 'cp-1',
@@ -302,7 +369,7 @@ function buildStarterSpec(req: SpecLoadRequest): LivingSpec {
         id: 'cp-2',
         facet: 'copy',
         label: 'Confirmed',
-        text: 'State updated — awaiting next event',
+        text: 'Changes saved and active',
         locked: false,
         struck: false,
         aiAnswer: 'Avoids casual phrasing and maps cleanly to inline status text.',
@@ -311,10 +378,10 @@ function buildStarterSpec(req: SpecLoadRequest): LivingSpec {
         id: 'cp-3',
         facet: 'copy',
         label: 'Fallback',
-        text: 'Action unavailable while session is reconnecting',
+        text: 'Unable to complete action — review highlighted fields',
         locked: false,
         struck: false,
-        aiAnswer: 'Explicit empty/offline messaging prevents silent failures.',
+        aiAnswer: 'Explicit empty/error messaging prevents silent failures.',
       },
       {
         id: 'al-1',
@@ -347,19 +414,76 @@ function buildStarterSpec(req: SpecLoadRequest): LivingSpec {
         id: 'dl-1',
         facet: 'data',
         label: 'Invariant',
-        text: 'Audit counters increment monotonically and are never cleared when display metrics reset.',
+        text: 'Identifiers remain immutable once persisted and are never reused after removal.',
         locked: true,
         struck: false,
-        aiAnswer: 'Preserves consistent telemetry history across resets.',
+        aiAnswer: 'Preserves referential consistency across revisions.',
       },
       {
         id: 'dl-2',
         facet: 'data',
         label: 'Retention',
-        text: 'Bound in-memory TelemetryEvent buffer to the latest 100 entries.',
+        text: 'Bound transient client history buffers cleanly to avoid unbounded memory growth.',
         locked: false,
         struck: false,
-        aiAnswer: 'Caps memory overhead for long-running preview sessions.',
+        aiAnswer: 'Caps memory overhead for long-running sessions.',
+      },
+    ],
+    blocks: [
+      {
+        id: 'blk-brief-prose',
+        facet: 'brief',
+        kind: 'prose',
+        title: 'Product Narrative & Edge Cases',
+        body: [
+          `This task focuses on **${title}** with clear scope boundaries before any code generation begins. Long-form context is rendered in a calm editorial column (\`max-width: 68ch\`) with automatic progressive disclosure so primary diagrams stay scannable above the fold.`,
+          `When requirements span multiple workflows, break rationale into concise paragraphs separated by blank lines. Inline formatting supports **bold emphasis** and \`code tokens\`, while every section remains clickable for inline redline review (\`Mark\`, \`Strike\`, \`Lock\`, or \`Ask\`).`,
+          `Confirmed rules with a blue breathing indicator act as invariants during Design handoff and automated verification.`,
+        ].join('\n\n'),
+        collapsedByDefault: true,
+        locked: false,
+        struck: false,
+        aiAnswer: 'Long-form sections collapse cleanly by default when exceeding editorial preview length.',
+      },
+      {
+        id: 'blk-brief-callout',
+        facet: 'brief',
+        kind: 'callout',
+        tone: 'info',
+        title: 'Progressive Disclosure',
+        body: 'Keep high-frequency rules as bullet invariants, long rationale inside collapsible **prose** blocks, and multi-attribute matrices inside scrollable **table** blocks.',
+        locked: false,
+        struck: false,
+      },
+      {
+        id: 'blk-copy-matrix',
+        facet: 'copy',
+        kind: 'table',
+        title: 'State & Copy Matrix',
+        columns: ['State', 'Trigger', 'Primary Copy', 'Fallback'],
+        rows: [
+          {
+            id: 'tr-1',
+            cells: ['Default', 'Initial load', 'Ready for input', 'Show neutral skeleton'],
+            locked: true,
+            struck: false,
+            aiAnswer: 'Locked baseline state for desktop and mobile viewports.',
+          },
+          {
+            id: 'tr-2',
+            cells: ['Active', 'User submits action', 'Changes saved and active', 'Keep previous state'],
+            locked: false,
+            struck: false,
+          },
+          {
+            id: 'tr-3',
+            cells: ['Validation', 'Missing required input', 'Review highlighted fields', 'Disable primary CTA'],
+            locked: false,
+            struck: false,
+          },
+        ],
+        locked: false,
+        struck: false,
       },
     ],
     flowNodes: [

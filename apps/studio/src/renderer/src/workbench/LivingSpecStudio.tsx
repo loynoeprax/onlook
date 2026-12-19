@@ -1,10 +1,15 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { LivingSpec, SpecEntityField, SpecFacetId, SpecGraphNode, SpecItem } from '@studio/events';
+import { Tooltip } from '@astryxdesign/core/Tooltip';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import type { LivingSpec, SpecDocBlock, SpecEntityField, SpecFacetId, SpecGraphNode, SpecItem, SpecTableRow } from '@studio/events';
 import {
+  GlyphChevronDown,
   GlyphCompass,
+  GlyphDiff,
   GlyphGrid,
   GlyphLayers,
   GlyphShield,
+  GlyphSparkles,
+  GlyphStageDesign,
   GlyphTable,
   GlyphTextLines,
 } from '../icons/glyphs.js';
@@ -23,17 +28,33 @@ interface FacetMeta {
 const FACETS: readonly FacetMeta[] = [
   { id: 'brief', label: 'Brief', file: 'brief.md' },
   { id: 'copy', label: 'Copy', file: 'copy.md' },
-  { id: 'arch', label: 'Arch', file: 'arch.md' },
+  { id: 'arch', label: 'Architecture', file: 'arch.md' },
   { id: 'data', label: 'Data', file: 'data.md' },
-  { id: 'sec', label: 'Sec', file: 'sec.md' },
+  { id: 'sec', label: 'Security', file: 'sec.md' },
 ];
 
 type TargetRef =
   | { kind: 'thesis'; id: 'thesis' }
   | { kind: 'item'; id: string }
+  | { kind: 'block'; id: string }
+  | { kind: 'tableRow'; blockId: string; id: string }
   | { kind: 'flowNode'; id: string }
   | { kind: 'archNode'; id: string }
   | { kind: 'field'; id: string };
+
+/** Safe React inline formatter for **bold** and `code` tokens (no HTML injection). */
+function renderInlineRichText(text: string): ReactNode[] {
+  const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      return <strong key={idx} className="wb-spec-inline-bold">{part.slice(2, -2)}</strong>;
+    }
+    if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
+      return <code key={idx} className="wb-spec-inline-code">{part.slice(1, -1)}</code>;
+    }
+    return <span key={idx}>{part}</span>;
+  });
+}
 
 interface ActiveMarkup {
   target: TargetRef;
@@ -65,6 +86,12 @@ function sanitizeTaskSlug(taskId: string): string {
 function getTargetState(spec: LivingSpec, target: TargetRef): { locked: boolean; struck: boolean; mark?: string; pin?: number; aiAnswer?: string; facet: SpecFacetId } | null {
   if (target.kind === 'thesis') return spec.thesis;
   if (target.kind === 'item') return spec.items.find((x) => x.id === target.id) ?? null;
+  if (target.kind === 'block') return (spec.blocks ?? []).find((x) => x.id === target.id) ?? null;
+  if (target.kind === 'tableRow') {
+    const blk = (spec.blocks ?? []).find((x) => x.id === target.blockId);
+    const row = blk?.rows?.find((r) => r.id === target.id);
+    return blk && row ? { ...row, facet: blk.facet } : null;
+  }
   if (target.kind === 'flowNode') return spec.flowNodes.find((x) => x.id === target.id) ?? null;
   if (target.kind === 'archNode') return spec.archNodes.find((x) => x.id === target.id) ?? null;
   for (const ent of spec.entities) {
@@ -81,6 +108,10 @@ function countPending(spec: LivingSpec, facet?: SpecFacetId): number {
   };
   check(spec.thesis, spec.thesis.facet);
   spec.items.forEach((x) => check(x, x.facet));
+  (spec.blocks ?? []).forEach((b) => {
+    check(b, b.facet);
+    (b.rows ?? []).forEach((r) => check(r, b.facet));
+  });
   spec.flowNodes.forEach((x) => check(x, x.facet));
   spec.archNodes.forEach((x) => check(x, x.facet));
   spec.entities.forEach((e) => e.fields.forEach((x) => check(x, 'data')));
@@ -91,6 +122,10 @@ function countLocked(spec: LivingSpec, facet: SpecFacetId): number {
   let n = 0;
   if (spec.thesis.facet === facet && spec.thesis.locked) n += 1;
   spec.items.forEach((x) => { if (x.facet === facet && x.locked) n += 1; });
+  (spec.blocks ?? []).forEach((b) => {
+    if (b.facet === facet && b.locked) n += 1;
+    (b.rows ?? []).forEach((r) => { if (b.facet === facet && r.locked) n += 1; });
+  });
   spec.flowNodes.forEach((x) => { if (x.facet === facet && x.locked) n += 1; });
   spec.archNodes.forEach((x) => { if (x.facet === facet && x.locked) n += 1; });
   if (facet === 'data') {
@@ -102,6 +137,10 @@ function countLocked(spec: LivingSpec, facet: SpecFacetId): number {
 function maxPin(spec: LivingSpec): number {
   let m = spec.thesis.pin ?? 0;
   spec.items.forEach((x) => { m = Math.max(m, x.pin ?? 0); });
+  (spec.blocks ?? []).forEach((b) => {
+    m = Math.max(m, b.pin ?? 0);
+    (b.rows ?? []).forEach((r) => { m = Math.max(m, r.pin ?? 0); });
+  });
   spec.flowNodes.forEach((x) => { m = Math.max(m, x.pin ?? 0); });
   spec.archNodes.forEach((x) => { m = Math.max(m, x.pin ?? 0); });
   spec.entities.forEach((e) => e.fields.forEach((x) => { m = Math.max(m, x.pin ?? 0); }));
@@ -120,6 +159,8 @@ export function LivingSpecStudio(): React.JSX.Element {
   const [spec, setSpec] = useState<LivingSpec | null>(null);
   const [activeFacet, setActiveFacet] = useState<SpecFacetId | 'all'>('all');
   const [showDiff, setShowDiff] = useState(true);
+  const [collapsedFacets, setCollapsedFacets] = useState<Record<string, boolean>>({});
+  const [expandedBlocks, setExpandedBlocks] = useState<Record<string, boolean>>({});
   const [markup, setMarkup] = useState<ActiveMarkup | null>(null);
   const [noteOpen, setNoteOpen] = useState(false);
   const [noteDraft, setNoteDraft] = useState('');
@@ -224,6 +265,16 @@ export function LivingSpecStudio(): React.JSX.Element {
         ...spec,
         thesis: t.kind === 'thesis' ? fn({ ...spec.thesis }) : spec.thesis,
         items: t.kind === 'item' ? spec.items.map((x) => (x.id === t.id ? fn({ ...x }) : x)) : spec.items,
+        blocks:
+          t.kind === 'block'
+            ? (spec.blocks ?? []).map((b) => (b.id === t.id ? fn({ ...b }) : b))
+            : t.kind === 'tableRow'
+              ? (spec.blocks ?? []).map((b) =>
+                  b.id === t.blockId
+                    ? { ...b, rows: (b.rows ?? []).map((r) => (r.id === t.id ? fn({ ...r }) : r)) }
+                    : b,
+                )
+              : spec.blocks,
         flowNodes: t.kind === 'flowNode' ? spec.flowNodes.map((x) => (x.id === t.id ? fn({ ...x }) : x)) : spec.flowNodes,
         archNodes: t.kind === 'archNode' ? spec.archNodes.map((x) => (x.id === t.id ? fn({ ...x }) : x)) : spec.archNodes,
         entities:
@@ -364,7 +415,45 @@ export function LivingSpecStudio(): React.JSX.Element {
       return f;
     };
 
+    const applyBlock = (b: SpecDocBlock): SpecDocBlock | null => {
+      const nextRows = b.rows?.map((r: SpecTableRow): SpecTableRow => {
+        if (r.struck && !r.locked) {
+          excludedNext.push(r.cells.join(' / '));
+          summaryLines.push(`- [STRIKE ROW/${b.facet}] ${r.cells[0] ?? r.id}`);
+          applied += 1;
+          return r;
+        }
+        if (r.mark && !r.locked) {
+          summaryLines.push(`- [ROW #${r.pin ?? 0}/${b.facet}] "${r.cells[0] ?? r.id}" -> ${r.mark}`);
+          applied += 1;
+          const { mark: _m, answer: _a, ...rest } = r;
+          return { ...rest, oldCells: r.cells, revised: true };
+        }
+        return r;
+      });
+      if (b.struck && !b.locked) {
+        excludedNext.push(b.title ?? b.id);
+        summaryLines.push(`- [STRIKE BLOCK/${b.facet}] ${b.title ?? b.id}`);
+        applied += 1;
+        return null;
+      }
+      if (b.mark && !b.locked) {
+        summaryLines.push(`- [BLOCK #${b.pin ?? 0}/${b.facet}] "${b.title ?? b.id}" -> ${b.mark}`);
+        applied += 1;
+        const { mark: _m, ...rest } = b;
+        return {
+          ...rest,
+          ...(nextRows ? { rows: nextRows } : {}),
+          oldText: b.body,
+          body: b.body ? `${b.body}\n\n${b.mark}` : b.mark,
+          revised: true,
+        };
+      }
+      return nextRows ? { ...b, rows: nextRows } : b;
+    };
+
     const nextItems = spec.items.map(applyItem).filter((x): x is SpecItem => x !== null);
+    const nextBlocks = (spec.blocks ?? []).map(applyBlock).filter((x): x is SpecDocBlock => x !== null);
     const nextThesis =
       spec.thesis.mark && !spec.thesis.locked
         ? (() => {
@@ -382,6 +471,7 @@ export function LivingSpecStudio(): React.JSX.Element {
       version: spec.version + 1,
       thesis: nextThesis,
       items: nextItems,
+      ...(spec.blocks ? { blocks: nextBlocks } : {}),
       flowNodes: spec.flowNodes.map(applyNode),
       archNodes: spec.archNodes.map(applyNode),
       entities: spec.entities.map((e) => ({ ...e, fields: e.fields.map(applyField) })),
@@ -421,6 +511,7 @@ export function LivingSpecStudio(): React.JSX.Element {
     return (
       spec.thesis.revised === true ||
       spec.items.some((x) => x.revised) ||
+      (spec.blocks ?? []).some((b) => b.revised || (b.rows ?? []).some((r) => r.revised)) ||
       spec.flowNodes.some((x) => x.revised) ||
       spec.archNodes.some((x) => x.revised) ||
       spec.entities.some((e) => e.fields.some((f) => f.revised))
@@ -478,9 +569,146 @@ export function LivingSpecStudio(): React.JSX.Element {
     </div>
   );
 
+  const renderDocBlock = (block: SpecDocBlock) => {
+    if (block.kind === 'prose') {
+      const body = block.body ?? '';
+      const paragraphs = body.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean);
+      const isLong = body.length > 320 || block.collapsedByDefault === true;
+      const isExpanded = expandedBlocks[block.id] ?? !isLong;
+
+      return (
+        <div
+          key={block.id}
+          className="wb-spec-prose"
+          data-struck={block.struck ? 'true' : undefined}
+          data-revised={block.revised && showDiff ? 'true' : undefined}
+          onClick={(e) => {
+            e.stopPropagation();
+            openMarkupAt({ kind: 'block', id: block.id }, e.currentTarget.getBoundingClientRect());
+          }}
+        >
+          {block.title && (
+            <div className="wb-spec-prose-head">
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+                <span className={block.locked ? 'wb-breathe-dot' : 'wb-spec-quiet-dot'} style={block.locked ? { width: 6, height: 6 } : undefined} />
+                <span className="wb-spec-prose-heading">{block.title}</span>
+              </div>
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                {block.pin && block.mark && <span className="wb-spec-pin">#{block.pin}</span>}
+                {block.revised && showDiff && !block.mark && <span className="wb-spec-rev">Revised</span>}
+                {isLong && (
+                  <button
+                    type="button"
+                    className="wb-spec-prose-toggle"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setExpandedBlocks((prev) => ({ ...prev, [block.id]: !isExpanded }));
+                    }}
+                  >
+                    {isExpanded ? 'Collapse' : 'Read full'}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+          <div className={isExpanded ? 'wb-spec-prose-body' : 'wb-spec-prose-body wb-spec-prose-clamped'}>
+            {paragraphs.map((p, idx) => (
+              <p key={idx} className="wb-spec-prose-p">{renderInlineRichText(p)}</p>
+            ))}
+          </div>
+          {block.mark && <div className="wb-spec-note" style={{ marginLeft: 0 }}>#{block.pin ?? 0}: {block.mark}</div>}
+          {block.answer && <div className="wb-spec-answer" style={{ marginLeft: 0 }}>AI: {block.answer}</div>}
+        </div>
+      );
+    }
+
+    if (block.kind === 'callout') {
+      return (
+        <div
+          key={block.id}
+          className="wb-spec-callout"
+          data-tone={block.tone ?? 'info'}
+          data-struck={block.struck ? 'true' : undefined}
+          onClick={(e) => {
+            e.stopPropagation();
+            openMarkupAt({ kind: 'block', id: block.id }, e.currentTarget.getBoundingClientRect());
+          }}
+        >
+          <div className="wb-spec-callout-head">
+            <span className="wb-spec-callout-title">{block.title ?? 'Note'}</span>
+            {block.pin && block.mark && <span className="wb-spec-pin">#{block.pin}</span>}
+          </div>
+          {block.body && <div className="wb-spec-callout-body">{renderInlineRichText(block.body)}</div>}
+          {block.mark && <div className="wb-spec-note" style={{ marginLeft: 0 }}>#{block.pin ?? 0}: {block.mark}</div>}
+          {block.answer && <div className="wb-spec-answer" style={{ marginLeft: 0 }}>AI: {block.answer}</div>}
+        </div>
+      );
+    }
+
+    if (block.kind === 'table' && block.columns && block.columns.length > 0) {
+      const rows = block.rows ?? [];
+      return (
+        <div key={block.id} className="wb-spec-table-card">
+          <div className="wb-spec-table-head">
+            <span className="wb-spec-prose-heading">{block.title ?? 'Specification Matrix'}</span>
+            <span className="wb-spec-table-meta wb-mono">{rows.length} × {block.columns.length}</span>
+          </div>
+          <div className="wb-spec-table-wrap">
+            <table className="wb-spec-table">
+              <thead>
+                <tr>
+                  {block.columns.map((col, idx) => (
+                    <th key={idx} className={idx === 0 ? 'wb-spec-table-sticky' : undefined}>
+                      {col}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((row) => (
+                  <tr
+                    key={row.id}
+                    data-struck={row.struck ? 'true' : undefined}
+                    data-revised={row.revised && showDiff ? 'true' : undefined}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      openMarkupAt({ kind: 'tableRow', blockId: block.id, id: row.id }, e.currentTarget.getBoundingClientRect());
+                    }}
+                  >
+                    {block.columns!.map((_, colIdx) => (
+                      <td key={colIdx} className={colIdx === 0 ? 'wb-spec-table-sticky' : undefined}>
+                        <div className="wb-spec-table-cell">
+                          {colIdx === 0 && (
+                            <span
+                              className={row.locked ? 'wb-breathe-dot' : 'wb-spec-quiet-dot'}
+                              style={row.locked ? { width: 5.5, height: 5.5 } : undefined}
+                            />
+                          )}
+                          <span>{renderInlineRichText(row.cells[colIdx] ?? '—')}</span>
+                          {colIdx === block.columns!.length - 1 && row.pin && row.mark && (
+                            <span className="wb-spec-pin">#{row.pin}</span>
+                          )}
+                        </div>
+                        {colIdx === 0 && row.mark && (
+                          <div className="wb-spec-table-note">#{row.pin ?? 0}: {row.mark}</div>
+                        )}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      );
+    }
+
+    return null;
+  };
+
   return (
     <div className="wb-spec-shell" data-testid="living-spec-studio">
-      {/* Ultra-clean sticky top header — ZERO category text tabs */}
+      {/* Ultra-clean sticky top header — ZERO repo paths or bulky text buttons */}
       <header className="wb-spec-topbar">
         <div className="wb-spec-title-group">
           <h1 className="wb-spec-doc-title">{spec.title}</h1>
@@ -488,22 +716,46 @@ export function LivingSpecStudio(): React.JSX.Element {
             <span className="wb-breathe-dot" style={{ width: 6, height: 6 }} aria-hidden="true" />
             <span>v1.{spec.version}</span>
           </span>
-          <span className="wb-spec-path">.onlook/specs/{sanitizeTaskSlug(taskId)}/</span>
         </div>
         <div className="wb-spec-top-actions">
           {hasRevisions && (
-            <button type="button" className="wb-btn-secondary" style={{ height: 27, fontSize: 11.5 }} onClick={() => setShowDiff((v) => !v)}>
-              {showDiff ? 'Hide Diff' : 'Show Diff'}
-            </button>
+            <Tooltip content={showDiff ? 'Hide Revision Diff' : 'Show Revision Diff'} placement="below">
+              <button
+                type="button"
+                className="wb-stage-icon-btn"
+                data-active={showDiff ? 'true' : undefined}
+                aria-label={showDiff ? 'Hide Revision Diff' : 'Show Revision Diff'}
+                onClick={() => setShowDiff((v) => !v)}
+              >
+                <GlyphDiff mode="raw" size={16} color="inherit" />
+              </button>
+            </Tooltip>
           )}
           {pendingTotal > 0 && (
-            <button type="button" className="wb-btn-danger" style={{ height: 27, fontSize: 11.5 }} onClick={handleApplyMarks}>
-              Apply {pendingTotal} Mark{pendingTotal > 1 ? 's' : ''}
-            </button>
+            <Tooltip content={`Apply ${pendingTotal} redline mark${pendingTotal > 1 ? 's' : ''}`} placement="below">
+              <button
+                type="button"
+                className="wb-stage-icon-btn"
+                data-tone="danger"
+                aria-label={`Apply ${pendingTotal} marks`}
+                onClick={handleApplyMarks}
+              >
+                <GlyphSparkles mode="raw" size={15} color="inherit" />
+                <span className="wb-stage-icon-count">{pendingTotal}</span>
+              </button>
+            </Tooltip>
           )}
-          <button type="button" className="wb-btn-primary" onClick={() => void handleHandOffToDesign()}>
-            Hand off to Design →
-          </button>
+          <Tooltip content="Hand off to Design" placement="below">
+            <button
+              type="button"
+              className="wb-stage-icon-btn"
+              data-tone="primary"
+              aria-label="Hand off to Design"
+              onClick={() => void handleHandOffToDesign()}
+            >
+              <GlyphStageDesign mode="raw" size={16} color="inherit" />
+            </button>
+          </Tooltip>
         </div>
       </header>
 
@@ -524,7 +776,6 @@ export function LivingSpecStudio(): React.JSX.Element {
                 {pendingTotal > 0 && <span className="wb-spec-spine-mark" aria-hidden="true" />}
                 <span className="wb-spec-spine-tip">
                   <span>All</span>
-                  <span className="wb-spec-spine-tip-file">{spec.activeFacets.length} files</span>
                 </span>
               </button>
               <div className="wb-spec-spine-div" />
@@ -550,8 +801,7 @@ export function LivingSpecStudio(): React.JSX.Element {
                     {renderFacetIcon(f.id)}
                     {marks > 0 && <span className="wb-spec-spine-mark" aria-hidden="true" />}
                     <span className="wb-spec-spine-tip">
-                      <span>{f.label}</span>
-                      <span className="wb-spec-spine-tip-file">{isDormant ? `+ draft ${f.file}` : f.file}</span>
+                      <span>{isDormant ? `Draft ${f.label}` : f.label}</span>
                     </span>
                   </button>
                 );
@@ -583,14 +833,23 @@ export function LivingSpecStudio(): React.JSX.Element {
             {shownFacets.map((f) => {
               const locked = countLocked(spec, f.id);
               const facetItems = spec.items.filter((i) => i.facet === f.id);
+              const facetBlocks = (spec.blocks ?? []).filter((b) => b.facet === f.id);
+              const isCollapsed = collapsedFacets[f.id] === true;
               return (
                 <section key={f.id} className="wb-spec-facet" data-facet-section={f.id}>
                   <div className="wb-spec-facet-head">
-                    <div className="wb-spec-facet-title-row">
+                    <button
+                      type="button"
+                      className="wb-spec-facet-toggle"
+                      aria-expanded={!isCollapsed}
+                      onClick={() => setCollapsedFacets((prev) => ({ ...prev, [f.id]: !isCollapsed }))}
+                    >
+                      <span className="wb-spec-facet-chevron" data-collapsed={isCollapsed ? 'true' : undefined}>
+                        <GlyphChevronDown mode="raw" size={13} color="inherit" />
+                      </span>
                       <span className="wb-spec-facet-icon">{renderFacetIcon(f.id, 14)}</span>
                       <h2 className="wb-spec-facet-title">{f.label}</h2>
-                      <span className="wb-spec-facet-file">{f.file}</span>
-                    </div>
+                    </button>
                     <span className="wb-spec-facet-meta">
                       {locked > 0 ? (
                         <>
@@ -603,19 +862,24 @@ export function LivingSpecStudio(): React.JSX.Element {
                     </span>
                   </div>
 
-                  {f.id === 'brief' && spec.flowNodes.length > 0 && (
-                    <SpecFlowDiagram nodes={spec.flowNodes} edges={spec.flowEdges} onSelect={handleDiagramSelect} />
-                  )}
+                  {!isCollapsed && (
+                    <>
+                      {f.id === 'brief' && spec.flowNodes.length > 0 && (
+                        <SpecFlowDiagram nodes={spec.flowNodes} edges={spec.flowEdges} onSelect={handleDiagramSelect} />
+                      )}
 
-                  {f.id === 'arch' && spec.archNodes.length > 0 && (
-                    <SpecArchDiagram nodes={spec.archNodes} edges={spec.archEdges} onSelect={handleDiagramSelect} />
-                  )}
+                      {f.id === 'arch' && spec.archNodes.length > 0 && (
+                        <SpecArchDiagram nodes={spec.archNodes} edges={spec.archEdges} onSelect={handleDiagramSelect} />
+                      )}
 
-                  {f.id === 'data' && spec.entities.length > 0 && (
-                    <SpecErDiagram entities={spec.entities} edges={spec.entityEdges} onSelect={handleDiagramSelect} />
-                  )}
+                      {f.id === 'data' && spec.entities.length > 0 && (
+                        <SpecErDiagram entities={spec.entities} edges={spec.entityEdges} onSelect={handleDiagramSelect} />
+                      )}
 
-                  {facetItems.length > 0 && <div className="wb-spec-items">{facetItems.map(renderItemRow)}</div>}
+                      {facetItems.length > 0 && <div className="wb-spec-items">{facetItems.map(renderItemRow)}</div>}
+                      {facetBlocks.length > 0 && <div className="wb-spec-blocks">{facetBlocks.map(renderDocBlock)}</div>}
+                    </>
+                  )}
                 </section>
               );
             })}

@@ -1,7 +1,22 @@
 import { Tooltip } from '@astryxdesign/core/Tooltip';
 import { useMemo, useState } from 'react';
 import type { WorkbenchStage } from '@studio/events';
-import { GlyphArtifact, GlyphFiles, GlyphFolderAdd, GlyphProjects, GlyphSettings } from '../icons/glyphs.js';
+import {
+  GlyphArtifact,
+  GlyphChevronLeft,
+  GlyphFiles,
+  GlyphFolder,
+  GlyphFolderAdd,
+  GlyphPlus,
+  GlyphProjects,
+  GlyphSettings,
+  GlyphStageBuild,
+  GlyphStageDesign,
+  GlyphStagePreview,
+  GlyphStageRelease,
+  GlyphStageRequirements,
+  GlyphStageTest,
+} from '../icons/glyphs.js';
 import { LogoMenu } from '../rail/LogoMenu.js';
 import { RailFoot } from '../rail/RailFoot.js';
 import { useProjectsStore } from '../projects/store.js';
@@ -11,13 +26,13 @@ import { useCanvasStore } from '../canvas/store.js';
 import { useWorkbenchStore, type WorkbenchLeftTab } from './store.js';
 import './workbench.css';
 
-const STAGE_SHORT_LABELS: Record<WorkbenchStage, string> = {
-  demand: 'Req',
-  design: 'Design',
-  develop: 'Build',
-  preview: 'Preview',
-  test: 'Test',
-  release: 'Release',
+const STAGE_META: Record<WorkbenchStage, { label: string; Glyph: typeof GlyphStageRequirements }> = {
+  demand: { label: 'Requirements', Glyph: GlyphStageRequirements },
+  design: { label: 'Design', Glyph: GlyphStageDesign },
+  develop: { label: 'Build', Glyph: GlyphStageBuild },
+  preview: { label: 'Preview', Glyph: GlyphStagePreview },
+  test: { label: 'Test', Glyph: GlyphStageTest },
+  release: { label: 'Release', Glyph: GlyphStageRelease },
 };
 
 /**
@@ -195,83 +210,90 @@ export function ProjectsDrawerPanel(): React.JSX.Element {
     <div className="wb-drawer-panel" data-testid="workbench-projects-rail">
       <div className="wb-rail-head">
         <span className="wb-rail-title">Projects</span>
-        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-          <button
-            type="button"
-            className="wb-btn-secondary"
-            style={{ height: 26, padding: '0 9px', fontSize: 11.5 }}
-            data-testid="wb-open-import-btn"
-            onClick={openImportModal}
-          >
-            + Import
-          </button>
-          <button
-            type="button"
-            className="wb-icon-btn"
-            data-testid="wb-collapse-rail-btn"
-            onClick={toggleProjectsRail}
-            title="Collapse panel"
-            aria-label="Collapse panel"
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="m15 18-6-6 6-6" />
-            </svg>
-          </button>
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
+          <Tooltip content="Import Repository or New Project" placement="below">
+            <button
+              type="button"
+              className="wb-icon-btn"
+              data-testid="wb-open-import-btn"
+              onClick={openImportModal}
+              aria-label="Import Repository or New Project"
+            >
+              <GlyphPlus mode="raw" size={15} color="inherit" />
+            </button>
+          </Tooltip>
+          <Tooltip content="Collapse panel" placement="below">
+            <button
+              type="button"
+              className="wb-icon-btn"
+              data-testid="wb-collapse-rail-btn"
+              onClick={toggleProjectsRail}
+              aria-label="Collapse panel"
+            >
+              <GlyphChevronLeft mode="raw" size={15} color="inherit" />
+            </button>
+          </Tooltip>
         </div>
       </div>
 
       <div className="wb-rail-body">
         {groups.length === 0 ? (
           <div style={{ padding: '14px 8px', color: 'var(--color-text-secondary)', lineHeight: 1.5 }}>
-            No projects yet. Click &ldquo;+ Import&rdquo; above to mount a local repo, clone from Git, or start an interactive demo.
+            No projects yet. Click &ldquo;+&rdquo; above to import a repository or start a project.
           </div>
         ) : (
           groups.map((group) => (
-            <div key={group.repoIdentity} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-              <div className="wb-group-label">
-                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {group.name}
-                </span>
-                <span className="wb-mono">{group.projects.length}</span>
-              </div>
+            <div key={group.repoIdentity} className="wb-proj-group">
+              {group.projects.length > 1 && (
+                <div className="wb-group-label">
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {group.name}
+                  </span>
+                  <span className="wb-mono">{group.projects.length}</span>
+                </div>
+              )}
               {group.projects.map((project) => {
                 const isActive = project.workspacePath === activePath;
                 return (
-                  <div key={project.workspacePath} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                    <button
-                      type="button"
-                      className="wb-proj-btn"
-                      data-active={isActive ? 'true' : undefined}
-                      onClick={() => handleSelectProject(project.workspacePath)}
-                      title={project.workspacePath}
-                    >
-                      <span style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
-                        {isActive && <span className="wb-breathe-dot" aria-hidden="true" />}
+                  <div key={project.workspacePath} className="wb-proj-entry">
+                    <div className="wb-proj-row" data-active={isActive ? 'true' : undefined}>
+                      <button
+                        type="button"
+                        className="wb-proj-row-main"
+                        onClick={() => handleSelectProject(project.workspacePath)}
+                        aria-current={isActive ? 'true' : undefined}
+                      >
+                        {isActive ? (
+                          <span className="wb-breathe-dot" style={{ width: 6, height: 6 }} aria-hidden="true" />
+                        ) : (
+                          <span className="wb-proj-folder-icon" aria-hidden="true">
+                            <GlyphFolder mode="raw" size={14} color="inherit" />
+                          </span>
+                        )}
                         <span className="wb-proj-name">{project.name}</span>
-                      </span>
-                      <span className="wb-proj-meta">
-                        <span className="wb-proj-branch">
-                          {isActive ? `${tasks.length || 1} task${(tasks.length || 1) > 1 ? 's' : ''}` : 'Workspace'}
-                        </span>
-                      </span>
-                    </button>
+                      </button>
+                      {isActive && (
+                        <Tooltip content="New Task" placement="end">
+                          <button
+                            type="button"
+                            className="wb-proj-add-task"
+                            data-testid="wb-new-task-btn"
+                            aria-label="New Task"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setAddingTask((v) => !v);
+                            }}
+                          >
+                            <GlyphPlus mode="raw" size={13} color="inherit" />
+                          </button>
+                        </Tooltip>
+                      )}
+                    </div>
 
                     {isActive && (
                       <div className="wb-task-tree" data-testid="wb-project-tasks">
-                        <div className="wb-task-tree-head">
-                          <span>Tasks</span>
-                          <button
-                            type="button"
-                            className="wb-task-add-btn"
-                            data-testid="wb-new-task-btn"
-                            onClick={() => setAddingTask((v) => !v)}
-                          >
-                            + Task
-                          </button>
-                        </div>
-
                         {addingTask && (
-                          <div style={{ display: 'flex', gap: 4 }}>
+                          <div style={{ display: 'flex', gap: 4, padding: '2px 0' }}>
                             <input
                               className="wb-input"
                               style={{ height: 26, fontSize: 11.5, padding: '0 7px' }}
@@ -300,6 +322,8 @@ export function ProjectsDrawerPanel(): React.JSX.Element {
 
                         {tasks.map((task) => {
                           const isCurrentTask = task.id === activeTaskId;
+                          const stageInfo = STAGE_META[task.stage];
+                          const StageGlyph = stageInfo.Glyph;
                           return (
                             <button
                               key={task.id}
@@ -307,18 +331,18 @@ export function ProjectsDrawerPanel(): React.JSX.Element {
                               className="wb-task-item"
                               data-active={isCurrentTask ? 'true' : undefined}
                               onClick={() => void selectTask(task.id)}
-                              title={`${task.title} · ${STAGE_SHORT_LABELS[task.stage]}`}
                             >
                               {isCurrentTask ? (
-                                <span className="wb-breathe-dot" aria-hidden="true" />
+                                <span className="wb-breathe-dot" style={{ width: 5.5, height: 5.5 }} aria-hidden="true" />
                               ) : (
-                                <span
-                                  className="wb-stage-dot"
-                                  style={{ background: '#a1a1aa' }}
-                                />
+                                <span className="wb-stage-dot" style={{ width: 5, height: 5, background: '#a1a1aa' }} />
                               )}
                               <span className="wb-task-title">{task.title}</span>
-                              <span className="wb-task-stage">{STAGE_SHORT_LABELS[task.stage]}</span>
+                              <Tooltip content={`Stage: ${stageInfo.label}`} placement="end">
+                                <span className="wb-task-stage-icon" aria-label={`Stage: ${stageInfo.label}`}>
+                                  <StageGlyph mode="raw" size={13} color="inherit" />
+                                </span>
+                              </Tooltip>
                             </button>
                           );
                         })}

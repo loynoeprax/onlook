@@ -1,5 +1,17 @@
+import { Tooltip } from '@astryxdesign/core/Tooltip';
 import { useEffect, useState } from 'react';
 import type { AcceptanceCriterion, WorkbenchStage } from '@studio/events';
+import {
+  GlyphLoadingCircle,
+  GlyphPlay,
+  GlyphReload,
+  GlyphSnapshot,
+  GlyphStageDesign,
+  GlyphStagePreview,
+  GlyphStageRelease,
+  GlyphStageTest,
+  GlyphUndo,
+} from '../icons/glyphs.js';
 import { CodePanelSurface } from '../code/CodePanelSurface.js';
 import { LivingSpecStudio } from './LivingSpecStudio.js';
 import { useCanvasStore } from '../canvas/store.js';
@@ -99,26 +111,62 @@ function DevelopStageView(): React.JSX.Element {
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <span style={{ fontWeight: 600 }}>Source Code & Diff Guard</span>
-          <span className={diffReport?.hasRisk ? 'wb-badge wb-badge-danger' : 'wb-badge wb-badge-ok'}>
-            {diffReport?.summary ?? 'Analyzing workspace diff…'}
-          </span>
+          <span style={{ fontWeight: 600 }}>Build</span>
+          <Tooltip content={diffReport?.summary ?? 'Analyzing workspace diff…'} placement="below">
+            <span className={diffReport?.hasRisk ? 'wb-badge wb-badge-danger' : 'wb-badge wb-badge-ok'}>
+              {diffReport
+                ? diffReport.hasRisk
+                  ? 'Diff Risk'
+                  : `${diffReport.files.length} changed`
+                : 'Checking…'}
+            </span>
+          </Tooltip>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          <button type="button" className="wb-btn-secondary" onClick={() => void refreshDiff()}>
-            Refresh Diff
-          </button>
-          <button type="button" className="wb-btn-secondary" onClick={() => void createCheckpoint('Manual build checkpoint')}>
-            Save Snapshot
-          </button>
-          {latestCp && (
-            <button type="button" className="wb-btn-danger" onClick={() => void revertCheckpoint(latestCp.id)}>
-              Undo Last Turn
+          <Tooltip content="Refresh Diff" placement="below">
+            <button
+              type="button"
+              className="wb-stage-icon-btn"
+              aria-label="Refresh Diff"
+              onClick={() => void refreshDiff()}
+            >
+              <GlyphReload mode="raw" size={15} color="inherit" />
             </button>
+          </Tooltip>
+          <Tooltip content="Save Snapshot" placement="below">
+            <button
+              type="button"
+              className="wb-stage-icon-btn"
+              aria-label="Save Snapshot"
+              onClick={() => void createCheckpoint('Manual build checkpoint')}
+            >
+              <GlyphSnapshot mode="raw" size={15} color="inherit" />
+            </button>
+          </Tooltip>
+          {latestCp && (
+            <Tooltip content="Undo Last Turn" placement="below">
+              <button
+                type="button"
+                className="wb-stage-icon-btn"
+                data-tone="danger"
+                aria-label="Undo Last Turn"
+                onClick={() => void revertCheckpoint(latestCp.id)}
+              >
+                <GlyphUndo mode="raw" size={15} color="inherit" />
+              </button>
+            </Tooltip>
           )}
-          <button type="button" className="wb-btn-primary" onClick={() => void setStage('preview')}>
-            Open Preview →
-          </button>
+          <Tooltip content="Open Preview" placement="below">
+            <button
+              type="button"
+              className="wb-stage-icon-btn"
+              data-tone="primary"
+              aria-label="Open Preview"
+              onClick={() => void setStage('preview')}
+            >
+              <GlyphStagePreview mode="raw" size={16} color="inherit" />
+            </button>
+          </Tooltip>
         </div>
       </div>
 
@@ -153,18 +201,33 @@ function PreviewStageView(): React.JSX.Element {
       <div style={{ maxWidth: 1240, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 14 }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
           <div>
-            <div style={{ fontSize: 16, fontWeight: 650 }}>Dual-Viewport Live Preview</div>
+            <div style={{ fontSize: 16, fontWeight: 650 }}>Live Preview</div>
             <div style={{ color: 'var(--color-text-secondary)', marginTop: 2 }}>
-              Reuses the active Onlook Dev Server ({previewUrl || 'No local server running'}) to compare desktop and mobile side by side.
+              Compare desktop and mobile viewports live.
             </div>
           </div>
-          <div style={{ display: 'flex', gap: 8 }}>
-            <button type="button" className="wb-btn-secondary" onClick={() => void setStage('design')}>
-              Back to Design Canvas
-            </button>
-            <button type="button" className="wb-btn-primary" onClick={() => void setStage('test')}>
-              Run Verification →
-            </button>
+          <div style={{ display: 'flex', gap: 6 }}>
+            <Tooltip content="Back to Design Canvas" placement="below">
+              <button
+                type="button"
+                className="wb-stage-icon-btn"
+                aria-label="Back to Design Canvas"
+                onClick={() => void setStage('design')}
+              >
+                <GlyphStageDesign mode="raw" size={16} color="inherit" />
+              </button>
+            </Tooltip>
+            <Tooltip content="Run Verification" placement="below">
+              <button
+                type="button"
+                className="wb-stage-icon-btn"
+                data-tone="primary"
+                aria-label="Run Verification"
+                onClick={() => void setStage('test')}
+              >
+                <GlyphStageTest mode="raw" size={16} color="inherit" />
+              </button>
+            </Tooltip>
           </div>
         </div>
 
@@ -267,18 +330,33 @@ function TestStageView(): React.JSX.Element {
               Run typecheck/test commands, verify protected files and deletion ratios, and sign off acceptance criteria.
             </div>
           </div>
-          <div style={{ display: 'flex', gap: 8 }}>
-            <button
-              type="button"
-              className="wb-btn-secondary"
-              disabled={isVerifying}
-              onClick={() => void handleRunChecks()}
-            >
-              {isVerifying ? 'Running Checks…' : 'Run All Checks'}
-            </button>
-            <button type="button" className="wb-btn-primary" onClick={() => void setStage('release')}>
-              Proceed to Release →
-            </button>
+          <div style={{ display: 'flex', gap: 6 }}>
+            <Tooltip content={isVerifying ? 'Running Checks…' : 'Run All Checks'} placement="below">
+              <button
+                type="button"
+                className="wb-stage-icon-btn"
+                disabled={isVerifying}
+                aria-label={isVerifying ? 'Running Checks…' : 'Run All Checks'}
+                onClick={() => void handleRunChecks()}
+              >
+                {isVerifying ? (
+                  <GlyphLoadingCircle mode="raw" size={15} color="inherit" />
+                ) : (
+                  <GlyphPlay mode="raw" size={15} color="inherit" />
+                )}
+              </button>
+            </Tooltip>
+            <Tooltip content="Proceed to Release" placement="below">
+              <button
+                type="button"
+                className="wb-stage-icon-btn"
+                data-tone="primary"
+                aria-label="Proceed to Release"
+                onClick={() => void setStage('release')}
+              >
+                <GlyphStageRelease mode="raw" size={16} color="inherit" />
+              </button>
+            </Tooltip>
           </div>
         </div>
 
