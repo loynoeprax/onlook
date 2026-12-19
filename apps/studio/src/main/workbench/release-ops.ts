@@ -296,6 +296,132 @@ export function stopAllDeployLogs(): void {
   }
 }
 
+async function streamGhRunLogsViaApi(
+  workspacePath: string,
+  repoSlug: string,
+  runId: number,
+  failedOnly: boolean,
+  streamId: string,
+): Promise<void> {
+  const started = Date.now();
+  const label = failedOnly ? `Failed logs · run ${runId}` : `Deployment logs · run ${runId}`;
+  emitDeploy({
+    streamId,
+    workspacePath,
+    kind: 'start',
+    source: 'gh-run-log',
+    label,
+    runId,
+    ts: new Date().toISOString(),
+  });
+
+  const emitText = (chunk: string, stream: 'stdout' | 'stderr' = 'stdout') => {
+    emitDeploy({
+      streamId,
+      workspacePath,
+      kind: 'chunk',
+      source: 'gh-run-log',
+      stream,
+      chunk,
+      runId,
+      ts: new Date().toISOString(),
+    });
+  };
+
+  try {
+    const jobsRes = await execBin(
+      'gh',
+      ['api', `repos/${repoSlug}/actions/runs/${runId}/jobs`],
+      workspacePath,
+      20_000,
+    );
+    if (!jobsRes.ok) {
+      emitText(`Failed to fetch workflow jobs: ${jobsRes.stderr || 'unknown error'}\n`, 'stderr');
+      emitDeploy({
+        streamId,
+        workspacePath,
+        kind: 'done',
+        source: 'gh-run-log',
+        label,
+        runId,
+        ok: false,
+        exitCode: 1,
+        durationMs: Date.now() - started,
+        ts: new Date().toISOString(),
+      });
+      return;
+    }
+
+    const parsed = JSON.parse(jobsRes.stdout) as {
+      jobs?: {
+        id: number;
+        name: string;
+        status: string;
+        conclusion: string | null;
+        steps?: { name: string; status: string; conclusion: string | null }[];
+      }[];
+    };
+    const jobs = parsed.jobs ?? [];
+    const targetJobs = failedOnly
+      ? jobs.filter((j) => j.conclusion === 'failure' || j.conclusion === 'timed_out')
+      : jobs;
+
+    if (targetJobs.length === 0) {
+      emitText(failedOnly ? 'No failed jobs found for this workflow run.\n' : 'No jobs found for this workflow run.\n');
+    }
+
+    let ok = true;
+    for (const job of targetJobs) {
+      emitText(`\n=== Job: ${job.name} (${job.conclusion || job.status}) · ID ${job.id} ===\n`);
+      for (const step of job.steps ?? []) {
+        const mark = step.conclusion === 'success' ? '✓' : step.conclusion === 'failure' ? '✗' : '•';
+        emitText(`  ${mark} ${step.name} (${step.conclusion || step.status})\n`);
+      }
+      emitText('\n--- Step Output ---\n');
+      const logRes = await execBin(
+        'gh',
+        ['api', `repos/${repoSlug}/actions/jobs/${job.id}/logs`],
+        workspacePath,
+        45_000,
+      );
+      if (logRes.ok && logRes.stdout) {
+        const cleaned = logRes.stdout.replace(/^\uFEFF/, '');
+        emitText(`${cleaned}\n`);
+      } else {
+        ok = false;
+        emitText(`Unable to fetch raw logs for job ${job.id}: ${logRes.stderr || 'empty response'}\n`, 'stderr');
+      }
+    }
+
+    emitDeploy({
+      streamId,
+      workspacePath,
+      kind: 'done',
+      source: 'gh-run-log',
+      label,
+      runId,
+      ok,
+      exitCode: ok ? 0 : 1,
+      durationMs: Date.now() - started,
+      ts: new Date().toISOString(),
+    });
+  } catch (error) {
+    emitText(`${error instanceof Error ? error.message : 'Failed to load logs'}\n`, 'stderr');
+    emitDeploy({
+      streamId,
+      workspacePath,
+      kind: 'done',
+      source: 'gh-run-log',
+      label,
+      runId,
+      ok: false,
+      exitCode: 1,
+      durationMs: Date.now() - started,
+      ts: new Date().toISOString(),
+    });
+  }
+}
+
 export function startDeployLogStream(
   request: DeployLogRequest,
 ): { ok: boolean; streamId: string; error?: string } {
@@ -304,6 +430,21 @@ export function startDeployLogStream(
   stopDeployLogStream(workspacePath);
 
   const streamId = randomUUID();
+
+  if (kind === 'gh-run-log') {
+    if (!request.repoSlug || !request.runId || !Number.isFinite(request.runId)) {
+      return { ok: false, streamId, error: 'Missing repository slug or workflow run ID.' };
+    }
+    void streamGhRunLogsViaApi(
+      workspacePath,
+      request.repoSlug,
+      request.runId,
+      request.failedOnly === true,
+      streamId,
+    );
+    return { ok: true, streamId };
+  }
+
   let child: ChildProcess;
   let label = '';
 
@@ -313,19 +454,6 @@ export function startDeployLogStream(
     }
     const args = ['run', 'watch', String(request.runId), '-R', request.repoSlug, '--interval', '3'];
     label = `gh run watch ${request.runId}`;
-    child = spawn('gh', args, {
-      cwd: workspacePath,
-      env: userEnvSync() ?? process.env,
-      shell: false,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-  } else if (kind === 'gh-run-log') {
-    if (!request.repoSlug || !request.runId || !Number.isFinite(request.runId)) {
-      return { ok: false, streamId, error: 'Missing repository slug or workflow run ID.' };
-    }
-    const flag = request.failedOnly ? '--log-failed' : '--log';
-    const args = ['run', 'view', String(request.runId), '-R', request.repoSlug, flag];
-    label = request.failedOnly ? `Failed logs · run ${request.runId}` : `Deployment logs · run ${request.runId}`;
     child = spawn('gh', args, {
       cwd: workspacePath,
       env: userEnvSync() ?? process.env,
