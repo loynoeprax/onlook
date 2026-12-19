@@ -475,7 +475,8 @@ export function ChatRegion(): React.JSX.Element {
   useEffect(() => model.watchNotice(noticeDueAt), [model, noticeDueAt]);
   // Once due, a once-a-second tick keeps the silence notice's count true; a healthy turn never reaches it (ONL-2903).
   const silenceTick = chat.silenceTick;
-  const noticeAgent = (session.state.harnessId ?? session.connection.harness) === 'codex' ? t('agent.name.codex') : t('agent.name.claude');
+  const noticeHarness = session.state.harnessId ?? session.connection.harness;
+  const noticeAgent = noticeHarness === 'codex' ? t('agent.name.codex') : noticeHarness === 'antigravity' ? t('agent.name.antigravity') : t('agent.name.claude');
   const { isStreaming: noticeStreaming, retrying, retryingSince, silentSince, sessionId: noticeSessionId, harnessId: noticeHarnessId, turnStartedAt: noticeTurnStartedAt } = session.state;
   // `noticeClock` and the tick are re-render triggers, not arguments: the comparison reads the wall clock.
   const notice = useMemo(
@@ -532,7 +533,7 @@ export function ChatRegion(): React.JSX.Element {
   const newChatRefusal =
     refusal === 'busy' ? t('chat.header.newBusy') : refusal === 'empty' ? t('chat.header.newEmpty') : undefined;
 
-  const agent = harnessId === 'codex' ? t('agent.name.codex') : t('agent.name.claude');
+  const agent = harnessId === 'codex' ? t('agent.name.codex') : harnessId === 'antigravity' ? t('agent.name.antigravity') : t('agent.name.claude');
   const limitClock = chat.limitClock;
   useEffect(() => model.watchLimits(session.state.limits ?? []), [model, session.state.limits, limitClock]);
   useEffect(() => {

@@ -73,7 +73,7 @@ export function composerControls(input: {
   const modelName = selectedModel
     ? modelDisplayName(selectedModel).replace(/^Claude\s+/i, '')
     : model === undefined
-      ? t(isClaude ? 'agent.name.claude' : 'agent.name.codex')
+      ? t(input.harness === 'claude' ? 'agent.name.claude' : input.harness === 'antigravity' ? 'agent.name.antigravity' : 'agent.name.codex')
       : modelLabel(model);
 
   const effortName = effort === undefined ? '' : effortLabel(effort);

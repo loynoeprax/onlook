@@ -118,7 +118,7 @@ export function WorkbenchSettingsModal(): React.JSX.Element {
         <div style={{ display: 'flex', flex: '1 1 auto', minHeight: 0, overflow: 'hidden' }}>
           <nav
             style={{
-              width: 196,
+              width: 224,
               flexShrink: 0,
               borderRight: '1px solid var(--color-border, #e4e4e7)',
               padding: 10,

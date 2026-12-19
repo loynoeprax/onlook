@@ -1,16 +1,17 @@
-import type {
-  AgentConnection,
-  EffortLevel,
-  ModelChoice,
-  PermissionMode,
-  PermissionOption,
-  PromptAttachment,
-  PromptOrigin,
-  StudioEvent,
-  ToolKind,
-  ToolStatus,
-  TurnTokens,
-  WelcomeProject,
+import {
+  modelSelectionFor,
+  type AgentConnection,
+  type EffortLevel,
+  type ModelChoice,
+  type PermissionMode,
+  type PermissionOption,
+  type PromptAttachment,
+  type PromptOrigin,
+  type StudioEvent,
+  type ToolKind,
+  type ToolStatus,
+  type TurnTokens,
+  type WelcomeProject,
 } from '@studio/events';
 import { readProjectAttachment } from '../../images/store.js';
 import { log as makeLog } from '../../log/index.js';
@@ -308,13 +309,13 @@ export class AcpSession implements AgentBackend {
         type: 'session.started',
         cwd: this.cwd,
         harnessId: 'antigravity',
-        ...(this.model === undefined ? {} : { model: this.model }),
+        ...(this.model === undefined ? {} : { modelSelection: modelSelectionFor(this.opts.model, this.model) }),
         ...(created.sessionId === undefined ? {} : { sdkSessionId: created.sessionId }),
       });
       this.log.push({
         type: 'session.settings',
         ...(advertised.length === 0 ? {} : { models: advertised }),
-        ...(this.model === undefined ? {} : { model: this.model }),
+        ...(this.model === undefined ? {} : { modelSelection: modelSelectionFor(this.opts.model, this.model) }),
         ...(this.effort === undefined ? {} : { effort: this.effort }),
         permissionModes: [...OFFERED_PERMISSION_MODES],
         permissionMode: this.mode,
