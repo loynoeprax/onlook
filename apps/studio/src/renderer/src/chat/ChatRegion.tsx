@@ -40,8 +40,11 @@ import { ElementChips } from './ElementChips.js';
 import { FrameChips } from './FrameChips.js';
 import type { ArtifactAttachment, MessageAction, MessageActionRole, PromptAttachment, PromptRecallNextAction } from '@studio/events';
 import { ComposerMoreMenu } from '../workbench/ComposerMoreMenu.js';
+import { parseChatCreateRepoCommand } from '../workbench/chatRepoCommand.js';
 import { syncSessionToProductionStore } from '../workbench/productionStore.js';
 import { ChatTipsDrawer } from '../workbench/ChatTipsDrawer.js';
+import { refreshProjects } from '../projects/store.js';
+import { openCreated } from '../workspace/session.js';
 import { ChatPanelFrame } from './ChatPanelFrame.js';
 import { NewChatDialog } from './NewChatDialog.js';
 import { TouchedFilesCard } from './TouchedFilesCard.js';
@@ -923,9 +926,11 @@ export function ChatRegion(): React.JSX.Element {
     syncSessionToProductionStore(workspacePath, session.state);
   }, [workspacePath, session.state]);
 
+  const [repoCommandStatus, setRepoCommandStatus] = useState<ComposerStatus | undefined>(undefined);
   const unsupportedPdf = attachmentAgent === 'codex' ? attachments.state.drafts.find((draft) => draft.ref.mediaType === 'application/pdf')?.name : undefined;
   const composerStatus = useMemo<ComposerStatus | undefined>(
     () =>
+      repoCommandStatus ??
       // Last: what the recall could not bring back is older than anything that happened since.
       composerStatusFor({
         unsupportedPdfName: unsupportedPdf,
@@ -933,7 +938,7 @@ export function ChatRegion(): React.JSX.Element {
         attachFailure: attachments.state.failure,
         gatherRefusal,
       }) ?? (recall.missing.length > 0 ? { type: 'warning', message: t('chat.recall.missing', { attachments: recall.missing.join(', ') }) } : undefined),
-    [attachments.state.failure, sendRejected, gatherRefusal, unsupportedPdf, recall.missing],
+    [repoCommandStatus, attachments.state.failure, sendRejected, gatherRefusal, unsupportedPdf, recall.missing],
   );
   const isTipsPillDismissed = useSettingsStore((state) => !state.isPrimed || state.tipsPillDismissed);
   const connectorsNoticePrimed = useSettingsStore((state) => state.isPrimed);
@@ -1305,14 +1310,39 @@ export function ChatRegion(): React.JSX.Element {
           composerLayer: skillComposer.layer,
           isImageDropActive,
           composerStatus,
-          onSend: (text, onSubmitting) => model.send(text, {
-            unsupportedPdf,
-            skill: skillComposer,
-            attachments,
-            recall,
-            submit: submitChat,
-            canvas: { dismissGatherRefusal, setPicking, closeInlineChat: closeInlineChatCarrying, removeElement: removeElementSelection },
-          }, onSubmitting),
+          onSend: async (text, onSubmitting) => {
+            const createRepoReq = parseChatCreateRepoCommand(text);
+            if (createRepoReq) {
+              setRepoCommandStatus({ type: 'warning', message: `Creating GitHub repo "${createRepoReq.name}"…` });
+              onSubmitting?.();
+              try {
+                const res = await studio().workbenchCreateGithubRepo(createRepoReq);
+                if (!res.ok) {
+                  setRepoCommandStatus({ type: 'error', message: res.error });
+                  showToast({ body: res.error, type: 'error' });
+                  return;
+                }
+                setRepoCommandStatus(undefined);
+                showToast({ body: `Created ${res.repoUrl} and opened on branch main.`, type: 'info' });
+                await refreshProjects();
+                await openCreated(res.workspace);
+              } catch (error) {
+                const msg = error instanceof Error ? error.message : 'Failed to create GitHub repository';
+                setRepoCommandStatus({ type: 'error', message: msg });
+                showToast({ body: msg, type: 'error' });
+              }
+              return;
+            }
+            setRepoCommandStatus(undefined);
+            return model.send(text, {
+              unsupportedPdf,
+              skill: skillComposer,
+              attachments,
+              recall,
+              submit: submitChat,
+              canvas: { dismissGatherRefusal, setPicking, closeInlineChat: closeInlineChatCarrying, removeElement: removeElementSelection },
+            }, onSubmitting);
+          },
           isEscapeClaimed: isPicking || elementSelections.length > 0,
           isAgentSwitching: isAgentSwitching || isSendInFlight,
         },

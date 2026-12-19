@@ -331,9 +331,37 @@ export interface SpecLoadRequest {
   taskId: string;
   taskTitle?: string;
   summaryHint?: string;
+  createIfMissing?: boolean;
 }
 
 export interface SpecSaveRequest {
   workspacePath: string;
   spec: LivingSpec;
 }
+
+export interface SpecChangedEvent {
+  workspacePath: string;
+  taskId?: string;
+  updatedAt: string;
+}
+
+export interface CreateGithubRepoRequest {
+  name: string;
+  visibility?: 'public' | 'private';
+  description?: string;
+  parentDir?: string;
+  scaffold?: 'web-starter' | 'empty';
+  openInStudio?: boolean;
+}
+
+export type CreateGithubRepoResult =
+  | {
+      ok: true;
+      repoName: string;
+      repoUrl: string;
+      localPath: string;
+      branch: string;
+      workspace: import('./workspace.js').WorkspaceCreated;
+      profile: ProjectWorkbenchProfile;
+    }
+  | { ok: false; error: string };

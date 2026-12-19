@@ -4,9 +4,11 @@ import type { GitBranchInfo } from '@studio/events';
 import { GlyphBranch, GlyphTips } from '../icons/glyphs.js';
 import { toggleTips } from '../tips/store.js';
 import { studio } from '../bridge.js';
+import { openCreated } from '../workspace/session.js';
+import { refreshProjects } from '../projects/store.js';
 import { useWorkspaceStore } from '../workspace/store.js';
 import { useWorkbenchStore } from './store.js';
-import { RailAiGlyph, RailMoreGlyph } from './RailGlyphs.js';
+import { RailAiGlyph, RailMoreGlyph, RailRepoPlusGlyph } from './RailGlyphs.js';
 import './workbench.css';
 
 export function ComposerMoreMenu(): React.JSX.Element {
@@ -17,6 +19,12 @@ export function ComposerMoreMenu(): React.JSX.Element {
 
   const [open, setOpen] = useState(false);
   const [branchExpanded, setBranchExpanded] = useState(false);
+  const [newRepoExpanded, setNewRepoExpanded] = useState(false);
+  const [repoName, setRepoName] = useState('');
+  const [repoVisibility, setRepoVisibility] = useState<'public' | 'private'>('public');
+  const [repoDescription, setRepoDescription] = useState('');
+  const [repoBusy, setRepoBusy] = useState(false);
+  const [repoError, setRepoError] = useState<string | null>(null);
   const [branchInfo, setBranchInfo] = useState<GitBranchInfo | null>(null);
   const [newBranch, setNewBranch] = useState('');
   const [busy, setBusy] = useState(false);
@@ -109,6 +117,36 @@ export function ComposerMoreMenu(): React.JSX.Element {
     }
   };
 
+  const handleCreateRepo = async (): Promise<void> => {
+    const trimmed = repoName.trim();
+    if (!trimmed) return;
+    setRepoBusy(true);
+    setRepoError(null);
+    try {
+      const res = await studio().workbenchCreateGithubRepo({
+        name: trimmed,
+        visibility: repoVisibility,
+        ...(repoDescription.trim() ? { description: repoDescription.trim() } : {}),
+        scaffold: 'web-starter',
+        openInStudio: true,
+      });
+      if (!res.ok) {
+        setRepoError(res.error);
+        return;
+      }
+      setRepoName('');
+      setRepoDescription('');
+      setNewRepoExpanded(false);
+      setOpen(false);
+      await refreshProjects();
+      await openCreated(res.workspace);
+    } catch (error) {
+      setRepoError(error instanceof Error ? error.message : 'Failed to create GitHub repository');
+    } finally {
+      setRepoBusy(false);
+    }
+  };
+
   const localBranches = branchInfo?.local ?? (currentBranch ? [currentBranch] : ['main']);
 
   return (
@@ -170,6 +208,77 @@ export function ComposerMoreMenu(): React.JSX.Element {
             <span className="wb-composer-more-label">AI Engine &amp; MCP Settings</span>
             <span className="wb-badge wb-badge-ok" style={{ padding: '1px 6px', fontSize: 10 }}>Live</span>
           </button>
+
+          <button
+            type="button"
+            className="wb-composer-more-row"
+            role="menuitem"
+            data-testid="composer-more-new-repo"
+            onClick={() => {
+              setRepoError(null);
+              setNewRepoExpanded((v) => !v);
+            }}
+          >
+            <span className="wb-composer-more-icon">
+              <RailRepoPlusGlyph size={15} />
+            </span>
+            <span className="wb-composer-more-label">New GitHub Repository</span>
+            <span className="wb-composer-more-meta wb-mono">/new-repo</span>
+          </button>
+
+          {newRepoExpanded && (
+            <div className="wb-composer-more-branch-panel" data-testid="composer-more-new-repo-panel">
+              <input
+                className="wb-input wb-mono"
+                style={{ height: 26, fontSize: 11, padding: '0 7px' }}
+                placeholder="repo-name"
+                value={repoName}
+                disabled={repoBusy}
+                onChange={(e) => setRepoName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') void handleCreateRepo();
+                }}
+              />
+              <input
+                className="wb-input"
+                style={{ height: 26, fontSize: 11, padding: '0 7px' }}
+                placeholder="Short description (optional)"
+                value={repoDescription}
+                disabled={repoBusy}
+                onChange={(e) => setRepoDescription(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') void handleCreateRepo();
+                }}
+              />
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                <div style={{ display: 'inline-flex', gap: 4 }}>
+                  {(['public', 'private'] as const).map((vis) => (
+                    <button
+                      key={vis}
+                      type="button"
+                      className="wb-composer-more-branch-item"
+                      style={{ height: 24, padding: '0 8px', width: 'auto', fontSize: 10.5 }}
+                      data-active={repoVisibility === vis ? 'true' : undefined}
+                      disabled={repoBusy}
+                      onClick={() => setRepoVisibility(vis)}
+                    >
+                      <span>{vis === 'public' ? 'Public' : 'Private'}</span>
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  className="wb-btn-primary"
+                  style={{ height: 24, padding: '0 10px', fontSize: 11 }}
+                  disabled={repoBusy || !repoName.trim()}
+                  onClick={() => void handleCreateRepo()}
+                >
+                  {repoBusy ? 'Creating…' : 'Create & Open'}
+                </button>
+              </div>
+              {repoError && <div style={{ fontSize: 11, color: '#be123c' }}>{repoError}</div>}
+            </div>
+          )}
 
           {workspacePath && (
             <>

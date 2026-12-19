@@ -1,6 +1,6 @@
 import { exec, execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
@@ -10,6 +10,8 @@ import type {
   CheckpointCreateResult,
   CheckpointRevertRequest,
   CheckpointRevertResult,
+  CreateGithubRepoRequest,
+  CreateGithubRepoResult,
   DiffGuardFile,
   DiffGuardReport,
   GitBranchInfo,
@@ -34,6 +36,7 @@ import {
 import { generateWorkspaceName, repoIdentityFromRemoteUrl, repoNameFromRemoteUrl } from '../workspace/naming.js';
 import { nameUnnamedWorkspace, registeredProject, rememberProject, workspacePathFor } from '../workspace/store.js';
 import { broadcastWorkspacesChanged } from '../workspace/workspaces-changed.js';
+import { tabHost } from '../tabs/host.js';
 import {
   defaultProfileFor,
   findCheckpoint,
@@ -627,5 +630,234 @@ export async function commitWorkspaceChanges(request: WorkbenchCommitRequest): P
     commitSha: shaRes.stdout,
     branch,
     message: request.push ? `Committed and pushed to origin/${branch} (${shaRes.stdout})` : `Committed to ${branch} (${shaRes.stdout})`,
+  };
+}
+
+export function validateGithubRepoName(raw: string): { ok: true; name: string } | { ok: false; error: string } {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { ok: false, error: 'Repository name cannot be empty.' };
+  }
+  if (trimmed.includes('..') || trimmed.includes('/') || trimmed.includes('\\')) {
+    return { ok: false, error: 'Repository name cannot contain path separators or "..".' };
+  }
+  if (/\.git$/i.test(trimmed)) {
+    return { ok: false, error: 'Omit the .git suffix from the repository name.' };
+  }
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(trimmed)) {
+    return {
+      ok: false,
+      error: 'Repository name must start with a letter or digit and contain only letters, digits, ".", "_", or "-".',
+    };
+  }
+  return { ok: true, name: trimmed };
+}
+
+function starterIndexHtml(repoName: string, description: string): string {
+  const safeName = repoName.replace(/[<>&"]/g, '');
+  const safeDesc = (description || 'Interactive starter workspace initialized with Onlook Studio.').replace(/[<>&"]/g, '');
+  return `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>${safeName}</title>
+    <style>
+      :root { color-scheme: light; font-family: Inter, -apple-system, BlinkMacSystemFont, sans-serif; }
+      body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #f8f9fa; color: #18181b; }
+      main { max-width: 520px; width: calc(100% - 32px); background: #fff; border: 1px solid #e4e4e7; border-radius: 12px; padding: 28px; box-sizing: border-box; }
+      .tag { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 600; color: #2563eb; margin-bottom: 12px; }
+      .dot { width: 7px; height: 7px; border-radius: 999px; background: #2563eb; }
+      h1 { margin: 0 0 8px; font-size: 20px; font-weight: 650; letter-spacing: -0.02em; }
+      p { margin: 0; font-size: 13px; line-height: 1.55; color: #52525b; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <div class="tag"><span class="dot"></span>Onlook Studio Ready</div>
+      <h1>${safeName}</h1>
+      <p>${safeDesc}</p>
+    </main>
+  </body>
+</html>
+`;
+}
+
+const STARTER_SERVER_MJS = `import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { extname, join, normalize } from 'node:path';
+
+const PORT = Number(process.env.PORT || 5173);
+const ROOT = process.cwd();
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+};
+
+const server = createServer(async (req, res) => {
+  const urlPath = (req.url || '/').split('?')[0] || '/';
+  const rel = urlPath === '/' ? 'index.html' : normalize(urlPath).replace(/^(\\.\\.(\\/|\\\\|$))+/, '').replace(/^\\/+/, '');
+  const fullPath = join(ROOT, rel);
+  try {
+    const content = await readFile(fullPath);
+    res.writeHead(200, { 'Content-Type': MIME[extname(fullPath)] || 'application/octet-stream' });
+    res.end(content);
+  } catch {
+    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Not found');
+  }
+});
+
+server.listen(PORT, '127.0.0.1', () => {
+  console.log(\`Preview server listening at http://127.0.0.1:\${PORT}\`);
+});
+`;
+
+async function runGh(args: string[], cwd: string, timeoutMs = 60_000): Promise<{ ok: boolean; stdout: string; stderr: string }> {
+  try {
+    const { stdout, stderr } = await execFileAsync('gh', args, {
+      cwd,
+      env: userEnvSync() ?? process.env,
+      timeout: timeoutMs,
+      maxBuffer: 8 * 1024 * 1024,
+    });
+    return { ok: true, stdout: stdout.trim(), stderr: stderr.trim() };
+  } catch (error) {
+    const err = error as { stdout?: string; stderr?: string; message?: string };
+    return {
+      ok: false,
+      stdout: (err.stdout ?? '').trim(),
+      stderr: (err.stderr ?? err.message ?? 'GitHub CLI command failed').trim(),
+    };
+  }
+}
+
+export async function createGithubRepository(request: CreateGithubRepoRequest): Promise<CreateGithubRepoResult> {
+  const validated = validateGithubRepoName(request.name);
+  if (!validated.ok) return { ok: false, error: validated.error };
+  const repoName = validated.name;
+  const visibility = request.visibility === 'private' ? 'private' : 'public';
+  const description = request.description?.trim() ?? '';
+  const scaffold = request.scaffold === 'empty' ? 'empty' : 'web-starter';
+
+  const parentDir = request.parentDir?.trim()
+    ? resolve(request.parentDir.trim().replace(/^~\//, `${homedir()}/`))
+    : join(homedir(), 'Projects');
+  const localPath = join(parentDir, repoName);
+
+  const authCheck = await runGh(['auth', 'status'], homedir(), 15_000);
+  if (!authCheck.ok) {
+    return {
+      ok: false,
+      error: 'GitHub CLI (gh) is not authenticated. Run "gh auth login" in a terminal and try again.',
+    };
+  }
+
+  if (existsSync(localPath)) {
+    try {
+      if (readdirSync(localPath).length > 0) {
+        return { ok: false, error: `Target directory already exists and is not empty: ${localPath}` };
+      }
+    } catch {
+      return { ok: false, error: `Unable to inspect existing path: ${localPath}` };
+    }
+  }
+
+  mkdirSync(localPath, { recursive: true });
+  writeFileSync(
+    join(localPath, 'README.md'),
+    `# ${repoName}\n\n${description || 'Created with Onlook Studio.'}\n`,
+    'utf8',
+  );
+  writeFileSync(join(localPath, '.gitignore'), 'node_modules/\ndist/\n.DS_Store\n*.log\n', 'utf8');
+
+  if (scaffold === 'web-starter') {
+    const pkg = {
+      name: repoName.toLowerCase(),
+      private: true,
+      version: '0.1.0',
+      type: 'module',
+      scripts: {
+        dev: 'node server.mjs',
+        typecheck: 'node --check server.mjs',
+      },
+    };
+    writeFileSync(join(localPath, 'package.json'), `${JSON.stringify(pkg, null, 2)}\n`, 'utf8');
+    writeFileSync(join(localPath, 'server.mjs'), STARTER_SERVER_MJS, 'utf8');
+    writeFileSync(join(localPath, 'index.html'), starterIndexHtml(repoName, description), 'utf8');
+  }
+
+  const initRes = await runGit(localPath, ['init', '-b', 'main']);
+  if (!initRes.ok) {
+    return { ok: false, error: `Failed to initialize git repository: ${initRes.stderr}` };
+  }
+
+  const addRes = await runGit(localPath, ['add', '-A']);
+  if (!addRes.ok) {
+    return { ok: false, error: `Failed to stage starter files: ${addRes.stderr}` };
+  }
+
+  const commitRes = await runGit(localPath, ['commit', '-m', `chore: initialize ${repoName}`]);
+  if (!commitRes.ok) {
+    return { ok: false, error: `Failed to create initial commit: ${commitRes.stderr}` };
+  }
+
+  const ghArgs = [
+    'repo',
+    'create',
+    repoName,
+    visibility === 'private' ? '--private' : '--public',
+    '--source',
+    localPath,
+    '--remote',
+    'origin',
+    '--push',
+  ];
+  if (description) {
+    ghArgs.push('--description', description);
+  }
+
+  const created = await runGh(ghArgs, localPath, 60_000);
+  if (!created.ok) {
+    return {
+      ok: false,
+      error: `GitHub repository creation failed: ${created.stderr || created.stdout || 'check gh permissions and repository availability'}`,
+    };
+  }
+
+  const remoteRes = await runGit(localPath, ['remote', 'get-url', 'origin']);
+  const stdoutUrl = created.stdout.match(/https:\/\/github\.com\/[^\s]+/i)?.[0];
+  const repoUrl = (remoteRes.ok && remoteRes.stdout) ? remoteRes.stdout.replace(/\.git$/i, '') : (stdoutUrl ?? `https://github.com/${repoName}`);
+
+  const imported = await importCustomRepository({
+    source: 'local',
+    pathOrUrl: localPath,
+    branch: 'main',
+    mode: 'in-place',
+    displayName: repoName,
+    designWritePolicy: 'free',
+    ...(scaffold === 'web-starter' ? { devCommand: 'node server.mjs', verifyCommand: 'node --check server.mjs' } : {}),
+  });
+  if (!imported.ok) {
+    return { ok: false, error: `GitHub repo created at ${repoUrl}, but failed to import into Onlook: ${imported.error}` };
+  }
+
+  if (request.openInStudio !== false) {
+    tabHost()?.revealWorkspace(imported.workspace.workspacePath);
+  }
+
+  return {
+    ok: true,
+    repoName,
+    repoUrl,
+    localPath,
+    branch: 'main',
+    workspace: imported.workspace,
+    profile: imported.profile,
   };
 }

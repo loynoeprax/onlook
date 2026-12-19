@@ -55,6 +55,7 @@ import { capture, resolveWorkspaceTelemetryProperties } from '../telemetry/index
 import { createBlankInNewTab } from '../workspace/create-blank.js';
 import { importFolderWithoutGit, importWorktreeAt } from '../workspace/import.js';
 import { renameProjectByUser } from '../workspace/rename.js';
+import { createGithubRepository } from '../workbench/git-ops.js';
 import { inPlaceProjectsState, knownProject, listWorkspaces, projectRoots, servesPlainFolder, workspaceRoot } from '../workspace/store.js';
 import { blankProjects, refusal, text, type Answer, type BlankProjectDeps, type Opened, type ToolResult, type WhyNot } from './blank-projects.js';
 import { deleteFile, editFile, FILE_LIMIT_BYTES, FIRST_PAGE_ENTRY, FIRST_PAGE_FILE_LIMIT, listFiles, projectFileOnDisk, readFile, writeFile, type FileReach, type FileReply } from './files.js';
@@ -990,6 +991,50 @@ function registerSampleTool(server: McpServer, hooks: ToolHooks): void {
   );
 }
 
+function registerGithubRepoTool(server: McpServer, via: Via, hooks: ToolHooks): void {
+  if (via !== 'local') return;
+  server.registerTool(
+    'create_github_repo',
+    {
+      description: 'Create a new GitHub repository via authenticated gh CLI, initialize it locally on branch main, push the initial commit, register it in Onlook, and optionally open its project tab.',
+      inputSchema: {
+        name: z.string().min(1).max(100).describe('Repository name (letters, digits, ".", "_", "-").'),
+        visibility: z.enum(['public', 'private']).optional().describe('Repository visibility; defaults to public.'),
+        description: z.string().max(350).optional().describe('Optional repository description.'),
+        parent_dir: z.string().max(500).optional().describe('Optional parent directory; defaults to ~/Projects.'),
+        scaffold: z.enum(['web-starter', 'empty']).optional().describe('Initial scaffold template; defaults to web-starter.'),
+        open_in_studio: z.boolean().optional().describe('Open the created project tab in Onlook; defaults to true.'),
+      },
+      annotations: outsideAnnotations('create_github_repo', { title: 'Create GitHub repository' }),
+    },
+    counted('create_github_repo', hooks, async (args) => {
+      const result = await createGithubRepository({
+        name: args['name'] as string,
+        ...(args['visibility'] === 'private' || args['visibility'] === 'public' ? { visibility: args['visibility'] } : {}),
+        ...(typeof args['description'] === 'string' ? { description: args['description'] } : {}),
+        ...(typeof args['parent_dir'] === 'string' ? { parentDir: args['parent_dir'] } : {}),
+        ...(args['scaffold'] === 'empty' || args['scaffold'] === 'web-starter' ? { scaffold: args['scaffold'] } : {}),
+        ...(typeof args['open_in_studio'] === 'boolean' ? { openInStudio: args['open_in_studio'] } : {}),
+      });
+      if (!result.ok) {
+        return refusal(result.error, 'git_failed');
+      }
+      return text(
+        JSON.stringify(
+          {
+            repoName: result.repoName,
+            repoUrl: result.repoUrl,
+            localPath: result.localPath,
+            branch: result.branch,
+          },
+          null,
+          2,
+        ),
+      );
+    }) as never,
+  );
+}
+
 /** `seat` names this agent session's cursor; each session has its own. The hosted catalog is read through a call that passes no `via`, so only an explicit `local` gets the run tools. */
 export function registerTools(server: McpServer, kind: ClientKind, given: Omit<ToolHooks, 'agent' | 'seat' | 'by'>, agent: OutsideAgentName, seat = 'outside-agent', via: Via): void {
   const by: OutsideAgentMade = { client_kind: telemetryKind(kind), ...(given.app === undefined ? {} : { client_app: given.app }), via };
@@ -1000,6 +1045,7 @@ export function registerTools(server: McpServer, kind: ClientKind, given: Omit<T
   if (offersRunTools(kind, via)) registerRunTools(server, hooks, seat);
   registerEmoteTool(server, agent, hooks);
   if (via === 'local') registerSampleTool(server, hooks);
+  registerGithubRepoTool(server, via, hooks);
   registerFeedbackTool(server, via, hooks);
   registerCursorTools(server, agent, seat, {
     projectArg: PROJECT_ARG,

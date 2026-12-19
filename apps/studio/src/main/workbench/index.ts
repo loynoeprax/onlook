@@ -1,8 +1,11 @@
-import { IPC_INVOKE } from '@studio/events';
+import { app } from 'electron';
+import { IPC_EMIT, IPC_INVOKE } from '@studio/events';
 import { handle } from '../ipc/bridge.js';
+import { broadcastToRenderers } from '../tabs/broadcast.js';
 import {
   analyzeWorkspaceDiff,
   commitWorkspaceChanges,
+  createGithubRepository,
   createTurnCheckpoint,
   importCustomRepository,
   inspectRepository,
@@ -14,6 +17,7 @@ import {
   getLivingSpec,
   saveLivingSpec,
 } from './spec-store.js';
+import { setSpecChangeListener, stopAllSpecWatchers } from './spec-watcher.js';
 import {
   getWorkbenchProfile,
   listCheckpoints,
@@ -21,6 +25,13 @@ import {
 } from './store.js';
 
 export function registerWorkbenchHandlers(): void {
+  setSpecChangeListener((event) => {
+    broadcastToRenderers(IPC_EMIT.workbenchSpecChanged, event);
+  });
+  app.once('will-quit', () => {
+    stopAllSpecWatchers();
+  });
+
   handle(IPC_INVOKE.workbenchGetProfile, (_event, request) =>
     getWorkbenchProfile(request.workspacePath),
   );
@@ -59,5 +70,8 @@ export function registerWorkbenchHandlers(): void {
   );
   handle(IPC_INVOKE.workbenchSaveSpec, (_event, request) =>
     saveLivingSpec(request.workspacePath, request.spec),
+  );
+  handle(IPC_INVOKE.workbenchCreateGithubRepo, (_event, request) =>
+    createGithubRepository(request),
   );
 }

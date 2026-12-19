@@ -1,6 +1,6 @@
 import { Tooltip } from '@astryxdesign/core/Tooltip';
-import { useEffect, useState } from 'react';
-import type { AcceptanceCriterion, WorkbenchStage } from '@studio/events';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import type { AcceptanceCriterion, LivingSpec, WorkbenchStage } from '@studio/events';
 import {
   GlyphLoadingCircle,
   GlyphPlay,
@@ -18,6 +18,13 @@ import { useCodeStore } from '../code/store.js';
 import { LivingSpecStudio } from './LivingSpecStudio.js';
 import { BuildProductionCockpit } from './BuildProductionCockpit.js';
 import { BuildBlueprintStudio } from './BuildBlueprintStudio.js';
+import {
+  applyVerificationStatusUpdate,
+  deriveSpecCriteria,
+  mergeVerificationChecklist,
+  withBlueprintDefaults,
+  type MergedVerificationItem,
+} from './specCriteria.js';
 import { RailActivityGlyph, RailBlueprintGlyph } from './RailGlyphs.js';
 import { useProductionStore } from './productionStore.js';
 import { useCanvasStore } from '../canvas/store.js';
@@ -370,12 +377,87 @@ function TestStageView(): React.JSX.Element {
   const refreshDiff = useWorkbenchStore((s) => s.refreshDiff);
   const setStage = useWorkbenchStore((s) => s.setStage);
 
-  const criteria = profile?.acceptanceCriteria ?? [];
+  const activeTask = profile?.tasks?.find((item) => item.id === profile.activeTaskId) ?? profile?.tasks?.[0];
+  const workspacePath = profile?.workspacePath ?? '';
+  const taskId = activeTask?.id ?? 'main-task';
+  const taskTitle = activeTask?.title ?? 'Main Task';
+
+  const savedCriteria = profile?.acceptanceCriteria ?? [];
+  const [spec, setSpec] = useState<LivingSpec | null>(null);
+  const [sourceFilter, setSourceFilter] = useState<'all' | 'requirements' | 'blueprint' | 'failed'>('all');
   const [verifyDraft, setVerifyDraft] = useState(profile?.verifyCommand ?? '');
+
+  const loadSpec = useCallback(async () => {
+    if (!workspacePath) {
+      setSpec(null);
+      return;
+    }
+    try {
+      const loaded = await studio().workbenchGetSpec({
+        workspacePath,
+        taskId,
+        taskTitle,
+        createIfMissing: false,
+        ...(profile?.requirementSummary ? { summaryHint: profile.requirementSummary } : {}),
+      });
+      setSpec(withBlueprintDefaults(loaded));
+    } catch {
+      // Non-fatal; keep existing checklist visible.
+    }
+  }, [workspacePath, taskId, taskTitle, profile?.requirementSummary]);
+
+  useEffect(() => {
+    void loadSpec();
+  }, [loadSpec]);
+
+  useEffect(() => {
+    if (!workspacePath) return;
+    const offCode = studio().onCodeWritten(() => {
+      void loadSpec();
+    });
+    const offSpec = studio().onSpecChanged((ev) => {
+      if (ev.workspacePath === workspacePath && (!ev.taskId || ev.taskId === taskId)) {
+        void loadSpec();
+      }
+    });
+    return () => {
+      offCode();
+      offSpec();
+    };
+  }, [workspacePath, taskId, loadSpec]);
 
   useEffect(() => {
     setVerifyDraft(profile?.verifyCommand ?? '');
   }, [profile?.workspacePath, profile?.verifyCommand]);
+
+  const checklist = useMemo(
+    () => mergeVerificationChecklist(spec ? deriveSpecCriteria(spec) : [], savedCriteria),
+    [spec, savedCriteria],
+  );
+  const passedCount = checklist.filter((item) => item.status === 'passed').length;
+  const failedItems = checklist.filter((item) => item.status === 'failed');
+  const reqCount = checklist.filter((item) => item.source === 'requirements').length;
+  const bpCount = checklist.filter((item) => item.source === 'blueprint').length;
+  const visibleChecklist = useMemo(() => {
+    if (sourceFilter === 'requirements') return checklist.filter((item) => item.source === 'requirements');
+    if (sourceFilter === 'blueprint') return checklist.filter((item) => item.source === 'blueprint');
+    if (sourceFilter === 'failed') return checklist.filter((item) => item.status === 'failed');
+    return checklist;
+  }, [checklist, sourceFilter]);
+
+  const handleStatusChange = (item: MergedVerificationItem, nextStatus: AcceptanceCriterion['status']): void => {
+    void saveProfile({
+      acceptanceCriteria: applyVerificationStatusUpdate(savedCriteria, item, nextStatus),
+    });
+  };
+
+  const handleSendFailedCriteriaToAi = (): void => {
+    if (failedItems.length === 0) return;
+    const lines = failedItems.map((item) => `- [${item.source.toUpperCase()} · ${item.category}] ${item.text}`);
+    void submitChatPrompt({
+      text: `The following locked verification criteria failed during Test sign-off. Fix the implementation while preserving all other invariants:\n\n${lines.join('\n')}`,
+    });
+  };
 
   const handleSendFailureToAi = (): void => {
     if (!verifyResult || verifyResult.ok) return;
@@ -493,42 +575,110 @@ function TestStageView(): React.JSX.Element {
         </div>
 
         <div className="wb-card">
-          <div style={{ fontWeight: 600 }}>Acceptance Criteria ({criteria.length})</div>
-          {criteria.length === 0 ? (
-            <div style={{ color: 'var(--color-text-secondary)' }}>Add acceptance criteria in the Requirements stage to track pass/fail sign-off here.</div>
-          ) : (
-            criteria.map((item) => (
-              <div
-                key={item.id}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: 8,
-                  padding: '7px 10px',
-                  borderRadius: 7,
-                  border: '1px solid var(--color-border, #e4e4e7)',
-                }}
-              >
-                <span>{item.text}</span>
-                <select
-                  className="wb-select"
-                  style={{ width: 108, height: 28 }}
-                  value={item.status}
-                  onChange={(e) =>
-                    void saveProfile({
-                      acceptanceCriteria: criteria.map((c) =>
-                        c.id === item.id ? { ...c, status: e.target.value as AcceptanceCriterion['status'] } : c,
-                      ),
-                    })
-                  }
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <span style={{ fontWeight: 600 }}>Verification Checklist</span>
+              <span className={failedItems.length > 0 ? 'wb-badge wb-badge-danger' : passedCount === checklist.length && checklist.length > 0 ? 'wb-badge wb-badge-ok' : 'wb-badge wb-badge-neutral'}>
+                {passedCount} / {checklist.length} passed
+              </span>
+              {failedItems.length > 0 && (
+                <span className="wb-badge wb-badge-danger">{failedItems.length} failed</span>
+              )}
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <div className="wb-verify-filter-bar" role="tablist" aria-label="Filter verification items">
+                <button
+                  type="button"
+                  role="tab"
+                  className="wb-verify-filter-btn"
+                  aria-selected={sourceFilter === 'all'}
+                  data-active={sourceFilter === 'all' ? 'true' : undefined}
+                  onClick={() => setSourceFilter('all')}
                 >
-                  <option value="pending">Pending</option>
-                  <option value="passed">Passed</option>
-                  <option value="failed">Failed</option>
-                </select>
+                  All ({checklist.length})
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  className="wb-verify-filter-btn"
+                  aria-selected={sourceFilter === 'requirements'}
+                  data-active={sourceFilter === 'requirements' ? 'true' : undefined}
+                  onClick={() => setSourceFilter('requirements')}
+                >
+                  Req ({reqCount})
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  className="wb-verify-filter-btn"
+                  aria-selected={sourceFilter === 'blueprint'}
+                  data-active={sourceFilter === 'blueprint' ? 'true' : undefined}
+                  onClick={() => setSourceFilter('blueprint')}
+                >
+                  Blueprint ({bpCount})
+                </button>
+                {failedItems.length > 0 && (
+                  <button
+                    type="button"
+                    role="tab"
+                    className="wb-verify-filter-btn"
+                    aria-selected={sourceFilter === 'failed'}
+                    data-active={sourceFilter === 'failed' ? 'true' : undefined}
+                    onClick={() => setSourceFilter('failed')}
+                  >
+                    Failed ({failedItems.length})
+                  </button>
+                )}
               </div>
-            ))
+              {failedItems.length > 0 && (
+                <button type="button" className="wb-btn-primary" style={{ height: 28 }} onClick={handleSendFailedCriteriaToAi}>
+                  Send Failed to AI
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div style={{ fontSize: 11.5, color: 'var(--color-text-secondary)' }}>
+            Synced live from locked invariants in Requirements and Build Blueprint. Sign-off status is saved in Onlook without modifying repository files.
+          </div>
+
+          {visibleChecklist.length === 0 ? (
+            <div style={{ color: 'var(--color-text-secondary)', padding: '6px 0' }}>
+              {checklist.length === 0
+                ? 'Lock invariants in Requirements or Build Blueprint to populate verification criteria automatically.'
+                : 'No verification items match the active filter.'}
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              {visibleChecklist.map((item) => (
+                <div key={item.id} className="wb-verify-row" data-status={item.status}>
+                  <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8, minWidth: 0, flex: '1 1 auto' }}>
+                    <span className="wb-verify-meta">
+                      <span className="wb-verify-source" data-source={item.source}>
+                        {item.source === 'requirements' ? 'Req' : item.source === 'blueprint' ? 'Blueprint' : 'Manual'}
+                      </span>
+                      <span className="wb-badge wb-badge-neutral" style={{ fontSize: 10, padding: '1px 5px' }}>
+                        {item.category}
+                      </span>
+                    </span>
+                    <span style={{ lineHeight: 1.45, color: 'var(--color-text-primary)', wordBreak: 'break-word' }}>
+                      {item.text}
+                    </span>
+                  </div>
+                  <select
+                    className="wb-select"
+                    aria-label={`Verification status for ${item.category}`}
+                    style={{ width: 104, height: 28, flexShrink: 0 }}
+                    value={item.status}
+                    onChange={(e) => handleStatusChange(item, e.target.value as AcceptanceCriterion['status'])}
+                  >
+                    <option value="pending">Pending</option>
+                    <option value="passed">Passed</option>
+                    <option value="failed">Failed</option>
+                  </select>
+                </div>
+              ))}
+            </div>
           )}
         </div>
       </div>

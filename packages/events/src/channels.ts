@@ -136,12 +136,15 @@ import type {
   CheckpointCreateResult,
   CheckpointRevertRequest,
   CheckpointRevertResult,
+  CreateGithubRepoRequest,
+  CreateGithubRepoResult,
   DiffGuardReport,
   ProjectWorkbenchProfile,
   RepoImportCustomRequest,
   RepoImportCustomResult,
   RepoInspectResult,
   LivingSpec,
+  SpecChangedEvent,
   SpecLoadRequest,
   SpecSaveRequest,
   TurnCheckpoint,
@@ -389,6 +392,7 @@ export const CHANNELS = {
     workbenchCommit: { name: 'workbench:commit', from: TAB, request: one<WorkbenchCommitRequest>(), response: of<WorkbenchCommitResult>(), tab: 'workbenchCommit' },
     workbenchGetSpec: { name: 'workbench:getSpec', from: TAB, request: one<SpecLoadRequest>(), response: of<LivingSpec>(), tab: 'workbenchGetSpec' },
     workbenchSaveSpec: { name: 'workbench:saveSpec', from: TAB, request: one<SpecSaveRequest>(), response: of<LivingSpec>(), tab: 'workbenchSaveSpec' },
+    workbenchCreateGithubRepo: { name: 'workbench:createGithubRepo', from: TAB, request: one<CreateGithubRepoRequest>(), response: of<CreateGithubRepoResult>(), tab: 'workbenchCreateGithubRepo' },
   },
   send: {
     previewAction: { name: 'preview:action', from: PREVIEW, request: one<PreviewAction>(), preview: 'act' },
@@ -540,5 +544,6 @@ export const CHANNELS = {
     /** Another Tab moved a panel; widths are one setting across Projects (ONL-2593). */
     panelsChanged: { name: 'panels:changed', payload: of<PanelsState>(), tab: 'onPanelsChanged' },
     taskManagerSnapshot: { name: 'taskManager:snapshot', payload: of<TaskManagerSnapshot>(), taskManager: 'onSnapshot' },
+    workbenchSpecChanged: { name: 'workbench:specChanged', payload: of<SpecChangedEvent>(), tab: 'onSpecChanged' },
   },
 } as const satisfies ChannelTable;

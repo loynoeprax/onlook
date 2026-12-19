@@ -8,7 +8,7 @@ import { refreshProjects } from '../projects/store.js';
 import { useWorkbenchStore } from './store.js';
 import './workbench.css';
 
-type ImportSourceTab = 'local' | 'git-url' | 'blank';
+type ImportSourceTab = 'local' | 'git-url' | 'new-github' | 'blank';
 
 export function RepoImportModal({
   onImported,
@@ -32,6 +32,10 @@ export function RepoImportModal({
   const [verifyCommand, setVerifyCommand] = useState('pnpm tsc --noEmit');
   const [designSpecPath, setDesignSpecPath] = useState('/home/desktop/platform/.stitch/DESIGN.md');
   const [policy, setPolicy] = useState<DesignWritePolicy>('sandbox');
+  const [newRepoName, setNewRepoName] = useState('');
+  const [newRepoVisibility, setNewRepoVisibility] = useState<'public' | 'private'>('public');
+  const [newRepoDescription, setNewRepoDescription] = useState('');
+  const [newRepoScaffold, setNewRepoScaffold] = useState<'web-starter' | 'empty'>('web-starter');
   const [importing, setImporting] = useState(false);
 
   const handleInspect = async (target?: string): Promise<void> => {
@@ -79,6 +83,41 @@ export function RepoImportModal({
           if (opened.kind === 'ready') onImported?.(opened.workspace);
         });
       });
+      return;
+    }
+
+    if (tab === 'new-github') {
+      const trimmedName = newRepoName.trim();
+      if (!trimmedName) {
+        setInspectError('Please enter a repository name.');
+        return;
+      }
+      setImporting(true);
+      setInspectError(null);
+      try {
+        const res = await studio().workbenchCreateGithubRepo({
+          name: trimmedName,
+          visibility: newRepoVisibility,
+          ...(newRepoDescription.trim() ? { description: newRepoDescription.trim() } : {}),
+          ...(cloneDir.trim() ? { parentDir: cloneDir.trim() } : {}),
+          scaffold: newRepoScaffold,
+          openInStudio: true,
+        });
+        if (!res.ok) {
+          setInspectError(res.error);
+          return;
+        }
+        setNewRepoName('');
+        setNewRepoDescription('');
+        await refreshProjects();
+        closeImportModal();
+        const opened = await openCreated(res.workspace);
+        if (opened.kind === 'ready') onImported?.(opened.workspace);
+      } catch (error) {
+        setInspectError(error instanceof Error ? error.message : 'Failed to create GitHub repository');
+      } finally {
+        setImporting(false);
+      }
       return;
     }
 
@@ -157,6 +196,7 @@ export function RepoImportModal({
             [
               ['local', 'Local Repository'],
               ['git-url', 'GitHub / Git Remote'],
+              ['new-github', 'New GitHub Repo'],
               ['blank', 'Blank Interactive Demo'],
             ] as const
           ).map(([key, label]) => (
@@ -192,6 +232,69 @@ export function RepoImportModal({
                 Initialize a standalone React + Vite sandbox with a live dev server on the Onlook canvas without touching any existing repository.
               </div>
             </div>
+          ) : tab === 'new-github' ? (
+            <>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 160px', gap: 12 }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                  <label style={{ fontWeight: 600 }}>Repository Name</label>
+                  <input
+                    className="wb-input wb-mono"
+                    value={newRepoName}
+                    onChange={(e) => setNewRepoName(e.target.value)}
+                    placeholder="e.g. my-new-app"
+                  />
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                  <label style={{ fontWeight: 600 }}>Visibility</label>
+                  <select
+                    className="wb-select"
+                    value={newRepoVisibility}
+                    onChange={(e) => setNewRepoVisibility(e.target.value as 'public' | 'private')}
+                  >
+                    <option value="public">Public</option>
+                    <option value="private">Private</option>
+                  </select>
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                <label style={{ fontWeight: 600 }}>Description (optional)</label>
+                <input
+                  className="wb-input"
+                  value={newRepoDescription}
+                  onChange={(e) => setNewRepoDescription(e.target.value)}
+                  placeholder="Short summary of the repository"
+                />
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                  <label style={{ fontWeight: 600 }}>Local Parent Directory</label>
+                  <input
+                    className="wb-input wb-mono"
+                    value={cloneDir}
+                    onChange={(e) => setCloneDir(e.target.value)}
+                  />
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                  <label style={{ fontWeight: 600 }}>Starter Template</label>
+                  <select
+                    className="wb-select"
+                    value={newRepoScaffold}
+                    onChange={(e) => setNewRepoScaffold(e.target.value as 'web-starter' | 'empty')}
+                  >
+                    <option value="web-starter">Interactive Web Starter (runnable locally)</option>
+                    <option value="empty">Empty Repository (README + .gitignore)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="wb-card" style={{ padding: '10px 12px' }}>
+                <div style={{ fontSize: 11.5, color: 'var(--color-text-secondary)', lineHeight: 1.5 }}>
+                  Creates the remote repository via your authenticated <span className="wb-mono">gh</span> CLI, initializes branch <span className="wb-mono">main</span>, pushes the initial commit, and opens it directly in Onlook. You can also type <span className="wb-mono">/new-repo name</span> in Project Chat.
+                </div>
+              </div>
+            </>
           ) : (
             <>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -339,7 +442,13 @@ export function RepoImportModal({
               disabled={importing}
               onClick={() => void handleConfirmImport()}
             >
-              {importing ? 'Importing…' : tab === 'blank' ? 'Create Blank Demo' : 'Import & Open'}
+              {importing
+                ? tab === 'new-github' ? 'Creating…' : 'Importing…'
+                : tab === 'blank'
+                  ? 'Create Blank Demo'
+                  : tab === 'new-github'
+                    ? 'Create & Open'
+                    : 'Import & Open'}
             </button>
           </div>
         </div>

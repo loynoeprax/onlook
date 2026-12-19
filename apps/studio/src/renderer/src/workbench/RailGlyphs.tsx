@@ -142,3 +142,14 @@ export function RailCrossAppGlyph({ size = 15 }: RailGlyphProps): React.JSX.Elem
     </svg>
   );
 }
+
+export function RailRepoPlusGlyph({ size = 15 }: RailGlyphProps): React.JSX.Element {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M12.5 19.5H6.5a2.25 2.25 0 0 1-2.25-2.25V6.75A2.25 2.25 0 0 1 6.5 4.5h11a2.25 2.25 0 0 1 2.25 2.25v5.5" />
+      <path d="M4.25 9.25h15.5" />
+      <path d="M17.5 14.5v5.5" />
+      <path d="M14.75 17.25h5.5" />
+    </svg>
+  );
+}

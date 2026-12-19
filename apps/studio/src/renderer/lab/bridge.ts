@@ -451,6 +451,7 @@ const answers: Omit<StudioBridge, Inert> & Partial<Pick<StudioBridge, Inert>> = 
     updatedAt: new Date().toISOString(),
   }),
   workbenchSaveSpec: async ({ spec }) => spec,
+  workbenchCreateGithubRepo: async () => ({ ok: false, error: 'lab mode' }),
 };
 
 window.studio = { ...inertMethods(), ...answers };

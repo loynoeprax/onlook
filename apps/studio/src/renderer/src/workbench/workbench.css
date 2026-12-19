@@ -3540,3 +3540,99 @@ html:not([data-theme='light']) .wb-spec-item[data-revised='true'] {
   gap: 8px;
   box-shadow: 0 10px 28px rgba(24, 24, 27, 0.22);
 }
+
+/* Verification Checklist synced from LivingSpec & Build Blueprint */
+.wb-verify-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--color-border, #e4e4e7);
+  background: var(--studio-ground, #ffffff);
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.wb-verify-row[data-status='passed'] {
+  border-color: rgba(4, 120, 87, 0.25);
+  background: rgba(236, 253, 245, 0.45);
+}
+
+.wb-verify-row[data-status='failed'] {
+  border-color: rgba(190, 18, 60, 0.3);
+  background: rgba(255, 241, 242, 0.55);
+}
+
+html:not([data-theme='light']) .wb-verify-row[data-status='passed'] {
+  background: rgba(6, 95, 70, 0.16);
+}
+
+html:not([data-theme='light']) .wb-verify-row[data-status='failed'] {
+  background: rgba(159, 18, 57, 0.18);
+}
+
+.wb-verify-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.wb-verify-source {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 4px;
+  letter-spacing: 0.02em;
+  background: #f4f4f5;
+  color: #52525b;
+}
+
+.wb-verify-source[data-source='requirements'] {
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
+.wb-verify-source[data-source='blueprint'] {
+  background: #f4f4f5;
+  color: #18181b;
+}
+
+html:not([data-theme='light']) .wb-verify-source[data-source='requirements'] {
+  background: rgba(59, 130, 246, 0.2);
+  color: #93c5fd;
+}
+
+html:not([data-theme='light']) .wb-verify-source[data-source='blueprint'] {
+  background: rgba(255, 255, 255, 0.1);
+  color: #e4e4e7;
+}
+
+.wb-verify-filter-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--studio-ground, #f4f4f5);
+  border: 1px solid var(--color-border, #e4e4e7);
+}
+
+.wb-verify-filter-btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: 11px;
+  font-weight: 550;
+  padding: 3px 8px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.wb-verify-filter-btn[data-active='true'] {
+  background: var(--color-background-surface, #ffffff);
+  color: var(--color-text-primary, #18181b);
+  box-shadow: 0 1px 2px rgba(24, 24, 27, 0.06);
+}

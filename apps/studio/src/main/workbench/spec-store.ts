@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFile
 import { join } from 'node:path';
 import { z } from 'zod';
 import type { LivingSpec, SpecDocBlock, SpecFacetId, SpecLoadRequest } from '@studio/events';
+import { emitSpecChanged, ensureSpecWatcher } from './spec-watcher.js';
 
 const facetSchema = z.enum(['brief', 'copy', 'arch', 'data', 'sec', 'crossapp']);
 
@@ -677,6 +678,7 @@ function buildStarterSpec(req: SpecLoadRequest): LivingSpec {
 }
 
 export function getLivingSpec(req: SpecLoadRequest): LivingSpec {
+  ensureSpecWatcher(req.workspacePath);
   const dir = specDirFor(req.workspacePath, req.taskId);
   const specFile = join(dir, 'spec.json');
   if (existsSync(specFile)) {
@@ -691,6 +693,9 @@ export function getLivingSpec(req: SpecLoadRequest): LivingSpec {
     }
   }
   const seeded = buildStarterSpec(req);
+  if (req.createIfMissing === false) {
+    return seeded;
+  }
   return saveLivingSpec(req.workspacePath, seeded);
 }
 
@@ -701,5 +706,11 @@ export function saveLivingSpec(workspacePath: string, spec: LivingSpec): LivingS
   mkdirSync(dir, { recursive: true });
   writeAtomic(join(dir, 'spec.json'), JSON.stringify(next, null, 2));
   exportMarkdownSlices(dir, next);
+  ensureSpecWatcher(workspacePath);
+  emitSpecChanged({
+    workspacePath,
+    taskId: next.taskId,
+    updatedAt: next.updatedAt,
+  });
   return next;
 }

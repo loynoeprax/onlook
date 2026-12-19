@@ -194,10 +194,19 @@ export function LivingSpecStudio(): React.JSX.Element {
 
   useEffect(() => {
     if (!workspacePath) return;
-    return studio().onCodeWritten(() => {
+    const offCode = studio().onCodeWritten(() => {
       void loadSpec();
     });
-  }, [workspacePath, loadSpec]);
+    const offSpec = studio().onSpecChanged((ev) => {
+      if (ev.workspacePath === workspacePath && (!ev.taskId || ev.taskId === taskId)) {
+        void loadSpec();
+      }
+    });
+    return () => {
+      offCode();
+      offSpec();
+    };
+  }, [workspacePath, taskId, loadSpec]);
 
   useEffect(() => {
     if (!markup) return;
