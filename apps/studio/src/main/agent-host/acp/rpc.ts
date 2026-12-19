@@ -1,5 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { userEnvSync } from '../../env/shell-env.js';
+import { isWindows } from '../../env/platform.js';
+import { mergeEnv, userEnvSync } from '../../env/shell-env.js';
+import { terminateWindowsTree, windowsLaunch } from '../../env/windows.js';
 
 /**
  * ACP is newline-delimited JSON-RPC 2.0 over stdio: every frame carries `jsonrpc`.
@@ -60,10 +62,14 @@ export class StdioRpc {
     private readonly handlers: RpcHandlers = {},
   ) {
     this.deadlineMs = options.deadlineMs ?? 30_000;
-    this.child = spawn(command, [...args], {
+    const env = mergeEnv(options.env ?? userEnvSync() ?? process.env);
+    const launch = windowsLaunch(command, [...args], env);
+    this.child = spawn(launch.bin, launch.args, {
       ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
-      env: options.env ?? userEnvSync() ?? process.env,
+      env,
       stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
+      ...(launch.windowsVerbatimArguments === undefined ? {} : { windowsVerbatimArguments: launch.windowsVerbatimArguments }),
     });
 
     this.child.stdout?.setEncoding('utf8');
@@ -119,6 +125,12 @@ export class StdioRpc {
     }
     this.pending.clear();
     this.child.stdin?.end();
+    if (isWindows()) {
+      if (this.child.pid !== undefined) {
+        void terminateWindowsTree(this.child.pid).catch(() => undefined);
+      }
+      return;
+    }
     this.child.kill('SIGTERM');
     const kill = setTimeout(() => this.child.kill('SIGKILL'), 2_000);
     kill.unref();

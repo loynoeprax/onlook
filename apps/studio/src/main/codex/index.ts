@@ -23,7 +23,9 @@ import { detectedCodexRoot } from './locate.js';
 import { CODEX_VERSION, codexCacheRoot, codexInstallRoot } from './paths.js';
 import { validateCodex, type ValidationFailure } from './validate.js';
 import { log } from '../log/index.js';
-import { hostPlatform } from '../env/platform.js';
+import { hostPlatform, isWindows } from '../env/platform.js';
+import { userEnv } from '../env/shell-env.js';
+import { withCurrentWindowsPath } from '../env/windows-path.js';
 import { devSwitches } from '../env/dev-switches.js';
 
 const logger = log('codex');
@@ -135,7 +137,9 @@ class CodexHost {
     if (this.login !== undefined) return;
     if (this.readyStillHolds()) return;
 
-    const root = detectedCodexRoot();
+    const base = await userEnv();
+    const env = isWindows() ? await withCurrentWindowsPath(base) : base;
+    const root = detectedCodexRoot(env);
     const resolved = resolveCodex(root);
     if (resolved !== null && checkHealth(resolved, root).ok) {
       this.model.grantConsent();
@@ -329,7 +333,9 @@ class CodexHost {
     try {
       if (this.acquisition !== undefined) await this.acquisition.promise;
       if (!this.model.ownsLogin(owner.login)) return;
-      const root = detectedCodexRoot();
+      const base = await userEnv();
+      const env = isWindows() ? await withCurrentWindowsPath(base) : base;
+      const root = detectedCodexRoot(env);
       const handle = await (this.options.startLogin ?? startChatGptLogin)({ root });
       void handle.completed.catch(() => undefined);
       if (!this.model.ownsLogin(owner.login)) {

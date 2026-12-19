@@ -8,7 +8,7 @@ import { checkHealth, resolveCodex } from '../agent-host/appserver/resolve.js';
 import { appServerToolSpecs, inertToolSinks } from '../agent-host/appserver/tools.js';
 import { AppServerTransport, AppServerTransportError, type TransportFailure } from '../agent-host/appserver/transport.js';
 import { userEnv } from '../env/shell-env.js';
-import { CODEX_VERSION, codexPlatformTag } from './paths.js';
+import { CODEX_VERSION, codexInstallRoot, codexPlatformTag } from './paths.js';
 
 /** `validating` offers the user no button; an unbounded request is a spinner only force-quit ends. */
 const REQUEST_TIMEOUT_MS = 30_000;
@@ -164,7 +164,7 @@ export async function validateCodex(options: ValidateOptions): Promise<Validatio
         message: `could not read a codex version from the handshake (userAgent: ${userAgent})`,
       };
     }
-    const floor = codexPlatformTag() === undefined ? '0.177.0' : CODEX_VERSION;
+    const floor = codexPlatformTag() === undefined || options.root !== codexInstallRoot() ? '0.177.0' : CODEX_VERSION;
     if (!meetsCodexFloor(version, floor)) {
       return {
         outcome: 'outdated',

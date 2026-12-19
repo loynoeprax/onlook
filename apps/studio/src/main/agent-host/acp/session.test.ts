@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { agyCandidates, resolveAgyBin } from './index.js';
 import { agyModeFor, effortLevelsFromAcp, parseAcpModels, type AcpSessionNewResult } from './session.js';
 
 const SAMPLE_SESSION_NEW: AcpSessionNewResult = {
@@ -54,5 +55,32 @@ describe('Antigravity ACP helpers', () => {
       },
     });
     expect(fallback).toEqual([{ value: 'gemini-4-hydrogen-high', displayName: 'Gemini Hydrogen (High)' }]);
+  });
+
+  it('discovers Antigravity CLI off-PATH on Windows and macOS', () => {
+    const winEnv = { LOCALAPPDATA: 'C:\\Users\\dev\\AppData\\Local', APPDATA: 'C:\\Users\\dev\\AppData\\Roaming' };
+    const winCandidates = agyCandidates('win32', 'C:\\Users\\dev', winEnv);
+    expect(winCandidates).toContain('C:\\Users\\dev\\AppData\\Local\\agy\\bin\\agy.exe');
+    expect(winCandidates).toContain('C:\\Users\\dev\\AppData\\Roaming\\npm\\agy.cmd');
+    expect(resolveAgyBin({
+      platform: 'win32',
+      home: 'C:\\Users\\dev',
+      env: winEnv,
+      override: undefined,
+      findOnPath: () => undefined,
+      exists: (path) => path === 'C:\\Users\\dev\\AppData\\Roaming\\npm\\agy.cmd',
+    })).toBe('C:\\Users\\dev\\AppData\\Roaming\\npm\\agy.cmd');
+
+    const macCandidates = agyCandidates('darwin', '/Users/dev', {});
+    expect(macCandidates).toContain('/opt/homebrew/bin/agy');
+    expect(macCandidates).toContain('/Applications/Antigravity.app/Contents/Resources/app/bin/agy');
+    expect(resolveAgyBin({
+      platform: 'darwin',
+      home: '/Users/dev',
+      env: {},
+      override: undefined,
+      findOnPath: () => undefined,
+      exists: (path) => path === '/Applications/Antigravity.app/Contents/Resources/app/bin/agy',
+    })).toBe('/Applications/Antigravity.app/Contents/Resources/app/bin/agy');
   });
 });
