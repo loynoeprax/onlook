@@ -365,10 +365,12 @@ function PreviewStageView(): React.JSX.Element {
                   {previewUrl}
                 </span>
               </div>
-              <iframe
+              <webview
+                key={`desktop-${previewUrl}`}
                 src={previewUrl}
-                title="Desktop Preview"
+                partition="persist:studio-frames"
                 style={{
+                  display: 'inline-flex',
                   width: '100%',
                   height: 540,
                   border: '1px solid var(--color-border, #e4e4e7)',
@@ -383,10 +385,12 @@ function PreviewStageView(): React.JSX.Element {
                 <span style={{ fontWeight: 600 }}>Mobile Viewport (390×844)</span>
                 <span className="wb-badge wb-badge-info">390px</span>
               </div>
-              <iframe
+              <webview
+                key={`mobile-${previewUrl}`}
                 src={previewUrl}
-                title="Mobile Preview"
+                partition="persist:studio-frames"
                 style={{
+                  display: 'inline-flex',
                   width: 390,
                   height: 540,
                   border: '1px solid var(--color-border, #e4e4e7)',
