@@ -1,22 +1,21 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { VStack } from '@astryxdesign/core/Layout';
+import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { ResizeHandle, useResizable } from '@astryxdesign/core/Resizable';
 import { Text } from '@astryxdesign/core/Text';
-import { Tooltip } from '@astryxdesign/core/Tooltip';
 
 import { isRailHidden, useCanvasStore } from '../canvas/store.js';
 import { SidebarFoot } from './SidebarFoot.js';
-import { isBlankWorkspace, useWorkspaceStore } from '../workspace/store.js';
-import { useProjectBranchName, useProjectName, useProjectTitle } from '../projects/useProjectName.js';
+import { useWorkspaceStore } from '../workspace/store.js';
+import { useProjectName, useProjectTitle } from '../projects/useProjectName.js';
 import { RenameField as NameField } from '../RenameField.js';
 import { ignoreRefusal } from '../refusal.js';
 import { t } from '@studio/i18n';
-import { BranchIcon } from '../icons/glyphs.js';
 import { DesignsList } from './DesignsList.jsx';
 import { PagesList } from './PagesList.jsx';
 import { SECTION_FLOOR, pagesSectionBox } from './pageSplit.js';
 import { HAIRLINE, SURFACE } from '../panels/rowGeometry.js';
 import { LEFT_PANEL_HEADER } from '../panels/headerGeometry.js';
+import { useWorkbenchStore } from '../workbench/store.js';
 import { studio } from '../bridge.js';
 
 /**
@@ -38,27 +37,13 @@ const TITLE_FIELD: React.CSSProperties = {
   boxShadow: 'inset 0 0 0 1px var(--color-border-blue)',
 };
 
-const BRANCH_LINE = {
-  display: 'flex',
-  alignItems: 'center',
-  gap: 4,
-  whiteSpace: 'nowrap',
-  cursor: 'default',
-  alignSelf: 'flex-start',
-  maxWidth: '100%',
-  minWidth: 0,
-} as const;
-
-/* The glyph's drawing fills the middle two-thirds of its box, so a 1.5cap box draws a mark one cap tall (ONL-2744). */
-const BRANCH_GLYPH = { display: 'block', flex: 'none', width: 'calc(1cap * 1.5)', height: 'calc(1cap * 1.5)' } as const;
-
 /** Reserves its height before a project lands, so the list below never jumps. */
 function ProjectTitle(): React.JSX.Element {
   const workspace = useWorkspaceStore((state) => state.workspace);
+  const toggleProjectsRail = useWorkbenchStore((state) => state.toggleProjectsRail);
   const [isRenaming, setIsRenaming] = useState(false);
   const title = useProjectName();
   const displayTitle = useProjectTitle();
-  const branchName = useProjectBranchName();
 
   const commit = (name: string): void => {
     setIsRenaming(false);
@@ -70,54 +55,52 @@ function ProjectTitle(): React.JSX.Element {
   };
 
   return (
-    <VStack
-      gap={0}
+    <HStack
+      gap={2}
       width="100%"
+      vAlign="center"
+      hAlign="between"
       data-testid="sidebar-project-title"
       style={{ ...LEFT_PANEL_HEADER, borderBottom: HAIRLINE, flexShrink: 0 }}
     >
-      {isRenaming && title !== undefined ? (
-        <Text type="body" weight="medium" color="primary">
-          <NameField
-          initialValue={title}
-          label={t('sidebar.projectTitle.rename')}
-          testId="sidebar-project-title-input"
-          style={TITLE_FIELD}
-          onCommit={commit}
-          onCancel={() => setIsRenaming(false)}
-          />
-        </Text>
-      ) : (
-        <Text
-          type="body"
-          weight="medium"
-          color="primary"
-          maxLines={1}
-          data-panel-project-name
-          onDoubleClick={title === undefined ? undefined : () => setIsRenaming(true)}
-          style={{ cursor: 'default', userSelect: 'none' }}
-        >
-          {displayTitle ?? '\u00a0'}
-        </Text>
-      )}
-      {workspace && workspace.history !== 'none' && typeof branchName === 'string' && branchName !== '' ? (
-        <Tooltip
-          content={isBlankWorkspace(workspace)
-            // A blank project's folder is Studio's own, so its drawn name means nothing to the designer (ONL-2744).
-            ? t('sidebar.projectTitle.blankDetail')
-            : t('sidebar.projectTitle.copyDetail', { codebase: workspace.sourceRepoName, base: workspace.baseBranch })}
-          placement="below"
-          alignment="center"
-        >
-          <Text type="supporting" color="secondary" style={BRANCH_LINE} data-testid="sidebar-project-branch">
-            <BranchIcon style={BRANCH_GLYPH} aria-hidden="true" />
-            <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{branchName}</span>
+      <div style={{ minWidth: 0, flex: '1 1 auto' }}>
+        {isRenaming && title !== undefined ? (
+          <Text type="body" weight="medium" color="primary">
+            <NameField
+              initialValue={title}
+              label={t('sidebar.projectTitle.rename')}
+              testId="sidebar-project-title-input"
+              style={TITLE_FIELD}
+              onCommit={commit}
+              onCancel={() => setIsRenaming(false)}
+            />
           </Text>
-        </Tooltip>
-      ) : (
-        <Text type="supporting" color="secondary">{'\u00a0'}</Text>
-      )}
-    </VStack>
+        ) : (
+          <Text
+            type="body"
+            weight="medium"
+            color="primary"
+            maxLines={1}
+            data-panel-project-name
+            onDoubleClick={title === undefined ? undefined : () => setIsRenaming(true)}
+            style={{ cursor: 'default', userSelect: 'none', fontSize: 12.5, fontWeight: 650, letterSpacing: '-0.015em' }}
+          >
+            {displayTitle ?? '\u00a0'}
+          </Text>
+        )}
+      </div>
+      <button
+        type="button"
+        className="wb-icon-btn"
+        onClick={toggleProjectsRail}
+        title="Collapse panel"
+        aria-label="Collapse panel"
+      >
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="m15 18-6-6 6-6" />
+        </svg>
+      </button>
+    </HStack>
   );
 }
 

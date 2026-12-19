@@ -2,7 +2,7 @@ import type { GitPillDefaults, GitPrFailure, GitSnapshotRow } from './git-status
 import type { ChromeWorkbenchSlot, WorkbenchStage } from './workbench.js';
 
 /** 36, not the design's 38; matches `chrome/tabs/geometry.ts`. */
-export const WINDOW_BAR_HEIGHT = 36;
+export const WINDOW_BAR_HEIGHT = 44;
 
 export type TabStatus = 'working' | 'done' | 'waiting';
 

@@ -52,8 +52,8 @@ const SCREEN_FILL = 'var(--studio-ground)';
 
 // Astryx `gap` props are scale steps, not pixels (`gap={6}` renders 24px), so every gap here is a `style` value.
 const BAND_INSET = 8;
-/** The right edge matches the pill's top gap, so its corner sits concentric with the window's (5 = (36 - 26) / 2). */
-const BAND_END_INSET = 5;
+/** The right edge matches the pill's top gap, so its corner sits concentric with the window's. */
+const BAND_END_INSET = 8;
 /** Rounder than the window corner less that inset: the exact value read too square beside it. */
 const PILL_CORNER = 14;
 /** Where the band's corner is not the window's, the pill keeps its own even corners (ONL-3127). */
@@ -548,7 +548,7 @@ export function TopBarView({
           data-testid="topbar-divider"
           style={{
             position: 'absolute', left: 0, right: 0, bottom: 0,
-            height: '0.5px', background: 'var(--color-border)',
+            height: '1px', background: 'var(--color-border)',
             pointerEvents: 'none',
             // Its own layer: on the transparent window the first frame dropped this line until a repaint.
             willChange: 'transform',
