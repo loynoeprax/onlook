@@ -20,6 +20,7 @@ export interface ChatPanelFrameProps {
   onNewChat?: (() => void) | undefined;
   /** Present when the control is refused; it names what to do instead (ONL-2198). */
   newChatRefusal?: string | undefined;
+  footerBar?: ReactNode;
 }
 
 export function ChatPanelFrame({
@@ -27,6 +28,7 @@ export function ChatPanelFrame({
   harness,
   onNewChat,
   newChatRefusal,
+  footerBar,
 }: ChatPanelFrameProps): React.JSX.Element {
   const isRefused = newChatRefusal !== undefined;
   return (
@@ -74,6 +76,7 @@ export function ChatPanelFrame({
       <VStack width="100%" style={{ flex: '1 0 0', minHeight: 0 }}>
         {children}
       </VStack>
+      {footerBar}
     </VStack>
   );
 }

@@ -1249,6 +1249,7 @@ export function ChatRegion(): React.JSX.Element {
         setNewChatOpen(true);
       }}
       newChatRefusal={newChatRefusal}
+      footerBar={workspace === null ? undefined : <ComposerBranchControl />}
     >
       <NewChatDialog
         isOpen={isNewChatOpen}
@@ -1271,7 +1272,6 @@ export function ChatRegion(): React.JSX.Element {
           composerHandleRef: composerHandle,
           composerSlots: shownComposerSlots,
           permission: { control: permissionControl, isInModelMenu: hasConnectors },
-          ...(workspace === null ? {} : { branchControl: <ComposerBranchControl /> }),
           isPlaceholderShimmering: isStartingFresh,
           usage: {
             items: session.state.items,

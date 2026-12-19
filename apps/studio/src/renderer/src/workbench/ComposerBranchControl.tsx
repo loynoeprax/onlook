@@ -100,7 +100,7 @@ export function ComposerBranchControl(): React.JSX.Element | null {
   const localBranches = branchInfo?.local ?? (currentBranch ? [currentBranch] : ['main']);
 
   return (
-    <>
+    <div className="wb-composer-branch-bar">
       <button
         ref={triggerRef}
         type="button"
@@ -110,39 +110,45 @@ export function ComposerBranchControl(): React.JSX.Element | null {
         onClick={togglePopover}
         title={`Code branch: ${currentBranch} (click to switch or manage)`}
       >
-        <svg
-          width="12"
-          height="12"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.8"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          style={{ flexShrink: 0, opacity: 0.78 }}
-          aria-hidden="true"
-        >
-          <line x1="6" y1="3" x2="6" y2="15" />
-          <circle cx="18" cy="6" r="3" />
-          <circle cx="6" cy="18" r="3" />
-          <path d="M18 9a9 9 0 0 1-9 9" />
-        </svg>
-        <span className="wb-composer-branch-name wb-mono">{currentBranch}</span>
-        {changedCount > 0 && <span className="wb-composer-branch-dot" aria-label={`${changedCount} changed files`} />}
-        <svg
-          width="10"
-          height="10"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          style={{ flexShrink: 0, opacity: 0.6 }}
-          aria-hidden="true"
-        >
-          <path d="m18 15-6-6-6 6" />
-        </svg>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0, flex: '1 1 auto' }}>
+          <svg
+            width="13"
+            height="13"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            style={{ flexShrink: 0, opacity: 0.78 }}
+            aria-hidden="true"
+          >
+            <line x1="6" y1="3" x2="6" y2="15" />
+            <circle cx="18" cy="6" r="3" />
+            <circle cx="6" cy="18" r="3" />
+            <path d="M18 9a9 9 0 0 1-9 9" />
+          </svg>
+          <span className="wb-composer-branch-name wb-mono">{currentBranch}</span>
+        </span>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
+          <span className={changedCount > 0 ? 'wb-badge wb-badge-warn' : 'wb-badge wb-badge-ok'} style={{ padding: '1px 6px', fontSize: 10 }}>
+            {changedCount > 0 ? `${changedCount} changed` : 'Clean'}
+          </span>
+          <svg
+            width="11"
+            height="11"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            style={{ flexShrink: 0, opacity: 0.65 }}
+            aria-hidden="true"
+          >
+            <path d="m18 15-6-6-6 6" />
+          </svg>
+        </span>
       </button>
 
       {open && anchorRect && (
@@ -230,6 +236,6 @@ export function ComposerBranchControl(): React.JSX.Element | null {
           </div>
         </div>
       )}
-    </>
+    </div>
   );
 }

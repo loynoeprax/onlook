@@ -38,7 +38,6 @@ export interface ComposerInput
   attachments?: PromptAttachment[];
   skill?: Pick<SkillComposerHandle, 'selected' | 'standing' | 'removeSkill' | 'onKeyDown' | 'composerRootRef'>;
   permission?: { control: ComposerPermissionControl; isInModelMenu?: boolean };
-  branchControl?: ReactNode;
   usage?: Parameters<typeof usageMeter>[0];
 }
 
@@ -75,20 +74,10 @@ function setupProps({ narration, welcomeSlot, stepGlyphs, failedLine, ...asWritt
   };
 }
 
-function composerProps({ attachments, skill, permission, branchControl, usage, ...asWritten }: ComposerInput): Pick<Props, 'composerValue' | 'onComposerChange' | 'onSend'> & Partial<Props> {
-  const renderedPermission = permission === undefined ? undefined : permissionModeSlot(permission.control, permission.isInModelMenu === true);
-  const combinedTrailing =
-    renderedPermission !== undefined && branchControl !== undefined ? (
-      <HStack gap={1.5} vAlign="center" style={{ minWidth: 0 }}>
-        {branchControl}
-        {renderedPermission}
-      </HStack>
-    ) : (
-      branchControl ?? renderedPermission
-    );
+function composerProps({ attachments, skill, permission, usage, ...asWritten }: ComposerInput): Pick<Props, 'composerValue' | 'onComposerChange' | 'onSend'> & Partial<Props> {
   return {
     ...asWritten,
-    ...(combinedTrailing === undefined ? {} : { permissionMode: combinedTrailing }),
+    ...(permission === undefined ? {} : { permissionMode: permissionModeSlot(permission.control, permission.isInModelMenu === true) }),
     ...(usage === undefined ? {} : { usage: usageMeter(usage) }),
     // Off the payload itself, not a second list of what makes it up: a chip kind the two disagreed on would be an edit the walk never sees.
     ...(attachments === undefined ? {} : { composerAttachments: attachments, composerEditVersion: JSON.stringify(attachments) }),
