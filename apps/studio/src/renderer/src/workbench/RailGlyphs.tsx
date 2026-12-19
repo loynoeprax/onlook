@@ -88,3 +88,21 @@ export function RailAiGlyph({ size = 16 }: RailGlyphProps): React.JSX.Element {
     </svg>
   );
 }
+
+export function RailActivityGlyph({ size = 16 }: RailGlyphProps): React.JSX.Element {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M3.5 12h3.75l2.4-6.25 4.1 12.5 2.6-6.25H20.5" />
+    </svg>
+  );
+}
+
+export function RailMoreGlyph({ size = 16 }: RailGlyphProps): React.JSX.Element {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <circle cx="5.75" cy="12" r="1.5" />
+      <circle cx="12" cy="12" r="1.5" />
+      <circle cx="18.25" cy="12" r="1.5" />
+    </svg>
+  );
+}

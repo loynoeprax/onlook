@@ -6,6 +6,7 @@ import {
   GlyphPlay,
   GlyphReload,
   GlyphSnapshot,
+  GlyphStageBuild,
   GlyphStageDesign,
   GlyphStagePreview,
   GlyphStageRelease,
@@ -13,7 +14,11 @@ import {
   GlyphUndo,
 } from '../icons/glyphs.js';
 import { CodePanelSurface } from '../code/CodePanelSurface.js';
+import { useCodeStore } from '../code/store.js';
 import { LivingSpecStudio } from './LivingSpecStudio.js';
+import { BuildProductionCockpit } from './BuildProductionCockpit.js';
+import { RailActivityGlyph } from './RailGlyphs.js';
+import { useProductionStore } from './productionStore.js';
 import { useCanvasStore } from '../canvas/store.js';
 import { useWorkspaceStore } from '../workspace/store.js';
 import { useServerStore } from '../server/store.js';
@@ -93,7 +98,9 @@ function DevelopStageView(): React.JSX.Element {
   const createCheckpoint = useWorkbenchStore((s) => s.createCheckpoint);
   const revertCheckpoint = useWorkbenchStore((s) => s.revertCheckpoint);
   const setStage = useWorkbenchStore((s) => s.setStage);
+  const isProducing = useProductionStore((s) => s.isStreaming);
 
+  const [buildView, setBuildView] = useState<'production' | 'code'>('production');
   const latestCp = checkpoints[0];
 
   return (
@@ -112,17 +119,54 @@ function DevelopStageView(): React.JSX.Element {
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <span style={{ fontWeight: 600 }}>Build</span>
-          <Tooltip content={diffReport?.summary ?? 'Analyzing workspace diff…'} placement="below">
-            <span className={diffReport?.hasRisk ? 'wb-badge wb-badge-danger' : 'wb-badge wb-badge-ok'}>
-              {diffReport
-                ? diffReport.hasRisk
-                  ? 'Diff Risk'
-                  : `${diffReport.files.length} changed`
-                : 'Checking…'}
+          {isProducing ? (
+            <span className="wb-badge wb-badge-info" style={{ gap: 6 }}>
+              <span className="wb-breathe-dot" style={{ width: 5.5, height: 5.5 }} aria-hidden="true" />
+              <span>Producing</span>
             </span>
-          </Tooltip>
+          ) : (
+            <Tooltip content={diffReport?.summary ?? 'Analyzing workspace diff…'} placement="below">
+              <span className={diffReport?.hasRisk ? 'wb-badge wb-badge-danger' : 'wb-badge wb-badge-ok'}>
+                {diffReport
+                  ? diffReport.hasRisk
+                    ? 'Diff Risk'
+                    : `${diffReport.files.length} changed`
+                  : 'Checking…'}
+              </span>
+            </Tooltip>
+          )}
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <div className="wb-build-seg" role="tablist" aria-label="Build view">
+            <Tooltip content="AI Production Monitor" placement="below">
+              <button
+                type="button"
+                role="tab"
+                className="wb-build-seg-btn"
+                aria-selected={buildView === 'production'}
+                aria-label="Production"
+                data-active={buildView === 'production' ? 'true' : undefined}
+                data-testid="build-view-production"
+                onClick={() => setBuildView('production')}
+              >
+                <RailActivityGlyph size={14} />
+              </button>
+            </Tooltip>
+            <Tooltip content="Source Code Explorer" placement="below">
+              <button
+                type="button"
+                role="tab"
+                className="wb-build-seg-btn"
+                aria-selected={buildView === 'code'}
+                aria-label="Code"
+                data-active={buildView === 'code' ? 'true' : undefined}
+                data-testid="build-view-code"
+                onClick={() => setBuildView('code')}
+              >
+                <GlyphStageBuild mode="raw" size={14} color="inherit" />
+              </button>
+            </Tooltip>
+          </div>
           <Tooltip content="Refresh Diff" placement="below">
             <button
               type="button"
@@ -177,7 +221,16 @@ function DevelopStageView(): React.JSX.Element {
       )}
 
       <div style={{ flex: '1 1 auto', minHeight: 0, display: 'flex', overflow: 'hidden' }}>
-        <CodePanelSurface defaultScope="all" />
+        {buildView === 'production' ? (
+          <BuildProductionCockpit
+            onOpenFile={(filePath) => {
+              void useCodeStore.getState().open(filePath);
+              setBuildView('code');
+            }}
+          />
+        ) : (
+          <CodePanelSurface defaultScope="all" />
+        )}
       </div>
     </div>
   );

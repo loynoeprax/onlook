@@ -39,11 +39,9 @@ import { AttachmentChips } from './AttachmentChips.js';
 import { ElementChips } from './ElementChips.js';
 import { FrameChips } from './FrameChips.js';
 import type { ArtifactAttachment, MessageAction, MessageActionRole, PromptAttachment, PromptRecallNextAction } from '@studio/events';
-import { ComposerBranchControl } from '../workbench/ComposerBranchControl.js';
-import { RailAiGlyph } from '../workbench/RailGlyphs.js';
-import { useWorkbenchStore } from '../workbench/store.js';
+import { ComposerMoreMenu } from '../workbench/ComposerMoreMenu.js';
+import { syncSessionToProductionStore } from '../workbench/productionStore.js';
 import { ChatTipsDrawer } from '../workbench/ChatTipsDrawer.js';
-import { toggleTips, useTipsStore } from '../tips/store.js';
 import { ChatPanelFrame } from './ChatPanelFrame.js';
 import { NewChatDialog } from './NewChatDialog.js';
 import { TouchedFilesCard } from './TouchedFilesCard.js';
@@ -73,7 +71,6 @@ import { artifactChipId, planRecalledElements, planRecalledFrames, restoredArtif
 import { usePromptRecall, type RecalledPayload } from './usePromptRecall.js';
 import {
   ElementPickerIcon,
-  GlyphTips,
   PaperclipIcon,
   PlusIcon,
   RunShortcutIcon,
@@ -188,7 +185,6 @@ export function ChatRegion(): React.JSX.Element {
   const isSendInFlight = chat.send === 'sending';
   const sendRejected = chat.sendRejected;
   const [isNewChatOpen, setNewChatOpen] = useState(false);
-  const isTipsOpen = useTipsStore((s) => s.isOpen);
   const attachmentAgent = session.state.harnessId ?? session.connection.harness ?? 'claude';
   const attachments = useAttachments(session.sessionCwd, workspace?.workspacePath, attachmentAgent);
   const skillComposer = useSkillComposer({
@@ -794,31 +790,7 @@ export function ChatRegion(): React.JSX.Element {
             <ConnectorsMenu key={connectorsMenuGeneration} agent={harnessId ?? 'claude'} inventory={session.state.connectors} recentIds={recentConnectorIds} {...(connectorsMenuMaxHeight === undefined ? {} : { maxHeight: connectorsMenuMaxHeight })} onAdd={addConnector} onAct={actOnConnector} onDismiss={dismissConnectors} />,
             CONNECTORS_MENU_SEAT,
           )}
-          <button
-            type="button"
-            className="wb-composer-icon-btn"
-            data-testid="chat-tips-toggle"
-            data-active={isTipsOpen ? 'true' : undefined}
-            onClick={() => toggleTips('button')}
-            title="Prompt templates & shortcuts (Ctrl+/)"
-            aria-label="Prompt templates"
-            aria-pressed={isTipsOpen}
-          >
-            <GlyphTips mode="raw" size={16} color="inherit" />
-          </button>
-          {workspace !== null && <ComposerBranchControl />}
-          <Tooltip content="AI Engine & MCP Settings" placement="above">
-            <button
-              type="button"
-              className="wb-composer-icon-btn wb-composer-ai-btn"
-              data-testid="wb-composer-ai-btn"
-              onClick={() => useWorkbenchStore.getState().openSettingsModal('ai')}
-              aria-label="AI Engine & MCP Settings"
-            >
-              <RailAiGlyph size={15} />
-              <span className="wb-composer-ai-dot" aria-hidden="true" />
-            </button>
-          </Tooltip>
+          <ComposerMoreMenu />
         </HStack>
       ),
       sendIcon: <Icon icon={SendArrowIcon} />,
@@ -946,6 +918,10 @@ export function ChatRegion(): React.JSX.Element {
     if (isSwitching) return;
     return registerChatSubmit({ submit: submitChat });
   }, [isSwitching, submitChat]);
+
+  useEffect(() => {
+    syncSessionToProductionStore(workspacePath, session.state);
+  }, [workspacePath, session.state]);
 
   const unsupportedPdf = attachmentAgent === 'codex' ? attachments.state.drafts.find((draft) => draft.ref.mediaType === 'application/pdf')?.name : undefined;
   const composerStatus = useMemo<ComposerStatus | undefined>(

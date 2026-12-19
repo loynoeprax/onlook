@@ -1100,62 +1100,52 @@ export function ChatPanel({
               {composerNotice ? <VStack gap={1} style={COMPOSER_NOTICE_BAND}><Text size="sm" color="secondary">{composerNotice.message}</Text><Button label={composerNotice.actionLabel} variant="ghost" size="sm" isDisabled={composerNotice.onAction === undefined && !isConnected} onClick={() => { const act = composerNotice.onAction; if (act) act(); else void sendPrompt(composerValue.trim()); }} data-testid={composerNotice.testId ?? 'chat-send-anyway'} /></VStack> : null}
               <HStack
                 vAlign="center"
-                style={{ width: '100%', justifyContent: 'space-between' }}
-              >
-                {composerSlots.actions}
-                <HStack gap={2} style={{ marginInlineStart: 'auto' }}>
-                {state.isStreaming && action === 'send' ? <Button data-testid="chat-stop" label={strings.composerStop} isIconOnly variant="secondary" size="md" icon={getIcon('stop')} onClick={onInterrupt} style={SEND_BUTTON_CIRCLE} /> : null}
-                {/* Only Resume needs saying: the play glyph alone does not tell what it continues (ONL-2744). */}
-                <Tooltip content={strings.composerResume} placement="start" isEnabled={isResume && !state.isStreaming}>
-                  <Button
-                    data-testid="chat-send"
-                    label={action === 'stop' ? strings.composerStop : action === 'resume' ? strings.composerResume : strings.composerSend}
-                    isIconOnly
-                    variant={action === 'stop' ? 'secondary' : 'primary'}
-                    size="md"
-                    icon={<MorphGlyph id={action} size={16}>{action === 'stop' ? getIcon('stop') : action === 'resume' ? (composerSlots.resumeIcon ?? getIcon('chevronRight')) : (composerSlots.sendIcon ?? getIcon('arrowUp'))}</MorphGlyph>}
-                    isDisabled={action !== 'stop' && !canSend}
-                    onClick={() => {
-                      if (action === 'stop') {
-                        onInterrupt();
-                        return;
-                      }
-                      if (!canSend) return;
-                      finishRecall(isResume ? 'abandon' : 'send');
-                      if (isResume) void onResume?.('play-button');
-                      else void sendPrompt(composerValue.trim());
-                    }}
-                    style={
-                      state.isStreaming || canSend ? SEND_BUTTON_CIRCLE : SEND_BUTTON_QUIET
-                    }
-                  />
-                </Tooltip>
-                </HStack>
-              </HStack>
-              <HStack
-                vAlign="center"
-                style={{ width: '100%', gap: 'var(--spacing-2)', minWidth: 0 }}
+                style={{ width: '100%', gap: 2, minWidth: 0, flexWrap: 'nowrap' }}
               >
                 {composerSlots.footer}
-                {permissionMode === undefined ? null : (
-                  <div data-testid="chat-permission-mode-slot" style={PERMISSION_MODE_STYLE}>
-                    {permissionMode}
-                  </div>
-                )}
-                {usage === undefined ? null : (
-                  <HStack
-                    vAlign="center"
-                    hAlign="center"
-                    // The send button's own width, so the meter centres under it (ONL-2744).
-                    style={{
-                      flexShrink: 0,
-                      width: 'var(--size-element-md)',
-                      marginInlineStart: permissionMode === undefined ? 'auto' : undefined,
-                    }}
-                  >
-                    <UsageMeter {...usage} />
-                  </HStack>
-                )}
+                {composerSlots.actions}
+                <HStack gap={1} vAlign="center" style={{ marginInlineStart: 'auto', flexShrink: 0 }}>
+                  {permissionMode === undefined ? null : (
+                    <div data-testid="chat-permission-mode-slot" style={PERMISSION_MODE_STYLE}>
+                      {permissionMode}
+                    </div>
+                  )}
+                  {usage === undefined ? null : (
+                    <HStack
+                      vAlign="center"
+                      hAlign="center"
+                      style={{ flexShrink: 0, width: 26 }}
+                    >
+                      <UsageMeter {...usage} />
+                    </HStack>
+                  )}
+                  {state.isStreaming && action === 'send' ? <Button data-testid="chat-stop" label={strings.composerStop} isIconOnly variant="secondary" size="md" icon={getIcon('stop')} onClick={onInterrupt} style={SEND_BUTTON_CIRCLE} /> : null}
+                  {/* Only Resume needs saying: the play glyph alone does not tell what it continues (ONL-2744). */}
+                  <Tooltip content={strings.composerResume} placement="start" isEnabled={isResume && !state.isStreaming}>
+                    <Button
+                      data-testid="chat-send"
+                      label={action === 'stop' ? strings.composerStop : action === 'resume' ? strings.composerResume : strings.composerSend}
+                      isIconOnly
+                      variant={action === 'stop' ? 'secondary' : 'primary'}
+                      size="md"
+                      icon={<MorphGlyph id={action} size={16}>{action === 'stop' ? getIcon('stop') : action === 'resume' ? (composerSlots.resumeIcon ?? getIcon('chevronRight')) : (composerSlots.sendIcon ?? getIcon('arrowUp'))}</MorphGlyph>}
+                      isDisabled={action !== 'stop' && !canSend}
+                      onClick={() => {
+                        if (action === 'stop') {
+                          onInterrupt();
+                          return;
+                        }
+                        if (!canSend) return;
+                        finishRecall(isResume ? 'abandon' : 'send');
+                        if (isResume) void onResume?.('play-button');
+                        else void sendPrompt(composerValue.trim());
+                      }}
+                      style={
+                        state.isStreaming || canSend ? SEND_BUTTON_CIRCLE : SEND_BUTTON_QUIET
+                      }
+                    />
+                  </Tooltip>
+                </HStack>
               </HStack>
             </VStack>
           }
