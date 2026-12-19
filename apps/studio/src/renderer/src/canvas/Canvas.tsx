@@ -466,6 +466,9 @@ export function Canvas({
   const endDeleteSampleAsk = useCanvasStore((state) => state.endDeleteSampleAsk);
   const deleteSample = useCanvasStore((state) => state.deleteSample);
   const mode = useCanvasStore((state) => state.mode);
+  const setMode = useCanvasStore((state) => state.setMode);
+  useShortcut('canvas.mode-design', () => setMode('design'));
+  useShortcut('canvas.mode-interact', () => setMode('interact'));
   const leftPanelView = useCanvasStore((state) => state.leftPanelView);
   const selectionGesture = useSelectionGesture(tool, mode);
   const chromeHidden = useCanvasStore(isChromeHidden);
@@ -925,6 +928,8 @@ export function Canvas({
           <CanvasNotice place="toolbar" />
           <CanvasToolbar
             /* Display only: `tool` stays untouched, so releasing Space restores the user's choice. */
+            mode={mode}
+            onModeChange={setMode}
             tool={isSpacePanning ? 'pan' : tool}
             onToolChange={onToolChange}
             onPlaceImage={openImagePicker}

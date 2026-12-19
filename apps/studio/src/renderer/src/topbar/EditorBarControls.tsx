@@ -20,6 +20,8 @@ import { projectChatOff, sessionCovered, useIsInPlace, useWorkspaceStore } from 
 import { useFlag } from '../flags/store.js';
 import { folderDecision } from './folderAction.js';
 import { useFillWindowBar } from './slots.js';
+import { useSettingsStore } from '../settings/store.js';
+import { useWorkbenchStore } from '../workbench/store.js';
 import { studio } from '../bridge.js';
 
 /** Mid-turn the pen holds the press rather than folding it into the running turn, so the turn is no longer part of this question (ONL-2379). */
@@ -49,6 +51,12 @@ export function EditorBarSlot({
   useEffect(() => subscribeToAgent(), []);
 
   const worktreePath = useCanvasStore((state) => state.project?.path);
+  const workspace = useWorkspaceStore((state) => state.workspace);
+  const wbProfile = useWorkbenchStore((state) => state.profile);
+  const wbDiff = useWorkbenchStore((state) => state.diffReport);
+  const wbVerify = useWorkbenchStore((state) => state.verifyResult);
+  const projectsRailOpen = useWorkbenchStore((state) => state.projectsRailOpen);
+  const harness = useSettingsStore((state) => state.harness);
   const isSwitching = useWorkspaceStore(sessionCovered);
   const isInPlace = useIsInPlace();
   const inPlaceChat = useFlag('in-place-chat');
@@ -93,6 +101,26 @@ export function EditorBarSlot({
       ...(rightStatus === undefined ? {} : { rightStatus }),
       ...(isChatOff ? { hasRight: false as const } : {}),
     };
+    const activeStage = wbProfile?.stage ?? 'design';
+    if (settled) next.workbench = {
+      projectName: workspace?.workspaceName ?? '未命名项目',
+      repoLabel: workspace?.sourceRepoName ?? '',
+      branch: wbDiff?.branch || workspace?.branchName || 'local',
+      worktreeMode: isInPlace ? 'in-place' : 'worktree',
+      stage: activeStage,
+      stageStatuses: {
+        demand: wbProfile?.requirementSummary ? 'passed' : 'idle',
+        design: activeStage === 'design' ? 'active' : 'passed',
+        develop: wbDiff?.hasRisk ? 'warning' : (wbDiff?.files.length ?? 0) > 0 ? 'passed' : 'idle',
+        preview: activeStage === 'preview' ? 'active' : 'idle',
+        test: wbVerify ? (wbVerify.ok ? 'passed' : 'warning') : wbDiff?.hasRisk ? 'warning' : 'idle',
+        release: activeStage === 'release' ? 'active' : 'idle',
+      },
+      aiLabel: harness === 'claude' ? 'Claude Code' : 'Codex',
+      changedCount: wbDiff?.files.length ?? 0,
+      hasDiffRisk: wbDiff?.hasRisk === true,
+      projectsRailOpen,
+    };
     if (!isInPlace) next.git = {
       ...(settled && row !== undefined ? { row } : {}),
       defaults,
@@ -103,7 +131,7 @@ export function EditorBarSlot({
       ...(settled && queuedAction !== undefined ? { queuedAction } : {}),
     };
     return next;
-  }, [isSwitching, worktreePath, row, defaults, working, failure, queuedAction, canSubmit, isTurnRunning, needsAttention, leftHidden, rightHidden, isInPlace, isChatOff]);
+  }, [isSwitching, worktreePath, workspace, wbProfile, wbDiff, wbVerify, projectsRailOpen, harness, row, defaults, working, failure, queuedAction, canSubmit, isTurnRunning, needsAttention, leftHidden, rightHidden, isInPlace, isChatOff]);
 
   useFillWindowBar(slots, worktreePath !== undefined && !isSwitching ? 'live' : 'thawing');
 
@@ -119,6 +147,22 @@ export function EditorBarSlot({
       if (action.slot === 'rail') {
         if (action.hidden === undefined) useCanvasStore.getState().toggleRail(action.side);
         else useCanvasStore.getState().setRail(action.side, action.hidden);
+        return;
+      }
+      if (action.slot === 'stage') {
+        void useWorkbenchStore.getState().setStage(action.stage);
+        return;
+      }
+      if (action.slot === 'projectsRail') {
+        useWorkbenchStore.getState().toggleProjectsRail();
+        return;
+      }
+      if (action.slot === 'openSettings') {
+        useWorkbenchStore.getState().openSettingsModal(action.area === 'project' ? 'project' : 'ai');
+        return;
+      }
+      if (action.slot === 'openImport') {
+        useWorkbenchStore.getState().openImportModal();
         return;
       }
       if (worktreePath === undefined) return;

@@ -1,0 +1,53 @@
+import { IPC_INVOKE } from '@studio/events';
+import { handle } from '../ipc/bridge.js';
+import {
+  analyzeWorkspaceDiff,
+  commitWorkspaceChanges,
+  createTurnCheckpoint,
+  importCustomRepository,
+  inspectRepository,
+  revertTurnCheckpoint,
+  runWorkspaceVerify,
+  switchBranchInRepo,
+} from './git-ops.js';
+import {
+  getWorkbenchProfile,
+  listCheckpoints,
+  saveWorkbenchProfile,
+} from './store.js';
+
+export function registerWorkbenchHandlers(): void {
+  handle(IPC_INVOKE.workbenchGetProfile, (_event, request) =>
+    getWorkbenchProfile(request.workspacePath),
+  );
+  handle(IPC_INVOKE.workbenchSaveProfile, (_event, profile) =>
+    saveWorkbenchProfile(profile),
+  );
+  handle(IPC_INVOKE.workbenchInspectRepo, (_event, request) =>
+    inspectRepository(request.pathOrUrl),
+  );
+  handle(IPC_INVOKE.workbenchImportRepo, (_event, request) =>
+    importCustomRepository(request),
+  );
+  handle(IPC_INVOKE.workbenchSwitchBranch, (_event, request) =>
+    switchBranchInRepo(request),
+  );
+  handle(IPC_INVOKE.workbenchCreateCheckpoint, (_event, request) =>
+    createTurnCheckpoint(request.workspacePath, request.label),
+  );
+  handle(IPC_INVOKE.workbenchListCheckpoints, (_event, request) =>
+    listCheckpoints(request.workspacePath),
+  );
+  handle(IPC_INVOKE.workbenchRevertCheckpoint, (_event, request) =>
+    revertTurnCheckpoint(request),
+  );
+  handle(IPC_INVOKE.workbenchAnalyzeDiff, (_event, request) =>
+    analyzeWorkspaceDiff(request.workspacePath),
+  );
+  handle(IPC_INVOKE.workbenchRunVerify, (_event, request) =>
+    runWorkspaceVerify(request),
+  );
+  handle(IPC_INVOKE.workbenchCommit, (_event, request) =>
+    commitWorkspaceChanges(request),
+  );
+}

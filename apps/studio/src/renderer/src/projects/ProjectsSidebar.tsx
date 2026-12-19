@@ -19,6 +19,7 @@ import { OnlookWordmark } from '../icons/OnlookWordmark.js';
 import { MENU_SURFACE } from '../menu/surface.js';
 import { useToastFootClaim } from '../notifications/foot.js';
 import { openSettings } from '../settings/settingsDialogStore.js';
+import { useWorkbenchStore } from '../workbench/store.js';
 import { AgentSetupCard } from './AgentSetupCard.jsx';
 import { DiscoverCard } from './DiscoverCard.jsx';
 import { SidebarRow } from './SidebarRow.js';
@@ -366,6 +367,15 @@ export function ProjectsSidebar({
               <AddCodebase entryPoint="projects" onFolder={onAddWorkspace} isPrimary={selectedWorkspaceId === undefined} isRowSized {...(onOpenGithub ? { onOpen: onOpenGithub } : {})} />
             </Stack>
           )}
+          <Stack data-testid="projects-import-branch">
+            <SidebarRow
+              icon={Folder2Icon}
+              label="导入仓库与绑定分支"
+              onSelect={() => {
+                useWorkbenchStore.getState().openImportModal();
+              }}
+            />
+          </Stack>
           {onCreateBlank && (
             <Stack data-testid="projects-new-draft">
               <SidebarRow

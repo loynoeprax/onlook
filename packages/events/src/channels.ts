@@ -131,6 +131,23 @@ import type { ClaudeSetupState, ClaudeStatusRequest, SetupEntryPoint } from './c
 import type { LaunchCheckQueue } from './models.js';
 import type { UpdateState } from './update.js';
 import type {
+  BranchSwitchRequest,
+  BranchSwitchResult,
+  CheckpointCreateResult,
+  CheckpointRevertRequest,
+  CheckpointRevertResult,
+  DiffGuardReport,
+  ProjectWorkbenchProfile,
+  RepoImportCustomRequest,
+  RepoImportCustomResult,
+  RepoInspectResult,
+  TurnCheckpoint,
+  VerifyRunRequest,
+  VerifyRunResult,
+  WorkbenchCommitRequest,
+  WorkbenchCommitResult,
+} from './workbench.js';
+import type {
   BlankCreateResult,
   BlankCreateStage,
   ComfortChoice,
@@ -356,6 +373,17 @@ export const CHANNELS = {
     debugCaptureFrame: { name: 'debug:captureFrame', from: ANY, request: one<DebugCaptureFrameRequest>(), response: of<DebugCaptureFrame>(), chrome: 'debugCaptureFrame', gate: 'diagnostics' },
     debugArtifactTool: { name: 'debug:artifactTool', from: ANY, request: one<import('./debug.js').DebugArtifactToolRequest>(), response: of<import('./artifacts.js').ArtifactToolResult>(), chrome: 'debugArtifactTool', gate: 'diagnostics' },
     taskManagerSnapshot: { name: 'taskManager:snapshot', from: TASK_MANAGER, request: none, response: of<TaskManagerSnapshot | null>(), taskManager: 'snapshot' },
+    workbenchGetProfile: { name: 'workbench:getProfile', from: TAB, request: one<{ workspacePath: string }>(), response: of<ProjectWorkbenchProfile>(), tab: 'workbenchGetProfile' },
+    workbenchSaveProfile: { name: 'workbench:saveProfile', from: TAB, request: one<ProjectWorkbenchProfile>(), response: of<ProjectWorkbenchProfile>(), tab: 'workbenchSaveProfile' },
+    workbenchInspectRepo: { name: 'workbench:inspectRepo', from: TAB, request: one<{ pathOrUrl: string }>(), response: of<RepoInspectResult>(), tab: 'workbenchInspectRepo' },
+    workbenchImportRepo: { name: 'workbench:importRepo', from: TAB, request: one<RepoImportCustomRequest>(), response: of<RepoImportCustomResult>(), tab: 'workbenchImportRepo' },
+    workbenchSwitchBranch: { name: 'workbench:switchBranch', from: TAB, request: one<BranchSwitchRequest>(), response: of<BranchSwitchResult>(), tab: 'workbenchSwitchBranch' },
+    workbenchCreateCheckpoint: { name: 'workbench:createCheckpoint', from: TAB, request: one<{ workspacePath: string; label: string }>(), response: of<CheckpointCreateResult>(), tab: 'workbenchCreateCheckpoint' },
+    workbenchListCheckpoints: { name: 'workbench:listCheckpoints', from: TAB, request: one<{ workspacePath: string }>(), response: of<TurnCheckpoint[]>(), tab: 'workbenchListCheckpoints' },
+    workbenchRevertCheckpoint: { name: 'workbench:revertCheckpoint', from: TAB, request: one<CheckpointRevertRequest>(), response: of<CheckpointRevertResult>(), tab: 'workbenchRevertCheckpoint' },
+    workbenchAnalyzeDiff: { name: 'workbench:analyzeDiff', from: TAB, request: one<{ workspacePath: string }>(), response: of<DiffGuardReport>(), tab: 'workbenchAnalyzeDiff' },
+    workbenchRunVerify: { name: 'workbench:runVerify', from: TAB, request: one<VerifyRunRequest>(), response: of<VerifyRunResult>(), tab: 'workbenchRunVerify' },
+    workbenchCommit: { name: 'workbench:commit', from: TAB, request: one<WorkbenchCommitRequest>(), response: of<WorkbenchCommitResult>(), tab: 'workbenchCommit' },
   },
   send: {
     previewAction: { name: 'preview:action', from: PREVIEW, request: one<PreviewAction>(), preview: 'act' },

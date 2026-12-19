@@ -27,6 +27,8 @@ import { primeProjects } from './projects/store.js';
 import { primeArtifactListing } from './canvas/sample/listing.js';
 import { ReportDialog } from './report/ReportDialog.js';
 import { SettingsDialog } from './settings/SettingsDialog.js';
+import { RepoImportModal } from './workbench/RepoImportModal.js';
+import { WorkbenchSettingsModal } from './workbench/WorkbenchSettingsModal.js';
 import { openSettings, useSettingsDialogStore } from './settings/settingsDialogStore.js';
 import { primeSettings, useSettingsStore } from './settings/store.js';
 import { ConsentGate } from './telemetry/Consent.js';
@@ -380,6 +382,12 @@ export function Root(): React.JSX.Element {
       <ReportDialog />
       {/* Here, not in `App`: this returns the Projects Screen before `App` renders, so a mount there has no door on Projects. */}
       <SettingsDialog />
+      <RepoImportModal
+        onImported={(workspace) => {
+          setScreen({ kind: 'editor', restored: workspace });
+        }}
+      />
+      <WorkbenchSettingsModal />
       <AgentAppsSubscription />
     </>
   );

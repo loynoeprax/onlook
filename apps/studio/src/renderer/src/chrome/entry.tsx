@@ -117,6 +117,10 @@ function Chrome(): React.JSX.Element {
       onGitPick={(option: GitDropdownOption) =>
         act({ tabId: activeId, slot: 'git', kind: 'pick', option })
       }
+      onSelectStage={(stage) => act({ tabId: activeId, slot: 'stage', stage })}
+      onToggleProjectsRail={() => act({ tabId: activeId, slot: 'projectsRail' })}
+      onOpenSettings={(area) => act({ tabId: activeId, slot: 'openSettings', ...(area ? { area } : {}) })}
+      onOpenImport={() => act({ tabId: activeId, slot: 'openImport' })}
     />
     {recovery !== undefined && (
       <div style={{ position: 'fixed', inset: `${String(WINDOW_BAR_HEIGHT)}px 0 0` }}>

@@ -1,0 +1,106 @@
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import type {
+  DesignWritePolicy,
+  ProjectWorkbenchProfile,
+  TurnCheckpoint,
+} from '@studio/events';
+import { defineDomain } from '../state/store.js';
+
+interface WorkbenchStateDoc {
+  profiles: Record<string, ProjectWorkbenchProfile>;
+  checkpoints: Record<string, TurnCheckpoint[]>;
+}
+
+const DEFAULT_DESIGN_SPEC = '/home/desktop/platform/.stitch/DESIGN.md';
+const MAX_CHECKPOINTS_PER_PROJECT = 30;
+
+const domain = defineDomain<WorkbenchStateDoc>({
+  name: 'workbench',
+  version: 1,
+  fallback: () => ({ profiles: {}, checkpoints: {} }),
+});
+
+function readDoc(): WorkbenchStateDoc {
+  const raw = domain.read();
+  return {
+    profiles: raw?.profiles ?? {},
+    checkpoints: raw?.checkpoints ?? {},
+  };
+}
+
+function detectDefaultDesignSpec(workspacePath: string): string {
+  const localSpec = join(workspacePath, 'DESIGN.md');
+  if (existsSync(localSpec)) return localSpec;
+  const stitchSpec = join(workspacePath, '.stitch', 'DESIGN.md');
+  if (existsSync(stitchSpec)) return stitchSpec;
+  if (existsSync(DEFAULT_DESIGN_SPEC)) return DEFAULT_DESIGN_SPEC;
+  return '';
+}
+
+export function defaultProfileFor(
+  workspacePath: string,
+  overrides: Partial<ProjectWorkbenchProfile> = {},
+): ProjectWorkbenchProfile {
+  const isGit = existsSync(join(workspacePath, '.git'));
+  const defaultPolicy: DesignWritePolicy = isGit ? 'sandbox' : 'free';
+  return {
+    workspacePath,
+    stage: 'design',
+    designWritePolicy: defaultPolicy,
+    designSpecPath: detectDefaultDesignSpec(workspacePath),
+    devCommand: '',
+    verifyCommand: 'pnpm tsc --noEmit',
+    deployCommand: '',
+    requirementSummary: '',
+    acceptanceCriteria: [],
+    updatedAt: new Date().toISOString(),
+    ...overrides,
+  };
+}
+
+export function getWorkbenchProfile(workspacePath: string): ProjectWorkbenchProfile {
+  const doc = readDoc();
+  const existing = doc.profiles[workspacePath];
+  if (existing !== undefined) return existing;
+  return defaultProfileFor(workspacePath);
+}
+
+export function saveWorkbenchProfile(profile: ProjectWorkbenchProfile): ProjectWorkbenchProfile {
+  const doc = readDoc();
+  const next: ProjectWorkbenchProfile = {
+    ...profile,
+    updatedAt: new Date().toISOString(),
+  };
+  domain.write({
+    ...doc,
+    profiles: {
+      ...doc.profiles,
+      [next.workspacePath]: next,
+    },
+  });
+  return next;
+}
+
+export function listCheckpoints(workspacePath: string): TurnCheckpoint[] {
+  const doc = readDoc();
+  return doc.checkpoints[workspacePath] ?? [];
+}
+
+export function pushCheckpoint(checkpoint: TurnCheckpoint): TurnCheckpoint[] {
+  const doc = readDoc();
+  const existing = doc.checkpoints[checkpoint.workspacePath] ?? [];
+  const next = [checkpoint, ...existing].slice(0, MAX_CHECKPOINTS_PER_PROJECT);
+  domain.write({
+    ...doc,
+    checkpoints: {
+      ...doc.checkpoints,
+      [checkpoint.workspacePath]: next,
+    },
+  });
+  return next;
+}
+
+export function findCheckpoint(workspacePath: string, checkpointId: string): TurnCheckpoint | undefined {
+  return listCheckpoints(workspacePath).find((item) => item.id === checkpointId);
+}

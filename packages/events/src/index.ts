@@ -71,6 +71,7 @@ export * from './turn-elapsed.js';
 export * from './touched-files.js';
 export * from './update.js';
 export * from './workspace.js';
+export * from './workbench.js';
 export * from './notifications.js';
 export * from './project-setup.js';
 export * from './setup-steps.js';

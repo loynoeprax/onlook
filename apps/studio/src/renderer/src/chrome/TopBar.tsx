@@ -2,7 +2,8 @@ import { HStack, Stack } from '@astryxdesign/core/Layout';
 import { Icon, type IconType } from '@astryxdesign/core/Icon';
 import { Tooltip } from '@astryxdesign/core/Tooltip';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type { ChromeSlots, InteractionSurface, TabPreview, TabStatus, WindowControlsEdge } from '@studio/events';
+import type { ChromeSlots, InteractionSurface, TabPreview, TabStatus, WindowControlsEdge, WorkbenchStage } from '@studio/events';
+import { WORKBENCH_STAGES } from '@studio/events';
 import { GitStatusPill, type GitDropdownOption } from '@studio/git-ui';
 import { pillStateOf } from '@studio/git-ui/derive';
 
@@ -26,7 +27,24 @@ import { UpdatePill } from './UpdatePill.js';
 import { AppMenu, APP_MENU_LOOK } from './AppMenu.js';
 import { StatusDot } from './StatusDot.js';
 import { LAYER } from '../overlay/layers.js';
+import '../workbench/workbench.css';
 import './chrome.css';
+
+const WORKBENCH_STAGE_LABELS: Record<WorkbenchStage, string> = {
+  demand: '需求',
+  design: '设计',
+  develop: '开发',
+  preview: '预览',
+  test: '测试',
+  release: '发布',
+};
+
+const WORKBENCH_STATUS_COLORS = {
+  idle: '#a1a1aa',
+  active: '#3b82f6',
+  passed: '#047857',
+  warning: '#be123c',
+} as const;
 
 const BAND_FILL = 'var(--studio-band)';
 /** Onboarding paints `--studio-ground` to the window's top edge; the band takes the same fill rather than capping it (ONL-2625). */
@@ -111,6 +129,10 @@ export interface TopBarProps {
   canGoForward?: boolean;
   onBack?: () => void;
   onForward?: () => void;
+  onSelectStage?: (stage: WorkbenchStage) => void;
+  onToggleProjectsRail?: () => void;
+  onOpenSettings?: (area?: 'ai' | 'mcp' | 'project') => void;
+  onOpenImport?: () => void;
 }
 
 export function BandIconButton({
@@ -312,7 +334,7 @@ function WindowEnd({ appMenu, hasRule }: { appMenu: ReactNode; hasRule: boolean 
 
 export function TopBarView({
   tabs, activeTabId, onSelectTab, onCloseTab, onNewTab, onNewDraft, canReopen = false, onReopenTab, onRenameTab, onReloadTab, onPreviewTab, onPreviewMenu,
-  onReorderTab, canCreate, isHome, isCreatingDraft = false, isWindowFocused = true, isChordHintHeld = false, canGoBack = false, canGoForward = false, onBack = () => {}, onForward = () => {}, windowControls = 'leading', slots, onFolder, onToggleRail, onGitAction, onGitPick, update,
+  onReorderTab, canCreate, isHome, isCreatingDraft = false, isWindowFocused = true, isChordHintHeld = false, canGoBack = false, canGoForward = false, onBack = () => {}, onForward = () => {}, windowControls = 'leading', slots, onFolder, onToggleRail, onGitAction, onGitPick, onSelectStage, onToggleProjectsRail, onOpenSettings, update,
   appMenu = null,
 }: TopBarProps & { update: ReactNode; appMenu?: ReactNode }): React.JSX.Element {
   const [isTabDragging, setIsTabDragging] = useState(false);
@@ -346,7 +368,54 @@ export function TopBarView({
           {windowControls === 'leading' ? <Stack aria-hidden="true" style={{ position: 'relative', width: CONTROLS_W, height: CONTROLS_H, flex: '0 0 auto' }}>
             {isWindowFocused ? null : <InactiveLights />}
           </Stack> : null}
-          {slots.showFolder === undefined ? null : <HStack align="center" style={{ gap: ICON_GAP, flex: '0 0 auto' }}>
+          {slots.workbench !== undefined ? (
+            <HStack align="center" style={{ gap: 6, flex: '0 0 auto' }}>
+              <BandIconButton
+                icon={ProjectsIcon}
+                label={slots.workbench.projectsRailOpen ? '收起项目切换栏' : '展开项目切换栏'}
+                testId="topbar-projects-rail"
+                isSelected={slots.workbench.projectsRailOpen === true}
+                onPress={() => onToggleProjectsRail?.()}
+              />
+              {slots.workbench.stage === 'design' && (
+                <RailToggle
+                  side="left"
+                  isHidden={slots.rails?.left ?? false}
+                  isInert={slots.rails === undefined}
+                  onPress={() => onToggleRail('left')}
+                />
+              )}
+              <button
+                type="button"
+                className="region-no-drag"
+                data-testid="topbar-branch-pill"
+                onClick={() => onOpenSettings?.('project')}
+                title="管理绑定分支与仓库配置"
+                style={{
+                  appearance: 'none',
+                  border: '1px solid var(--color-border)',
+                  borderRadius: 7,
+                  height: 24,
+                  padding: '0 8px',
+                  background: 'transparent',
+                  color: 'var(--color-text-primary)',
+                  fontSize: 11.5,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  cursor: 'pointer',
+                  maxWidth: 280,
+                }}
+              >
+                <span style={{ fontWeight: 600, flexShrink: 0, maxWidth: 140, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {slots.workbench.projectName}
+                </span>
+                <span className="wb-mono" style={{ color: 'var(--color-text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {slots.workbench.branch || 'local'}
+                </span>
+              </button>
+            </HStack>
+          ) : slots.showFolder === undefined ? null : <HStack align="center" style={{ gap: ICON_GAP, flex: '0 0 auto' }}>
             <BandIconButton
               icon={ProjectsIcon}
               label={t('topbar.folder')}
@@ -365,7 +434,38 @@ export function TopBarView({
           {/* A window fact, not the active tab's, so not a slot (ONL-1935). */}
           {update}
         </HStack>
-        {slots.tabsHidden ? null : <Stack
+        {slots.workbench !== undefined ? (
+          <Stack
+            align="center"
+            justify="center"
+            style={{ flex: '1 1 auto', minWidth: 0, height: '100%' }}
+          >
+            <nav className="wb-stage-strip region-no-drag" aria-label="研发阶段切换" data-testid="topbar-stage-strip">
+              {WORKBENCH_STAGES.map((stageKey) => {
+                const isActive = slots.workbench?.stage === stageKey;
+                const status = slots.workbench?.stageStatuses?.[stageKey] ?? (isActive ? 'active' : 'idle');
+                return (
+                  <button
+                    key={stageKey}
+                    type="button"
+                    className="wb-stage-tab"
+                    data-stage={stageKey}
+                    data-active={isActive ? 'true' : undefined}
+                    onClick={() => onSelectStage?.(stageKey)}
+                  >
+                    <span
+                      className="wb-stage-dot"
+                      style={{
+                        background: isActive ? '#60a5fa' : WORKBENCH_STATUS_COLORS[status],
+                      }}
+                    />
+                    <span>{WORKBENCH_STAGE_LABELS[stageKey]}</span>
+                  </button>
+                );
+              })}
+            </nav>
+          </Stack>
+        ) : slots.tabsHidden ? null : <Stack
           justify="center"
           style={{ height: '100%', minWidth: 0, flex: '0 1 auto' }}
         >
@@ -393,9 +493,46 @@ export function TopBarView({
           />
         </Stack>}
         {/* Fills a bar with room to spare and closes to nothing under a full strip, and takes both band gaps with it, so the `+` sits against the right controls. */}
-        <Stack aria-hidden="true" style={{ flex: '1 0 0', minWidth: 0, marginInline: -BAND_GAP }} />
+        {slots.workbench !== undefined ? null : <Stack aria-hidden="true" style={{ flex: '1 0 0', minWidth: 0, marginInline: -BAND_GAP }} />}
 
       <HStack align="center" style={{ flex: '0 0 auto', gap: BAND_GAP, pointerEvents: isTabDragging ? 'none' : undefined }}>
+        {slots.workbench?.hasDiffRisk && (
+          <button
+            type="button"
+            className="region-no-drag wb-badge wb-badge-danger"
+            onClick={() => onSelectStage?.('test')}
+            style={{ border: 0, cursor: 'pointer', height: 24 }}
+            title="检测到大幅代码删减或核心入口改动，点击查看或回滚"
+          >
+            防误删告警
+          </button>
+        )}
+        {slots.workbench !== undefined && (
+          <button
+            type="button"
+            className="region-no-drag"
+            data-testid="topbar-ai-pill"
+            onClick={() => onOpenSettings?.('ai')}
+            title="配置 AI 引擎、模型与 MCP"
+            style={{
+              appearance: 'none',
+              border: '1px solid var(--color-border)',
+              borderRadius: 7,
+              height: 24,
+              padding: '0 8px',
+              background: 'transparent',
+              color: 'var(--color-text-primary)',
+              fontSize: 11.5,
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 5,
+              cursor: 'pointer',
+            }}
+          >
+            <span className="wb-stage-dot" style={{ background: '#047857' }} />
+            <span className="wb-mono">{slots.workbench.aiLabel}</span>
+          </button>
+        )}
         {slots.showFolder === undefined || slots.rails?.hasRight === false ? null : <RailToggle
           side="right"
           isHidden={slots.rails?.right ?? false}

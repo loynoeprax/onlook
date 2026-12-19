@@ -22,7 +22,7 @@ export const FLAGS = {
     removeWhen: 'Website attribution links are available to everyone (ONL-3080)',
   },
   'touched-files': {
-    default: false,
+    default: true,
     removeWhen: 'The files-changed card is available to everyone (ONL-3039)',
     renderer: 'touchedFiles',
   },
@@ -97,9 +97,9 @@ export const FLAGS = {
     removeWhen: 'The machine check before the first project has held up with users (ONL-3111)',
     renderer: true,
   },
-  /** Project Chat in a folder an outside agent opened, shown in place; off, no Onlook Agent starts there and its chat panel stays empty (ONL-3462). */
+  /** Project Chat in a folder an outside agent opened, shown in place; enabled by default for direct repository editing. */
   'in-place-chat': {
-    default: false,
+    default: true,
     removeWhen: 'Project Chat in a folder an outside agent opened has held up with the team (ONL-3462)',
     renderer: true,
   },

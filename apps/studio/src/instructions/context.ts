@@ -71,6 +71,15 @@ const IN_PLACE_PRODUCT_CONTEXT = [
 ].join('\n');
 
 // Re-resolving a DOM path stays with the per-prompt element evidence; this paragraph owns the file on disk (ONL-2563).
+const CODE_PRESERVATION_GUARD =
+  'CRITICAL CODE-PRESERVATION RULE (applies in every harness — Claude and Codex alike): ' +
+  'Never wipe out, truncate, or replace existing business frontend code (routes, API calls, state hooks, permissions, ' +
+  'validation, or existing pages) with a stripped-down mock or static demo. When exploring a new page design or major ' +
+  'redesign in an existing repository, build the interactive demo in an isolated preview component/route (e.g. under ' +
+  '`src/__studio_preview__/` or a dedicated preview route) that reuses the project’s real components and design tokens ' +
+  'without deleting existing production screens. Only patch existing production files incrementally when explicitly ' +
+  'implementing or refining them, preserving every unrelated export, API call, and business rule.';
+
 const SHARED_WRITER_DIRECTIVE =
   'You are not the only writer in this project. The user edits these same files by hand in ' +
   'Onlook while you work, so what is on disk can be newer than what you last read. Re-read a ' +
@@ -192,6 +201,8 @@ export function briefing(
       'running from that copy never shows them.',
     '',
     sharedWriterNotice(context.harness),
+    '',
+    CODE_PRESERVATION_GUARD,
     '',
     'For every project file removal, use `delete_project_file` with `paths` listing all files for one choice in one call, never Bash, ' +
       '`rm`, or another shell command. Onlook needs this structured tool lifecycle to report the ' +

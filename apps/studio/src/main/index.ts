@@ -66,6 +66,7 @@ import { disposeStarter, registerStarter } from './starter/index.js';
 import { sweepBlankBuckets } from './workspace/blank.js';
 import { registerBlankCreateHandlers } from './workspace/create-blank.js';
 import { registerWorkspaceHandlers } from './workspace/index.js';
+import { registerWorkbenchHandlers } from './workbench/index.js';
 import { githubImportBackend, registerGithubImportHandlers } from './github-import/index.js';
 import { initAutoUpdater, registerUpdaterHandlers } from './updater/index.js';
 import { offerMoveToApplications } from './updater/location.js';
@@ -471,6 +472,7 @@ void app.whenReady().then(() => {
     reserveOpen: (viewId, workspacePath) => tabHost()?.reserveProjectOpen(viewId, workspacePath) ?? false,
     releaseOpen: (viewId, workspacePath) => tabHost()?.releaseProjectOpen(viewId, workspacePath),
   });
+  registerWorkbenchHandlers();
   registerGithubImportHandlers();
   // The handlers the renderer asks at mount register before the window: a later registration races a fast load.
   registerOnboardingHandlers({ onCompleted: () => noteLaunchChecks() });

@@ -1,4 +1,5 @@
 import type { GitPillDefaults, GitPrFailure, GitSnapshotRow } from './git-status.js';
+import type { ChromeWorkbenchSlot, WorkbenchStage } from './workbench.js';
 
 /** 36, not the design's 38; matches `chrome/tabs/geometry.ts`. */
 export const WINDOW_BAR_HEIGHT = 36;
@@ -44,6 +45,8 @@ export interface ChromeSlots {
   tabsHidden?: true;
   /** `rightStatus`, the dot on the chat-panel toggle, is absent while that panel is open (ONL-2455). `hasRight` is false where no chat runs, a Project shown in place with in-place-chat off, so the band draws no toggle for it (ONL-3462). */
   rails?: { left: boolean; right: boolean; rightStatus?: TabStatus; hasRight?: false };
+  /** Workbench shell projection: single-row 6-stage pipeline, active branch, AI engine, and project switcher state. */
+  workbench?: ChromeWorkbenchSlot;
   /** Facts, not the derived pill state: `@studio/git-ui` depends on this package, so the chrome runs `pillStateOf` itself. */
   git?: {
     row?: GitSnapshotRow;
@@ -70,7 +73,11 @@ export type ChromeSlotAction =
   /** `hidden` is main's order to set the rail, not a press; the chrome never sets it (ONL-3492). */
   | { tabId: string; slot: 'rail'; side: 'left' | 'right'; hidden?: boolean }
   | { tabId: string; slot: 'git'; kind: 'action' }
-  | { tabId: string; slot: 'git'; kind: 'pick'; option: string };
+  | { tabId: string; slot: 'git'; kind: 'pick'; option: string }
+  | { tabId: string; slot: 'stage'; stage: WorkbenchStage }
+  | { tabId: string; slot: 'projectsRail' }
+  | { tabId: string; slot: 'openSettings'; area?: 'ai' | 'mcp' | 'project' }
+  | { tabId: string; slot: 'openImport' };
 
 /** `full`: a light-dismiss popover closes only on a click inside the chrome page, so a shorter extent leaks the click to the tab below. */
 export type ChromeExtent =

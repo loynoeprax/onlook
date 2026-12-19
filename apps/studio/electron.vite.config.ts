@@ -136,6 +136,7 @@ function studioConfig(options: StudioConfigOptions, env: Record<string, string |
       },
     }],
     build: {
+      minify: false,
       rollupOptions: {
         input: {
           index: resolve(import.meta.dirname, 'src/main/index.ts'),
@@ -154,6 +155,7 @@ function studioConfig(options: StudioConfigOptions, env: Record<string, string |
     plugins: [thirdPartyPlugin(envDir, REACT_PINS), zodProseAnnotationPlugin()],
     envDir,
     build: {
+      minify: false,
       isolatedEntries: true,
       externalizeDeps: false,
       rollupOptions: {
@@ -185,6 +187,7 @@ function studioConfig(options: StudioConfigOptions, env: Record<string, string |
       },
     },
     build: {
+      ...(env['STUDIO_FAST_BUILD'] === '1' ? { minify: false } : {}),
       rollupOptions: {
         // Both pages sit at the renderer root: electron-vite's dev server serves
         // from there, so `${ELECTRON_RENDERER_URL}/chrome.html` resolves in dev

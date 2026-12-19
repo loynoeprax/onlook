@@ -395,6 +395,43 @@ const answers: Omit<StudioBridge, Inert> & Partial<Pick<StudioBridge, Inert>> = 
 
   reportSubmit: async () => ({ kind: 'queued' as const }),
   reportCapability: async () => false,
+
+  workbenchGetProfile: async ({ workspacePath }) => ({
+    workspacePath,
+    stage: 'design',
+    designWritePolicy: 'sandbox',
+    designSpecPath: '',
+    devCommand: '',
+    verifyCommand: 'pnpm tsc --noEmit',
+    deployCommand: '',
+    requirementSummary: '',
+    acceptanceCriteria: [],
+    updatedAt: new Date().toISOString(),
+  }),
+  workbenchSaveProfile: async (profile) => profile,
+  workbenchInspectRepo: async () => ({ ok: false, error: 'lab mode' }),
+  workbenchImportRepo: async () => ({ ok: false, error: 'lab mode' }),
+  workbenchSwitchBranch: async () => ({ ok: false, error: 'lab mode' }),
+  workbenchCreateCheckpoint: async () => ({ ok: false, error: 'lab mode' }),
+  workbenchListCheckpoints: async () => [],
+  workbenchRevertCheckpoint: async () => ({ ok: false, error: 'lab mode' }),
+  workbenchAnalyzeDiff: async ({ workspacePath }) => ({
+    workspacePath,
+    branch: 'main',
+    inspectedAt: new Date().toISOString(),
+    files: [],
+    hasRisk: false,
+    summary: '',
+  }),
+  workbenchRunVerify: async ({ command }) => ({
+    ok: true,
+    command: command ?? '',
+    exitCode: 0,
+    durationMs: 0,
+    output: '',
+    ranAt: new Date().toISOString(),
+  }),
+  workbenchCommit: async () => ({ ok: false, error: 'lab mode' }),
 };
 
 window.studio = { ...inertMethods(), ...answers };

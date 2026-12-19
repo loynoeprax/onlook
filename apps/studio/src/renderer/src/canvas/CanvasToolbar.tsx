@@ -16,10 +16,12 @@ import {
   GlyphPlayCircle,
   GlyphStopCircle,
   GlyphLoadingCircle,
+  PlayGlyph,
+  SquareCursorGlyph,
 } from '../icons/glyphs.js';
 import { PANEL_SURFACE } from '../panels/surface.js';
 import { CANVAS_TOOLBAR } from '../layout.js';
-import { type CanvasTool } from './store.js';
+import { type CanvasMode, type CanvasTool } from './store.js';
 import { ToolPreviewPopover } from './toolPreview/ToolPreviewPopover.jsx';
 import { useToolPreview } from './toolPreview/useToolPreview.js';
 import { useSpring } from './spring.js';
@@ -42,6 +44,8 @@ type CanvasToolbarState = 'idle' | 'starting' | 'running' | 'stopping';
 
 export interface CanvasToolbarProps {
   state?: CanvasToolbarState;
+  mode?: CanvasMode;
+  onModeChange?: (mode: CanvasMode) => void;
   tool?: CanvasTool;
   onToolChange?: (tool: CanvasTool) => void;
   /** Opens the file picker at once: placing an image has no armed mode to enter (ONL-2486). */
@@ -181,6 +185,8 @@ function Collapse({
 
 export function CanvasToolbar({
   state = 'idle',
+  mode = 'design',
+  onModeChange,
   tool = 'select',
   onToolChange,
   onPlaceImage,
@@ -229,6 +235,37 @@ export function CanvasToolbar({
     >
       <span aria-hidden="true" style={FROST} />
       <ToolPreviewPopover state={preview.state} id={preview.popoverId} running={isEngaged} hasFrames={hasFrames} />
+      {onModeChange !== undefined && (
+        <>
+          <ToggleButtonGroup
+            label={t('canvas.mode.label')}
+            type="single"
+            size="lg"
+            value={mode}
+            onChange={(next) => {
+              if (next === 'design' || next === 'interact') onModeChange(next);
+            }}
+            data-testid="canvas-mode"
+            data-mode={mode}
+          >
+            <ToggleButton
+              value="design"
+              label={t('canvas.mode.design')}
+              isIconOnly
+              icon={<SquareCursorGlyph width={GLYPH} height={GLYPH} />}
+              style={{ height: CONTROL_HEIGHT }}
+            />
+            <ToggleButton
+              value="interact"
+              label={t('canvas.mode.interact')}
+              isIconOnly
+              icon={<PlayGlyph width={GLYPH} height={GLYPH} />}
+              style={{ height: CONTROL_HEIGHT }}
+            />
+          </ToggleButtonGroup>
+          <Stack aria-hidden="true" style={DIVIDER} />
+        </>
+      )}
       <ToggleButtonGroup
         label={t('canvas.tools.label')}
         type="single"

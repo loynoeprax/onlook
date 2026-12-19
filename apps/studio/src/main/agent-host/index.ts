@@ -123,6 +123,8 @@ import type { HeldPromptOutcome } from '../telemetry/events.js';
 import { capture, resolveWorkspaceTelemetryProperties, workspaceTelemetryProperties, recordAgentCost } from '../telemetry/index.js';
 import { connectorInventoryProperties, connectorMenuProperties, connectorToolProperties } from './connector-telemetry.js';
 import { knownProject, noteWorkspaceOpened } from '../workspace/index.js';
+import { createTurnCheckpoint } from '../workbench/git-ops.js';
+import { getWorkbenchProfile } from '../workbench/store.js';
 import { renameProjectByAgent } from '../workspace/rename.js';
 import { createProjectTabByAgent } from '../workspace/agent-tab.js';
 import { startHolds } from '../project-setup/start-holds.js';
@@ -1284,10 +1286,26 @@ export class AgentHost {
         const handoffKey = target === undefined ? undefined : projectKey(target.cwd);
         const handoff = handoffKey === undefined ? undefined : this.pendingHandoff.get(handoffKey);
         const duringSetup = target !== undefined && steers(target) && latestTurnOpensSetupSteps(target.events) ? DURING_SETUP_CONTEXT : undefined;
+        let workbenchContext: string | undefined;
+        if (target !== undefined) {
+          const wbProfile = getWorkbenchProfile(target.cwd);
+          const policyRule = wbProfile.designWritePolicy === 'sandbox' && wbProfile.stage === 'design'
+            ? 'Design Safety Policy = SANDBOX: Build new interactive design prototypes in an isolated preview component/route (e.g. `src/__studio_preview__/`) reusing real project components/tokens. Do NOT overwrite or delete existing production pages, routes, API clients, or business state.'
+            : wbProfile.designWritePolicy === 'targeted'
+              ? 'Design Safety Policy = TARGETED PATCH: Only modify the specifically selected component incrementally. Preserve all existing exports, hooks, API calls, and unrelated logic.'
+              : 'Design Safety Policy = FREE (demo/sandbox workspace).';
+          const specRule = wbProfile.designSpecPath
+            ? `Active Design System Spec: ${wbProfile.designSpecPath} (follow its visual tokens and typography).`
+            : '';
+          workbenchContext = `[Workbench Stage: ${wbProfile.stage}] ${policyRule} ${specRule}`.trim();
+          if (!answersQuestion) {
+            void createTurnCheckpoint(target.cwd, command.text.slice(0, 60)).catch(() => {});
+          }
+        }
         const starting = target === undefined || answersQuestion ? undefined : await this.placeStudioQuote(target, command.quote);
         const context = joinNamingContext(
-          joinNamingContext(joinNamingContext(joinNamingContext(joinNamingContext(command.context, naming), starting?.context), handoff), dismissed),
-          duringSetup,
+          joinNamingContext(joinNamingContext(joinNamingContext(joinNamingContext(joinNamingContext(command.context, naming), starting?.context), handoff), dismissed), duringSetup),
+          workbenchContext,
         );
         // The funnel fires at the backend, not here: a held prompt may never go (ONL-2294).
         const acceptance = acceptPromptCommand(

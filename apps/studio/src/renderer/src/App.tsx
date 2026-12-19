@@ -7,7 +7,6 @@ import { ReactFlowProvider } from '@xyflow/react';
 import { HStack, Stack } from '@astryxdesign/core/Layout';
 import { ResizeHandle, useResizable } from '@astryxdesign/core/Resizable';
 import { Canvas } from './canvas/Canvas.js';
-import { CanvasModeSwitch } from './canvas/CanvasModeSwitch.js';
 import { FollowOutline } from './canvas/agentCursor/FollowOutline.js';
 import {
   PANEL_LIMITS,
@@ -48,6 +47,9 @@ import { LAYER } from './overlay/layers.js';
 import { useFlag } from './flags/store.js';
 import { projectChatOff, useWorkspaceStore } from './workspace/store.js';
 import { selectStartHold, useProjectSetupStore } from './project-setup/store.js';
+import { ProjectSwitcherRail } from './workbench/ProjectSwitcherRail.js';
+import { WorkbenchStageOverlay } from './workbench/StageViews.js';
+import { useWorkbenchStore } from './workbench/store.js';
 
 const CanvasSurface = memo(Canvas);
 const ChatSurface = memo(ChatRegion);
@@ -71,7 +73,14 @@ export function App({
   const isExportOpen = useExportPanel((state) => state.isOpen);
   const inPlaceChat = useFlag('in-place-chat');
   const isChatOff = useWorkspaceStore((state) => projectChatOff(state.workspace, inPlaceChat));
+  const workspacePath = useWorkspaceStore((state) => state.workspace?.workspacePath);
+  const activeStage = useWorkbenchStore((state) => state.profile?.stage ?? 'design');
   const startHold = useProjectSetupStore(selectStartHold);
+
+  useEffect(() => {
+    if (!workspacePath) return;
+    void useWorkbenchStore.getState().loadForProject(workspacePath);
+  }, [workspacePath]);
 
   /* Two ids for one behaviour: the registry is keyed by binding, so its
      conflict guard sees each combo. */
@@ -155,141 +164,130 @@ export function App({
       {...(restoredWorkspace ? { restoredWorkspace } : {})}
       {...(creating ? { creating } : {})}
     >
-      <Stack style={{ position: 'relative', width: '100%', height: '100%' }}>
-        {/* ⚠️ Stays inside `ConnectFlowProvider`'s children: the provider swaps
-            them for the project switcher, and unmounting with them takes Create
-            PR off a screen where submitting lands in an unseen transcript
-            (ONL-1935). */}
-        <EditorBarSlot onExitToProjects={onExitToProjects} onConnectGithub={openGithub} isExportOpen={isExportOpen} />
-        <Dialog isOpen={githubOpen} onOpenChange={(open) => { if (!open) closeGithub(); }}
-          purpose="form" width={SETTINGS_FLOW_WIDTH} maxHeight={SETTINGS_FLOW_HEIGHT} style={{ height: SETTINGS_FLOW_HEIGHT }} data-testid="github-status-dialog">
-          {githubOpen && <GithubImportFlow entryPoint="topbar" onClose={closeGithub} onOpen={closeGithub} />}
-        </Dialog>
+      <HStack style={{ position: 'relative', width: '100%', height: '100%', overflow: 'hidden' }}>
+        <ProjectSwitcherRail />
+        <Stack style={{ position: 'relative', flex: '1 1 auto', minWidth: 0, height: '100%' }}>
+          {/* ⚠️ Stays inside `ConnectFlowProvider`'s children: the provider swaps
+              them for the project switcher, and unmounting with them takes Create
+              PR off a screen where submitting lands in an unseen transcript
+              (ONL-1935). */}
+          <EditorBarSlot onExitToProjects={onExitToProjects} onConnectGithub={openGithub} isExportOpen={isExportOpen} />
+          <Dialog isOpen={githubOpen} onOpenChange={(open) => { if (!open) closeGithub(); }}
+            purpose="form" width={SETTINGS_FLOW_WIDTH} maxHeight={SETTINGS_FLOW_HEIGHT} style={{ height: SETTINGS_FLOW_HEIGHT }} data-testid="github-status-dialog">
+            {githubOpen && <GithubImportFlow entryPoint="topbar" onClose={closeGithub} onOpen={closeGithub} />}
+          </Dialog>
 
-        {/* THE PANELS ARE OVERLAYS, NOT COLUMNS: `inset: 0` is what keeps a
-            panel from moving React Flow's bounds, measured at 259px of jump on
-            the Design→Interact toggle (ONL-1889). */}
-        <Stack
-          as="main"
-          aria-label={t('canvas.region.label')}
-          data-testid="canvas-region"
-          style={{ position: 'absolute', inset: 0, zIndex: LAYER.base }}
-        >
-          <RegionErrorBoundary region="canvas">
-            <ReactFlowProvider>
-              <CanvasSurface startHold={startHold} />
-            </ReactFlowProvider>
-          </RegionErrorBoundary>
+          {/* THE PANELS ARE OVERLAYS, NOT COLUMNS: `inset: 0` is what keeps a
+              panel from moving React Flow's bounds, measured at 259px of jump on
+              the Design→Interact toggle (ONL-1889). */}
           <Stack
-            aria-hidden
-            data-testid="mode-band-surface"
-            style={{
-              position: 'absolute',
-              top: 0,
-              left: 0,
-              right: 0,
-              height: REGION.modeBand,
-              zIndex: LAYER.raised,
-              pointerEvents: 'none',
-              backgroundColor: 'var(--studio-ground)',
-              ...(chromeHidden && !isInteract ? { display: 'none' } : {}),
-            }}
-          />
+            as="main"
+            aria-label={t('canvas.region.label')}
+            data-testid="canvas-region"
+            style={{ position: 'absolute', inset: 0, zIndex: LAYER.base }}
+          >
+            <RegionErrorBoundary region="canvas">
+              <ReactFlowProvider>
+                <CanvasSurface startHold={startHold} />
+              </ReactFlowProvider>
+            </RegionErrorBoundary>
+          </Stack>
+
+          {activeStage !== 'design' && (
+            <div
+              style={{
+                position: 'absolute',
+                top: 0,
+                bottom: 0,
+                left: 0,
+                right: rightHidden ? 0 : chat.size,
+                zIndex: LAYER.raised,
+                display: 'flex',
+              }}
+            >
+              <WorkbenchStageOverlay stage={activeStage} />
+            </div>
+          )}
+
+          <TipsToast />
+
+          {activeStage === 'design' && (
+            <HStack
+              as="aside"
+              aria-label={isCode ? t('code.panel.label') : leftPanelView === 'artifacts' ? t('rail.artifacts') : t('sidebar.label')}
+              width={REGION.rail + left.size}
+              className="left-panel-width"
+              data-testid="sidebar"
+              style={panelStyle('left')}
+            >
+              <Rail head={<LogoMenu />} {...(isInteract ? {} : { foot: <RailFoot /> })} />
+              <RegionErrorBoundary region="sidebar" key={leftPanelView}
+                fallbackStyle={{ flex: '1 1 auto', minWidth: 0, ...SURFACE, borderRight: HAIRLINE }}>
+                <LeftPanelContent view={leftPanelView} width={left.size - 1}>
+                  {isCode ? <CodeSurface /> : leftPanelView === 'artifacts' ? <ArtifactsSurface /> : <SidebarSurface />}
+                </LeftPanelContent>
+              </RegionErrorBoundary>
+              {!leftHidden && <ResizeHandle
+                resizable={left.props}
+                tabIndex={-1}
+                aria-hidden="true"
+                className="panel-resize-handle"
+              >
+                <span aria-hidden="true" className="panel-resize-edge" />
+              </ResizeHandle>}
+            </HStack>
+          )}
+
+          <HStack
+            as="aside"
+            aria-label={t('chat.title')}
+            width={chat.size}
+            data-testid="chat-region"
+            style={panelStyle('right')}
+          >
+            {!rightHidden && <ResizeHandle
+              resizable={chat.props}
+              isReversed
+              tabIndex={-1}
+              aria-hidden="true"
+              className="panel-resize-handle"
+            >
+              <span aria-hidden="true" className="panel-resize-edge" />
+            </ResizeHandle>}
+            <RegionErrorBoundary region="chat">
+              {/* Over the chat, not instead of it: the draft and scroll survive an export (ONL-2593). */}
+              <div style={{ position: 'relative', display: 'flex', flex: '1 1 auto', minWidth: 0, minHeight: 0 }}>
+                {/* Hidden, not unmounted: the export panel is translucent (ONL-2593). */}
+                <div style={{ display: 'flex', flex: '1 1 auto', minWidth: 0, minHeight: 0, ...(isExportOpen ? { visibility: 'hidden' } : {}) }}>
+                  {isChatOff ? null : <ChatSurface />}
+                </div>
+                <ExportPanel submitShareFix={async (nodeId, text) => {
+                  const doc = useCanvasStore.getState().doc;
+                  if (!doc?.nodes[nodeId]) return false;
+                  const nodes = Object.values(doc.nodes);
+                  const result = await submitChatPrompt({ text, frames: {
+                    selectedFrameIds: [nodeId], frameName: node => doc.nodes[node]?.name,
+                    nodeAt: node => canvasNodeFacts(doc.nodes[node], t, nodes),
+                  } });
+                  return result.outcome === 'accepted';
+                }} />
+              </div>
+            </RegionErrorBoundary>
+          </HStack>
+
+          {activeStage === 'design' && <CanvasCorner cover={covered} />}
+          <TipsDialog />
+          <TourHost />
 
           <Stack
             align="center"
-            justify="center"
-            style={{
-              position: 'absolute',
-              top: 0,
-              insetInline: 0,
-              height: REGION.modeBand,
-              pointerEvents: 'none',
-              zIndex: LAYER.over,
-              ...(chromeHidden && !isInteract ? { display: 'none' } : {}),
-            }}
-            data-testid="mode-band"
+            style={{ position: 'absolute', top: 8, insetInline: 0, pointerEvents: 'none', zIndex: LAYER.over, ...(chromeHidden && !isInteract ? { display: 'none' } : {}) }}
           >
-            <CanvasModeSwitch />
+            {!(chromeHidden && !isInteract) && <div style={{ pointerEvents: 'auto' }}><CanvasNotice place="mode-band" /></div>}
           </Stack>
+          <FollowOutline />
         </Stack>
-
-        <TipsToast />
-
-        <HStack
-          as="aside"
-          aria-label={isCode ? t('code.panel.label') : leftPanelView === 'artifacts' ? t('rail.artifacts') : t('sidebar.label')}
-          width={REGION.rail + left.size}
-          className="left-panel-width"
-          data-testid="sidebar"
-          style={panelStyle('left')}
-        >
-          <Rail head={<LogoMenu />} {...(isInteract ? {} : { foot: <RailFoot /> })} />
-          <RegionErrorBoundary region="sidebar" key={leftPanelView}
-            fallbackStyle={{ flex: '1 1 auto', minWidth: 0, ...SURFACE, borderRight: HAIRLINE }}>
-            <LeftPanelContent view={leftPanelView} width={left.size - 1}>
-              {isCode ? <CodeSurface /> : leftPanelView === 'artifacts' ? <ArtifactsSurface /> : <SidebarSurface />}
-            </LeftPanelContent>
-          </RegionErrorBoundary>
-          {!leftHidden && <ResizeHandle
-            resizable={left.props}
-            tabIndex={-1}
-            aria-hidden="true"
-            className="panel-resize-handle"
-          >
-            <span aria-hidden="true" className="panel-resize-edge" />
-          </ResizeHandle>}
-        </HStack>
-
-        <HStack
-          as="aside"
-          aria-label={t('chat.title')}
-          width={chat.size}
-          data-testid="chat-region"
-          style={panelStyle('right')}
-        >
-          {!rightHidden && <ResizeHandle
-            resizable={chat.props}
-            isReversed
-            tabIndex={-1}
-            aria-hidden="true"
-            className="panel-resize-handle"
-          >
-            <span aria-hidden="true" className="panel-resize-edge" />
-          </ResizeHandle>}
-          <RegionErrorBoundary region="chat">
-            {/* Over the chat, not instead of it: the draft and scroll survive an export (ONL-2593). */}
-            <div style={{ position: 'relative', display: 'flex', flex: '1 1 auto', minWidth: 0, minHeight: 0 }}>
-              {/* Hidden, not unmounted: the export panel is translucent (ONL-2593). */}
-              <div style={{ display: 'flex', flex: '1 1 auto', minWidth: 0, minHeight: 0, ...(isExportOpen ? { visibility: 'hidden' } : {}) }}>
-                {isChatOff ? null : <ChatSurface />}
-              </div>
-              <ExportPanel submitShareFix={async (nodeId, text) => {
-                const doc = useCanvasStore.getState().doc;
-                if (!doc?.nodes[nodeId]) return false;
-                const nodes = Object.values(doc.nodes);
-                const result = await submitChatPrompt({ text, frames: {
-                  selectedFrameIds: [nodeId], frameName: node => doc.nodes[node]?.name,
-                  nodeAt: node => canvasNodeFacts(doc.nodes[node], t, nodes),
-                } });
-                return result.outcome === 'accepted';
-              }} />
-            </div>
-          </RegionErrorBoundary>
-        </HStack>
-
-        <CanvasCorner cover={covered} />
-        <TipsDialog />
-        <TourHost />
-
-        <Stack
-          align="center"
-          style={{ position: 'absolute', top: REGION.modeBand, insetInline: 0, pointerEvents: 'none', zIndex: LAYER.over, ...(chromeHidden && !isInteract ? { display: 'none' } : {}) }}
-        >
-          {!(chromeHidden && !isInteract) && <div style={{ pointerEvents: 'auto' }}><CanvasNotice place="mode-band" /></div>}
-        </Stack>
-        <FollowOutline />
-      </Stack>
+      </HStack>
     </ConnectFlowProvider>
   );
 }
