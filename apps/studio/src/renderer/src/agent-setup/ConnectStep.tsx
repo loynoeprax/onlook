@@ -131,7 +131,12 @@ export function ConnectStep({ entryPoint, onContinue, hasBack, onBack, onSkip, a
   useEffect(() => {
     if (first === undefined && firstConnected !== undefined) setFirst(firstConnected);
   }, [first, firstConnected]);
-  const preferred = savedPreferred !== undefined && connected.includes(savedPreferred) ? savedPreferred : first !== undefined && connected.includes(first) ? first : firstConnected;
+  const preferred =
+    (savedPreferred === 'claude' || savedPreferred === 'codex') && connected.includes(savedPreferred)
+      ? savedPreferred
+      : (first === 'claude' || first === 'codex') && connected.includes(first)
+        ? first
+        : firstConnected;
   const isCloudOn = useFlag('cloudMcp');
   const appRows = useAgentAppsStore((s) => s.rows);
   const signIns = useAgentAppsStore((s) => s.signIns);

@@ -17,6 +17,7 @@ import { clearSettingsSetup, useSettingsDialogStore } from './settingsDialogStor
 import { ExperimentalPane, SettingsNavigation, type SettingsPaneId } from './ExperimentalPane.js';
 
 export function redetectForSetup(harness: HarnessId): void {
+  if (harness === 'antigravity') return;
   const { claude, tapClaude, tapCodex } = useAgentSetupStore.getState();
   if (harness === 'claude' && (claude.status === 'signing-in' || claude.status === 'awaiting-code')) return;
   void (harness === 'claude' ? tapClaude('settings') : tapCodex());
@@ -72,6 +73,7 @@ export function SettingsSurface(): React.JSX.Element {
     [setHarness],
   );
   const onSetUp = useCallback((harness: HarnessId): void => {
+    if (harness === 'antigravity') return;
     setOpen(harness);
     redetectForSetup(harness);
   }, []);

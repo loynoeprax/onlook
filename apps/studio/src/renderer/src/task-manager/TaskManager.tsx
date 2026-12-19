@@ -10,7 +10,7 @@ import { Text } from '@astryxdesign/core/Text';
 import { TASK_MANAGER_HEADER_HEIGHT, TASK_MANAGER_TRAFFIC_LIGHTS, type StudioPart, type TaskGroup, type TaskManagerSnapshot, type TaskRow, type WindowControlsEdge } from '@studio/events';
 
 import { intlLocale, t, type StringKey } from '@studio/i18n';
-import { ChipGlyph, ClaudeMarkIcon, FolderIcon, OpenAiMarkIcon, ProjectsIcon, ReloadIcon, ServerGlyph, WindowGlyph } from '../icons/glyphs.js';
+import { AntigravityMarkIcon, ChipGlyph, ClaudeMarkIcon, FolderIcon, OpenAiMarkIcon, ProjectsIcon, ReloadIcon, ServerGlyph, WindowGlyph } from '../icons/glyphs.js';
 import './task-manager.css';
 import { taskLines, type SortKey, type TaskLine, type TaskSort } from './lines.js';
 
@@ -78,7 +78,7 @@ function rowName(row: TaskRow): string {
   switch (subject.kind) {
     case 'tab': return subject.name;
     case 'frames': return subject.projectName ?? t('taskManager.frames.name');
-    case 'harness': return t(subject.harness === 'claude' ? 'taskManager.harness.claude' : 'taskManager.harness.codex');
+    case 'harness': return t(subject.harness === 'claude' ? 'taskManager.harness.claude' : subject.harness === 'antigravity' ? 'taskManager.harness.antigravity' : 'taskManager.harness.codex');
     case 'dev_server': return subject.projectName ?? t('taskManager.devServer.name');
     case 'studio': return t(PART_LABEL[subject.part]);
   }
@@ -97,7 +97,7 @@ function rowIcon(row: TaskRow): IconType {
   switch (subject.kind) {
     case 'tab': return subject.purpose === 'projects' ? ProjectsIcon : FolderIcon;
     case 'frames': return WindowGlyph;
-    case 'harness': return subject.harness === 'claude' ? ClaudeMarkIcon : OpenAiMarkIcon;
+    case 'harness': return subject.harness === 'claude' ? ClaudeMarkIcon : subject.harness === 'antigravity' ? AntigravityMarkIcon : OpenAiMarkIcon;
     case 'dev_server': return ServerGlyph;
     case 'studio': return ChipGlyph;
   }

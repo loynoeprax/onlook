@@ -42,7 +42,7 @@ export function resolveDefaultModel(
     if (choices === undefined || choices.length === 0) return { model: 'opus' };
     const opus = findModelChoice(choices, 'opus');
     if (opus) return { model: 'opus', resolved: opus.resolvedModel ?? opus.value };
-  } else {
+  } else if (harness === 'codex') {
     const sol = choices?.filter((choice) => /^gpt-\d+(?:\.\d+)*-sol$/.test(choice.value))
       .sort((left, right) => {
         const leftVersion = left.value.slice(4, -4).split('.').map(Number);
@@ -55,7 +55,7 @@ export function resolveDefaultModel(
       })[0];
     if (sol) return { model: sol.value, resolved: sol.resolvedModel ?? sol.value };
   }
-  const fallback = providerDefault ?? (choices === undefined ? undefined : providerDefaultModel(choices));
+  const fallback = providerDefault ?? (choices === undefined ? undefined : providerDefaultModel(choices)) ?? (harness === 'antigravity' ? choices?.[0]?.value : undefined);
   if (fallback !== undefined) return { model: fallback, resolved: fallback };
   return harness === 'claude' ? { model: PROVIDER_DEFAULT_MODEL } : undefined;
 }
@@ -119,12 +119,20 @@ export function findModelChoice(
   );
 }
 
-export type HarnessId = 'claude' | 'codex';
+export type SetupHarnessId = 'claude' | 'codex';
 
-export const HARNESS_IDS = ['claude', 'codex'] as const satisfies readonly HarnessId[];
+export const SETUP_HARNESS_IDS = ['claude', 'codex'] as const satisfies readonly SetupHarnessId[];
 
-/** Per Harness: true while main's launch check has yet to answer for it. */
-export type LaunchCheckQueue = Readonly<Record<HarnessId, boolean>>;
+export function isSetupHarnessId(value: unknown): value is SetupHarnessId {
+  return SETUP_HARNESS_IDS.some((id) => id === value);
+}
+
+export type HarnessId = SetupHarnessId | 'antigravity';
+
+export const HARNESS_IDS = ['claude', 'codex', 'antigravity'] as const satisfies readonly HarnessId[];
+
+/** Per Setup Harness: true while main's launch check has yet to answer for it. */
+export type LaunchCheckQueue = Readonly<Record<SetupHarnessId, boolean>>;
 
 export const NO_LAUNCH_CHECK_QUEUED: LaunchCheckQueue = { claude: false, codex: false };
 

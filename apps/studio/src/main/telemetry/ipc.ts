@@ -7,6 +7,7 @@ import {
   ARTIFACT_EXPORT_BATCH_OUTCOMES,
   type ArtifactExportBatchOutcome,
   HARNESS_IDS,
+  SETUP_HARNESS_IDS,
   CODE_OPEN_CONFIDENCES,
   CODE_OPEN_METHODS,
   CODE_OPEN_TARGETS,
@@ -229,7 +230,7 @@ export function receiveRendererTelemetry(payload: RendererTelemetryEvent, render
     case 'agent_setup_skipped':
     case 'agent_setup_opened': {
       const props = payload.properties;
-      if (!isRecord(props) || !oneOf(HARNESS_IDS, props.provider) || !oneOf(SETUP_ENTRY_POINTS, props.entry_point)) return;
+      if (!isRecord(props) || !oneOf(SETUP_HARNESS_IDS, props.provider) || !oneOf(SETUP_ENTRY_POINTS, props.entry_point)) return;
       if (payload.event === 'agent_setup_skipped') recordAgentSetupStep(props.provider, 'skipped', { entryPoint: props.entry_point, reason: 'provider_detected' });
       else recordAgentSetupOpened(props.provider, props.entry_point, renderer);
       return;

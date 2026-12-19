@@ -9,6 +9,7 @@ export const SWITCH_NAMES = {
   agentRecord: 'STUDIO_AGENT_RECORD',
   agentReplay: 'STUDIO_AGENT_REPLAY',
   agentVerify: 'STUDIO_AGENT_VERIFY',
+  agyBin: 'STUDIO_AGY_BIN',
   autoUpdate: 'STUDIO_AUTO_UPDATE',
   backgrounding: 'STUDIO_BACKGROUNDING',
   chatFixture: 'STUDIO_CHAT_FIXTURE',

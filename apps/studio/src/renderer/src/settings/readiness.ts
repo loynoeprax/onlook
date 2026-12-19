@@ -74,6 +74,7 @@ export function readinessByHarness(
   return {
     claude: claude === 'idle' && queued.claude ? 'checking' : claudeReadiness(claude, claudeDetail),
     codex: codex === 'idle' && queued.codex ? 'checking' : codexReadiness(codex),
+    antigravity: 'ready',
   };
 }
 

@@ -1,4 +1,4 @@
-import type { HarnessId } from '@studio/events';
+import { isSetupHarnessId, type HarnessId } from '@studio/events';
 import { HARNESSES } from '@studio/onboarding-ui/state';
 import { isConnected, type SetupFacts } from '../agents/mapping.js';
 
@@ -8,6 +8,7 @@ export function canContinue(facts: Pick<SetupFacts, 'claude' | 'codex' | 'touche
 }
 
 export function skipsDetectedSetup(facts: Pick<SetupFacts, 'claude' | 'codex' | 'touched'>, harness: HarnessId): boolean {
+  if (!isSetupHarnessId(harness)) return false;
   return !facts.touched[harness] && isConnected(facts, harness);
 }
 

@@ -8,15 +8,18 @@ function holdReason(code: string | undefined): StartHold['reason'] | null {
   return code === 'cli_missing' ? 'not-installed' : null;
 }
 
-const USABLE: Record<HarnessId, string> = { claude: 'signed-in', codex: 'ready' };
-const SETTLED: Record<HarnessId, ReadonlySet<string>> = {
+const USABLE: Partial<Record<HarnessId, string>> = { claude: 'signed-in', codex: 'ready' };
+const SETTLED: Partial<Record<HarnessId, ReadonlySet<string>>> = {
   claude: new Set<ClaudeSetupState['status']>(['signed-in', 'signed-out', 'failed', 'verification-failed']),
   codex: new Set<CodexSetupStatus>(['ready', 'signed-out', 'failed', 'broken', 'unsupported', 'outdated']),
 };
 
 /** Undefined while a check, a sign-in or a download is under way. */
 export function setupUsable(harness: HarnessId, status: string): boolean | undefined {
-  return SETTLED[harness].has(status) ? status === USABLE[harness] : undefined;
+  const settled = SETTLED[harness];
+  const usable = USABLE[harness];
+  if (settled === undefined || usable === undefined) return true;
+  return settled.has(status) ? status === usable : undefined;
 }
 
 /** A turn id restarts at each session's first turn, so a turn is known by both. */

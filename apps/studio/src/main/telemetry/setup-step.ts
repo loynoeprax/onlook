@@ -1,5 +1,5 @@
 import { capture } from './index.js';
-import { HARNESS_IDS } from '@studio/events';
+import { SETUP_HARNESS_IDS } from '@studio/events';
 import type { TelemetryProperties, SetupSkipReason } from './events.js';
 import { markAgentSetupCompleted, resetSetupCompletionCacheForTesting } from './setup-completion.js';
 import { classifySetupFailure, rememberSetupFailure, type SetupFailureInput } from './setup-failure.js';
@@ -74,7 +74,7 @@ export function recordCodexSetupState(
 }
 
 export function checkSetupAbandoned(onlyProvider?: Provider): void {
-  for (const provider of onlyProvider === undefined ? HARNESS_IDS : [onlyProvider]) {
+  for (const provider of onlyProvider === undefined ? SETUP_HARNESS_IDS : [onlyProvider]) {
     const attempt = attempts[provider];
     if (attempt === undefined) continue;
     delete attempts[provider];
@@ -83,7 +83,7 @@ export function checkSetupAbandoned(onlyProvider?: Provider): void {
 }
 
 export function abandonSetupForRenderer(renderer: number): void {
-  for (const provider of HARNESS_IDS) {
+  for (const provider of SETUP_HARNESS_IDS) {
     if (attempts[provider]?.renderer === renderer) checkSetupAbandoned(provider);
   }
 }

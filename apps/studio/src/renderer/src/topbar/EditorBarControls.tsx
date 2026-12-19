@@ -118,7 +118,7 @@ export function EditorBarSlot({
         test: wbVerify ? (wbVerify.ok ? 'passed' : 'warning') : wbDiff?.hasRisk ? 'warning' : 'idle',
         release: activeStage === 'release' ? 'active' : 'idle',
       },
-      aiLabel: harness === 'claude' ? 'Claude Code' : 'Codex',
+      aiLabel: harness === 'antigravity' ? 'Antigravity' : harness === 'claude' ? 'Claude Code' : 'Codex',
       changedCount: wbDiff?.files.length ?? 0,
       hasDiffRisk: wbDiff?.hasRisk === true,
       projectsRailOpen,

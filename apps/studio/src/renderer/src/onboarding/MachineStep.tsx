@@ -2,7 +2,7 @@ import { Button } from '@astryxdesign/core/Button';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Text } from '@astryxdesign/core/Text';
 import { VisuallyHidden } from '@astryxdesign/core/VisuallyHidden';
-import { machineHasFailure, MACHINE_AGENT_HELP, type HarnessId, type MachineCheckId } from '@studio/events';
+import { machineHasFailure, MACHINE_AGENT_HELP, type HarnessId, type MachineCheckId, type SetupHarnessId } from '@studio/events';
 import { CopyBlock } from '@studio/onboarding-ui';
 import { CircleCheckIcon, CodeBracketsGlyph, ConsoleIcon, CopyIcon, FolderIcon, GlyphLoadingCircle, GlyphOpenPrompt, WindowGlyph } from '../icons/glyphs.js';
 import { t } from '@studio/i18n';
@@ -17,7 +17,7 @@ const ACTION_LABELS = { install: 'machine.install', choose: 'machine.choose', fi
 /** White for what Onlook does for you, muted for what you choose or have to sort out (ONL-3111). */
 const ACTION_VARIANTS = { install: 'primary', choose: 'secondary', fix: 'secondary' } as const;
 /** Named as the person knows them: Codex's agent signs in with ChatGPT. */
-const AGENT_LABELS = { claude: 'machine.open.claude', codex: 'machine.open.chatgpt' } as const;
+const AGENT_LABELS: Record<SetupHarnessId, 'machine.open.claude' | 'machine.open.chatgpt'> = { claude: 'machine.open.claude', codex: 'machine.open.chatgpt' };
 /** With the focus-ring padding below it, the title sits 24px under the wordmark, where the prototype draws it (ONL-3111). */
 const HEADER_DROP = 'var(--spacing-5)';
 // The prototype's rhythm needs room the window's own 600px floor does not have; there the screen keeps the tighter one it had (ONL-3111).
@@ -112,9 +112,9 @@ function CheckDetail({ state, agents, onCopy, onHelp, onOpenAgent }: {
         onCopy={() => onCopy(prompt)}
         actions={agents.map((harness) => ({
           id: harness,
-          label: t(AGENT_LABELS[harness]),
+          label: t(AGENT_LABELS[harness as SetupHarnessId]),
           copiesFirst: true,
-          onPress: () => { onOpenAgent(harness); },
+          onPress: () => { onOpenAgent(harness as SetupHarnessId); },
         }))}
         testId="machine-copy-block"
       />
@@ -184,6 +184,6 @@ export function MachineStep(props: { aside?: React.ReactNode; onContinue: () => 
       onCloseDetail={closeMachineDetail}
       onCopy={copyMachineCommand}
       onHelp={() => { if (detail?.help !== undefined) void openMachineHelp(detail.help); }}
-      onOpenAgent={(harness) => { void openMachineHelp(MACHINE_AGENT_HELP[harness]); }} />
+      onOpenAgent={(harness) => { const help = MACHINE_AGENT_HELP[harness]; if (help !== undefined) void openMachineHelp(help); }} />
   );
 }

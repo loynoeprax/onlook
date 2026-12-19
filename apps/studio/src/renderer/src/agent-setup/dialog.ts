@@ -7,7 +7,7 @@ import type { AgentSetupState } from './store.js';
 export type SetupDialogFacts = Pick<AgentSetupState, 'claude' | 'claudeSettled' | 'codex' | 'code' | 'codexSignInAttempted' | 'inFlight'>;
 
 export function mappedSetupFor(harness: HarnessId, facts: SetupDialogFacts, strings: AgentSetupStrings, now = Date.now()): MappedSetup {
-  const flight = facts.inFlight[harness];
+  const flight = facts.inFlight[harness === 'claude' ? 'claude' : 'codex'];
   // `check` counts too: a Check again drew the in-flight sheet without its shimmer, so the sheet read as hung (ONL-2496).
   const busy = flight.detect || flight.submit || flight.signIn || flight.check;
   return harness === 'claude'

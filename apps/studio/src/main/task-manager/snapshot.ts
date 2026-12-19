@@ -157,6 +157,7 @@ export function buildSnapshot(inputs: SnapshotInputs, baseline: CpuBaseline | un
   const harness = (row: PsRow): Placed | undefined => {
     if (row.exe === 'claude') return { key: 'harness:claude', group: 'agent', subject: { kind: 'harness', harness: 'claude' } };
     if (row.exe === 'codex') return { key: 'harness:codex', group: 'agent', subject: { kind: 'harness', harness: 'codex' } };
+    if (row.exe === 'agy') return { key: 'harness:antigravity', group: 'agent', subject: { kind: 'harness', harness: 'antigravity' } };
     return undefined;
   };
 

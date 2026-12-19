@@ -19,6 +19,7 @@ import { acquireCodex, type AcquireFailure } from './acquire.js';
 import { createClaudeBrowsers } from '../claude/browsers.js';
 import { startChatGptLogin, type LoginHandle } from './login.js';
 import { CodexSetupModel, type CodexFailureState, type CodexLogin, type CodexOperation, type CodexRun } from './model.js';
+import { detectedCodexRoot } from './locate.js';
 import { CODEX_VERSION, codexCacheRoot, codexInstallRoot } from './paths.js';
 import { validateCodex, type ValidationFailure } from './validate.js';
 import { log } from '../log/index.js';
@@ -134,7 +135,7 @@ class CodexHost {
     if (this.login !== undefined) return;
     if (this.readyStillHolds()) return;
 
-    const root = codexInstallRoot();
+    const root = detectedCodexRoot();
     const resolved = resolveCodex(root);
     if (resolved !== null && checkHealth(resolved, root).ok) {
       this.model.grantConsent();
@@ -213,7 +214,7 @@ class CodexHost {
 
   private readyStillHolds(): boolean {
     if (!this.model.isReady()) return false;
-    const root = codexInstallRoot();
+    const root = detectedCodexRoot();
     const resolved = resolveCodex(root);
     if (resolved !== null && checkHealth(resolved, root).ok) return true;
     this.model.copyMissing();
@@ -328,7 +329,7 @@ class CodexHost {
     try {
       if (this.acquisition !== undefined) await this.acquisition.promise;
       if (!this.model.ownsLogin(owner.login)) return;
-      const root = codexInstallRoot();
+      const root = detectedCodexRoot();
       const handle = await (this.options.startLogin ?? startChatGptLogin)({ root });
       void handle.completed.catch(() => undefined);
       if (!this.model.ownsLogin(owner.login)) {
@@ -396,7 +397,7 @@ function hasPreviousInstall(): boolean {
 export async function prepareCodexForSession(): Promise<void | false> {
   if (devSwitches.codexRoot !== undefined) return;
   await host?.preCheck();
-  const root = codexInstallRoot();
+  const root = detectedCodexRoot();
   if (!checkHealth(resolveCodex(root), root).ok) return false;
 }
 

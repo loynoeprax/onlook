@@ -8,6 +8,7 @@ export interface AskMethod {
 const ASK_METHOD: Record<HarnessId, AskMethod> = {
   claude: { tool: 'AskUserQuestion' },
   codex: { tool: 'request_user_input' },
+  antigravity: {},
 };
 
 export function askMethod(harness: HarnessId | undefined): AskMethod {

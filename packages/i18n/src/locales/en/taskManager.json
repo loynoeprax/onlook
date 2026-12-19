@@ -17,6 +17,7 @@
   "taskManager.group.app": "{app}",
   "taskManager.harness.claude": "Claude",
   "taskManager.harness.codex": "ChatGPT",
+  "taskManager.harness.antigravity": "Antigravity",
   "taskManager.devServer.name": "Dev server",
   "taskManager.devServer.port": "Port {port}",
   "taskManager.frames.name": "Frames",

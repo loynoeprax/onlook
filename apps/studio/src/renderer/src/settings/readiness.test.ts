@@ -130,9 +130,9 @@ describe('offersSetUp', () => {
 
 describe('readinessByHarness', () => {
   it('maps both harnesses at once', () => {
-    expect(readinessByHarness('signed-in', 'checking')).toEqual({ claude: 'ready', codex: 'checking' });
-    expect(readinessByHarness('signed-out', 'unsupported')).toEqual({ claude: 'not-signed-in', codex: 'not-installed' });
-    expect(readinessByHarness('awaiting-code', 'signing-in')).toEqual({ claude: 'sign-in-incomplete', codex: 'checking' });
+    expect(readinessByHarness('signed-in', 'checking')).toEqual({ claude: 'ready', codex: 'checking', antigravity: 'ready' });
+    expect(readinessByHarness('signed-out', 'unsupported')).toEqual({ claude: 'not-signed-in', codex: 'not-installed', antigravity: 'ready' });
+    expect(readinessByHarness('awaiting-code', 'signing-in')).toEqual({ claude: 'sign-in-incomplete', codex: 'checking', antigravity: 'ready' });
   });
 });
 
@@ -140,18 +140,18 @@ describe('an agent the launch check has not reached yet', () => {
   const queued = { claude: true, codex: true } as const;
 
   it('reads checking while idle, not a verdict (ONL-3676)', () => {
-    expect(readinessByHarness('idle', 'idle', undefined, queued)).toEqual({ claude: 'checking', codex: 'checking' });
+    expect(readinessByHarness('idle', 'idle', undefined, queued)).toEqual({ claude: 'checking', codex: 'checking', antigravity: 'ready' });
   });
 
   it('keeps every verdict main already holds', () => {
-    expect(readinessByHarness('signed-in', 'ready', undefined, queued)).toEqual({ claude: 'ready', codex: 'ready' });
-    expect(readinessByHarness('verification-failed', 'broken', 'turn-usage-limit', queued)).toEqual({ claude: 'needs-attention', codex: 'not-installed' });
-    expect(readinessByHarness('signed-out', 'signed-out', undefined, queued)).toEqual({ claude: 'not-signed-in', codex: 'not-signed-in' });
+    expect(readinessByHarness('signed-in', 'ready', undefined, queued)).toEqual({ claude: 'ready', codex: 'ready', antigravity: 'ready' });
+    expect(readinessByHarness('verification-failed', 'broken', 'turn-usage-limit', queued)).toEqual({ claude: 'needs-attention', codex: 'not-installed', antigravity: 'ready' });
+    expect(readinessByHarness('signed-out', 'signed-out', undefined, queued)).toEqual({ claude: 'not-signed-in', codex: 'not-signed-in', antigravity: 'ready' });
   });
 
   it('offers Set up again on idle once the check is no longer queued, as a stopped check leaves it (ONL-2496)', () => {
     const released = readinessByHarness('idle', 'idle', undefined, { claude: false, codex: false });
-    expect(released).toEqual({ claude: 'needs-attention', codex: 'not-installed' });
+    expect(released).toEqual({ claude: 'needs-attention', codex: 'not-installed', antigravity: 'ready' });
     expect(offersSetUp(released.claude)).toBe(true);
     expect(offersSetUp(released.codex)).toBe(true);
   });
@@ -160,12 +160,12 @@ describe('an agent the launch check has not reached yet', () => {
 describe('the Agent row Settings draws from the setup store (ONL-3676)', () => {
   it('reads Checking at launch, and the verdict main holds once the launch check releases each agent', () => {
     resetAgentSetupForTesting();
-    expect(settingsReadiness(useAgentSetupStore.getState())).toEqual({ claude: 'checking', codex: 'checking' });
+    expect(settingsReadiness(useAgentSetupStore.getState())).toEqual({ claude: 'checking', codex: 'checking', antigravity: 'ready' });
     useAgentSetupStore.getState().applyLaunchQueue({ claude: false, codex: true });
-    expect(settingsReadiness(useAgentSetupStore.getState())).toEqual({ claude: 'needs-attention', codex: 'checking' });
+    expect(settingsReadiness(useAgentSetupStore.getState())).toEqual({ claude: 'needs-attention', codex: 'checking', antigravity: 'ready' });
     useAgentSetupStore.getState().applyLaunchQueue({ claude: false, codex: false });
     const released = settingsReadiness(useAgentSetupStore.getState());
-    expect(released).toEqual({ claude: 'needs-attention', codex: 'not-installed' });
+    expect(released).toEqual({ claude: 'needs-attention', codex: 'not-installed', antigravity: 'ready' });
     expect(offersSetUp(released.claude) && offersSetUp(released.codex)).toBe(true);
     resetAgentSetupForTesting();
   });

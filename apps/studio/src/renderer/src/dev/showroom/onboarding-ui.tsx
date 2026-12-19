@@ -36,7 +36,7 @@ import { Focused, isTargeted, noop, type Category, type Gallery, type Story } fr
 
 const STRINGS = onboardingUiStrings();
 
-function TerminalFailureStill({ harness }: { harness: HarnessId }): React.JSX.Element {
+function TerminalFailureStill({ harness }: { harness: 'claude' | 'codex' }): React.JSX.Element {
   const targeted = isTargeted(`terminal-failure-${harness}`);
   const state: SetupState = { harness, state: 'fallback', command: harness === 'claude' ? CLAUDE_LOGIN_COMMAND : 'codex login' };
   return <SetupDialog state={state} isOpen isInline={!targeted} actionError={t('onboarding.setup.terminalOpenFailed')} onOpenChange={noop} onAction={noop} strings={STRINGS} glyphs={CARD_GLYPHS} />;
@@ -334,7 +334,7 @@ function chatStory(harness: HarnessId, label: string, id: string, state: SetupSt
   };
 }
 
-function chatStories(harness: HarnessId, label: string, fixtures: Record<string, SetupState>): Story[] {
+function chatStories(harness: 'claude' | 'codex', label: string, fixtures: Record<string, SetupState>): Story[] {
   return CHAT_CARD_STATES[harness].map((id) => chatStory(harness, label, id, fixtures[id]!));
 }
 

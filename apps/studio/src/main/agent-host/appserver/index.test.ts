@@ -14,6 +14,7 @@ const saved = {
   STUDIO_FLAGS: process.env['STUDIO_FLAGS'],
   STUDIO_HARNESS: process.env['STUDIO_HARNESS'],
   STUDIO_CODEX_ROOT: process.env['STUDIO_CODEX_ROOT'],
+  STUDIO_AGY_BIN: process.env['STUDIO_AGY_BIN'],
 };
 
 afterAll(() => {
@@ -32,6 +33,7 @@ function useOwnStateRoot(name: string): string {
   delete process.env['STUDIO_FIRST_RUN'];
   delete process.env['STUDIO_FLAGS'];
   delete process.env['STUDIO_HARNESS'];
+  process.env['STUDIO_AGY_BIN'] = '';
   resetOnboardingCache();
   resetSettingsCache();
   return root;

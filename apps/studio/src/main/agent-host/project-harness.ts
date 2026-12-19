@@ -46,8 +46,9 @@ export function forgetProjectHarness(cwd: string): void {
 
 /** A Project that never got an answer follows the Settings default (ONL-2914). */
 export function projectHarness(cwd: string): HarnessId {
-  if (onlyClaudeRuns(cwd)) return 'claude';
-  return pinnedHarness() ?? boundHarness(cwd) ?? selectedHarness();
+  const chosen = pinnedHarness() ?? boundHarness(cwd) ?? selectedHarness();
+  if (onlyClaudeRuns(cwd) && chosen === 'codex') return 'claude';
+  return chosen;
 }
 
 /** Codex runs every command unasked, so in the person's own folder only Claude, whose destructive commands Onlook stops, runs (ONL-3462). */

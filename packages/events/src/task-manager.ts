@@ -8,7 +8,7 @@ export type StudioPart = 'main' | 'gpu' | 'band' | 'utility' | 'spare_tab' | 'ta
 export type TaskSubject =
   | { kind: 'tab'; tabId: string; name: string; purpose: 'projects' | 'project' }
   | { kind: 'frames'; tabId?: string; projectName?: string; addresses: string[]; frameCount: number; artifactCount: number; frames: TaskFrame[] }
-  | { kind: 'harness'; harness: 'claude' | 'codex' }
+  | { kind: 'harness'; harness: 'claude' | 'codex' | 'antigravity' }
   | { kind: 'dev_server'; tabId?: string; projectName?: string; port?: number }
   | { kind: 'studio'; part: StudioPart };
 

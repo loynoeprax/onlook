@@ -1,11 +1,12 @@
 import type { HarnessId } from '@studio/events';
 import { t } from '@studio/i18n';
-import { codexInstallRoot } from '../../codex/paths.js';
+import { detectedCodexRoot } from '../../codex/locate.js';
 import { prepareCodexForSession } from '../../codex/index.js';
 import { log } from '../../log/index.js';
 import { resolvedHarness } from '../../settings/resolve.js';
 import { stateRoot } from '../../state/root.js';
 import type { AgentBackend } from '../backend.js';
+import { agyBin } from '../acp/index.js';
 import { checkHealth, resolveCodex } from './resolve.js';
 import { AppServerSession } from './session.js';
 import type { AppServerSessionOptions } from './session.js';
@@ -15,14 +16,15 @@ import { wslProject } from '../../env/wsl.js';
 
 const logger = log('agent-host');
 
-/** Only an explicit `codex` selects codex; an absent or unreadable choice is Claude (ONL-2120). */
 export function selectedHarness(): HarnessId {
-  return resolvedHarness() === 'codex' ? 'codex' : 'claude';
+  const chosen = resolvedHarness();
+  if (chosen !== undefined) return chosen;
+  return agyBin() !== undefined ? 'antigravity' : 'claude';
 }
 
-/** No PATH lookup: `which codex` finds the JS shim, which answers wrongly without crashing. */
+/** Prefer explicit override, then a healthy managed install, then a healthy system install (Linux). */
 export function codexRoot(): string | undefined {
-  return devSwitches.codexRoot ?? codexInstallRoot();
+  return detectedCodexRoot();
 }
 
 /** Always a session: returning nothing on an unusable codex made the host fall through to Claude. */

@@ -3,6 +3,7 @@ import { IconStar } from '@central-icons-react/round-outlined-radius-1-stroke-1.
 import type { CardGlyphs, TileGlyphs } from '@studio/onboarding-ui';
 import {
   AiProvidersIcon,
+  AntigravityMarkIcon,
   ClaudeMarkIcon,
   CloudDownloadIcon,
   ConsoleIcon,
@@ -23,6 +24,7 @@ export const TILE_GLYPHS: TileGlyphs = {
   claude: glyph(ClaudeMarkIcon),
   codex: glyph(OpenAiMarkIcon),
   opencode: glyph(OpenCodeMarkIcon),
+  antigravity: glyph(AntigravityMarkIcon),
   other: glyph(AiProvidersIcon),
   star: <IconStar size={16} />,
   // Central's star draws through a mask with a fixed id, shared by every star on the page, so filling one filled
@@ -42,6 +44,7 @@ export const TILE_GLYPHS: TileGlyphs = {
 export const CARD_GLYPHS: CardGlyphs = {
   claude: glyph(ClaudeMarkIcon, 'sm'),
   codex: glyph(OpenAiMarkIcon, 'sm'),
+  antigravity: glyph(AntigravityMarkIcon, 'sm'),
   spinner: (
     <span style={SPIN}>
       <GlyphLoadingCircle width={18} height={18} />

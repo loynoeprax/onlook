@@ -230,6 +230,7 @@ import { IdleProcesses } from './idle-process.js';
 import { invalidateImageGc } from '../images/gc-epoch.js';
 import { liveCanvasImageIds } from '../canvas/index.js';
 import { codexRoot, createAppServerSession, selectedHarness } from './appserver/index.js';
+import { createAcpSession, probeAcpConnection } from './acp/index.js';
 import { bindProjectHarness, onlyClaudeRuns, prefetchProjectHarness, projectHarness } from './project-harness.js';
 import { hasAgentAnswer } from './transcript-protocol.js';
 import { hasUserMessage } from './user-message.js';
@@ -992,7 +993,9 @@ export class AgentHost {
         const runtime = runtimeOfAsker ?? this.defaultHarness();
         const result = await (runtime === 'appserver'
           ? Promise.resolve(probeCodexConnection(codexSetupStatus(), codexRoot()))
-          : this.checkClaudeConnection(abort.signal));
+          : runtime === 'acp'
+            ? probeAcpConnection()
+            : this.checkClaudeConnection(abort.signal));
         if (this.probeRun !== run) return this.machine;
         this.probed = result;
         this.emitMachine(result, runtime);
@@ -1507,17 +1510,26 @@ export class AgentHost {
     // Before the choice, so a Project from before the Harness field reads its history off this thread (ONL-3441).
     await prefetchProjectHarness(cwd);
     const harness = storedHarness(projectHarness(cwd));
-    await checkWslTools(cwd, ['git', 'node', harness === 'appserver' ? 'codex' : 'claude']);
+    await checkWslTools(cwd, ['git', 'node', harness === 'appserver' ? 'codex' : harness === 'acp' ? 'agy' : 'claude']);
 
     // A resume restores the conversation into the model only; the transcript is ours (ONL-1913).
-    const plan = harness === 'appserver' ? ({ kind: 'appserver' } as const) : await planSession(cwd);
+    const plan =
+      harness === 'appserver'
+        ? ({ kind: 'appserver' } as const)
+        : harness === 'acp'
+          ? ({ kind: 'acp' } as const)
+          : await planSession(cwd);
     await holdStartForProof(cwd);
     // The tab may have closed while this planned (ONL-2264).
     if (!this.isWanted(cwd)) return;
 
     // A resume keeps its own record; a read that fails starts on defaults (ONL-2183).
     const isResume =
-      plan.kind === 'appserver' ? storedAppServerThread(cwd) !== undefined : plan.kind === 'resume';
+      plan.kind === 'appserver'
+        ? storedAppServerThread(cwd) !== undefined
+        : plan.kind === 'acp'
+          ? false
+          : plan.kind === 'resume';
     const preference = ((): ChatPreference => {
       try {
         return (isResume ? preferenceFor(cwd, harness) : seedPreference(cwd, harness)) ?? {};
@@ -1896,6 +1908,47 @@ export class AgentHost {
       });
       // No fallthrough to Claude, and no welcome: only the session knows at resume time whether this is a first meeting.
       adopt(appserver);
+      return;
+    }
+
+    if (plan.kind === 'acp') {
+      const restoredAcp = await restoredTranscript(cwd, 'acp');
+      if (!this.isWanted(cwd)) return;
+
+      const acp = createAcpSession({
+        cwd,
+        ...(model === undefined ? {} : { model }),
+        ...effort,
+        ...permissionMode,
+        ...(restoredAcp.length > 0 ? { restoredEvents: restoredAcp } : {}),
+        keepRaw: this.isDev,
+        onEvent,
+        onState: emitState,
+        onConnection: emitConnection,
+        onTurnEnded: (summary) => {
+          recordAgentTurnEnded(acpRef, summary);
+          recordAgentTurnSeen(acpRef, cwd, summary);
+          recordSetupStepsEnded(acpRef, summary, acp.events);
+        },
+        onTurnStarted: (turnId, origin) => recordAgentTurnStarted(acpRef, { turnId, origin }),
+        onTurnStalled: (turnId, silentMs) => recordAgentTurnStalled(acpRef, { turnId, silentMs }),
+        onEnded: (end) => {
+          recordAgentSessionEnded(acpRef, end);
+        },
+        onExited: () => {
+          this.stale.add(projectKey(cwd));
+        },
+      });
+      const acpRef: AgentSessionRef = {
+        repoIdentity: workspace.repoIdentity,
+        sessionId: acp.id,
+        harness,
+      };
+      recordAgentSessionStarted(acpRef, {
+        ...(model === undefined ? {} : { model }),
+        isAuthenticated: null,
+      });
+      adopt(acp);
       return;
     }
 

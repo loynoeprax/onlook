@@ -1,9 +1,9 @@
 import { join } from 'node:path';
-import { isHarnessId } from '@studio/events';
+import { isSetupHarnessId, type SetupHarnessId } from '@studio/events';
 import { readStateFile, writeStateFile } from '../state/file.js';
 import { stateRoot } from '../state/root.js';
 
-type Provider = 'claude' | 'codex';
+type Provider = SetupHarnessId;
 
 let cache: { path: string; providers: Set<Provider> } | undefined;
 
@@ -14,7 +14,7 @@ function load(): NonNullable<typeof cache> {
   try {
     const file = readStateFile(path, 1);
     if (file.kind === 'data' && Array.isArray(file.data)) {
-      providers = file.data.filter(isHarnessId);
+      providers = file.data.filter(isSetupHarnessId);
     }
   } catch {}
   cache = { path, providers: new Set(providers) };
