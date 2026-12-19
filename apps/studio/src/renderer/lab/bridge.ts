@@ -452,6 +452,23 @@ const answers: Omit<StudioBridge, Inert> & Partial<Pick<StudioBridge, Inert>> = 
   }),
   workbenchSaveSpec: async ({ spec }) => spec,
   workbenchCreateGithubRepo: async () => ({ ok: false, error: 'lab mode' }),
+  workbenchDiscoverTests: async ({ workspacePath }) => ({
+    workspacePath,
+    detectedRunner: 'unknown',
+    suggestedCommand: '',
+    files: [],
+    totalCases: 0,
+    scannedAt: new Date().toISOString(),
+  }),
+  workbenchRunTest: async ({ command }) => ({
+    ok: true,
+    command: command ?? '',
+    exitCode: 0,
+    durationMs: 0,
+    output: '',
+    ranAt: new Date().toISOString(),
+  }),
+  workbenchStopTest: async () => false,
 };
 
 window.studio = { ...inertMethods(), ...answers };

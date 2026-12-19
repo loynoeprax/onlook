@@ -147,6 +147,9 @@ import type {
   SpecChangedEvent,
   SpecLoadRequest,
   SpecSaveRequest,
+  TestDiscoveryResult,
+  TestRunRequest,
+  TestStreamEvent,
   TurnCheckpoint,
   VerifyRunRequest,
   VerifyRunResult,
@@ -393,6 +396,9 @@ export const CHANNELS = {
     workbenchGetSpec: { name: 'workbench:getSpec', from: TAB, request: one<SpecLoadRequest>(), response: of<LivingSpec>(), tab: 'workbenchGetSpec' },
     workbenchSaveSpec: { name: 'workbench:saveSpec', from: TAB, request: one<SpecSaveRequest>(), response: of<LivingSpec>(), tab: 'workbenchSaveSpec' },
     workbenchCreateGithubRepo: { name: 'workbench:createGithubRepo', from: TAB, request: one<CreateGithubRepoRequest>(), response: of<CreateGithubRepoResult>(), tab: 'workbenchCreateGithubRepo' },
+    workbenchDiscoverTests: { name: 'workbench:discoverTests', from: TAB, request: one<{ workspacePath: string }>(), response: of<TestDiscoveryResult>(), tab: 'workbenchDiscoverTests' },
+    workbenchRunTest: { name: 'workbench:runTest', from: TAB, request: one<TestRunRequest>(), response: of<VerifyRunResult>(), tab: 'workbenchRunTest' },
+    workbenchStopTest: { name: 'workbench:stopTest', from: TAB, request: one<{ workspacePath: string }>(), response: of<boolean>(), tab: 'workbenchStopTest' },
   },
   send: {
     previewAction: { name: 'preview:action', from: PREVIEW, request: one<PreviewAction>(), preview: 'act' },
@@ -545,5 +551,6 @@ export const CHANNELS = {
     panelsChanged: { name: 'panels:changed', payload: of<PanelsState>(), tab: 'onPanelsChanged' },
     taskManagerSnapshot: { name: 'taskManager:snapshot', payload: of<TaskManagerSnapshot>(), taskManager: 'onSnapshot' },
     workbenchSpecChanged: { name: 'workbench:specChanged', payload: of<SpecChangedEvent>(), tab: 'onSpecChanged' },
+    workbenchTestStream: { name: 'workbench:testStream', payload: of<TestStreamEvent>(), tab: 'onTestStream' },
   },
 } as const satisfies ChannelTable;

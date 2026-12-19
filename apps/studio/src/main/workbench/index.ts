@@ -19,6 +19,13 @@ import {
 } from './spec-store.js';
 import { setSpecChangeListener, stopAllSpecWatchers } from './spec-watcher.js';
 import {
+  discoverWorkspaceTests,
+  runWorkspaceTestStream,
+  setTestStreamListener,
+  stopAllTests,
+  stopWorkspaceTest,
+} from './test-runner.js';
+import {
   getWorkbenchProfile,
   listCheckpoints,
   saveWorkbenchProfile,
@@ -28,8 +35,12 @@ export function registerWorkbenchHandlers(): void {
   setSpecChangeListener((event) => {
     broadcastToRenderers(IPC_EMIT.workbenchSpecChanged, event);
   });
+  setTestStreamListener((event) => {
+    broadcastToRenderers(IPC_EMIT.workbenchTestStream, event);
+  });
   app.once('will-quit', () => {
     stopAllSpecWatchers();
+    stopAllTests();
   });
 
   handle(IPC_INVOKE.workbenchGetProfile, (_event, request) =>
@@ -73,5 +84,14 @@ export function registerWorkbenchHandlers(): void {
   );
   handle(IPC_INVOKE.workbenchCreateGithubRepo, (_event, request) =>
     createGithubRepository(request),
+  );
+  handle(IPC_INVOKE.workbenchDiscoverTests, (_event, request) =>
+    discoverWorkspaceTests(request.workspacePath),
+  );
+  handle(IPC_INVOKE.workbenchRunTest, (_event, request) =>
+    runWorkspaceTestStream(request),
+  );
+  handle(IPC_INVOKE.workbenchStopTest, (_event, request) =>
+    stopWorkspaceTest(request.workspacePath),
   );
 }

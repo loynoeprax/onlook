@@ -365,3 +365,58 @@ export type CreateGithubRepoResult =
       profile: ProjectWorkbenchProfile;
     }
   | { ok: false; error: string };
+
+export type TestFrameworkKind = 'bun' | 'vitest' | 'playwright' | 'node-test' | 'node-script' | 'jest' | 'unknown';
+
+export interface DiscoveredTestCase {
+  id: string;
+  title: string;
+  suite?: string;
+  filePath: string;
+  line: number;
+  assertions: number;
+  framework: TestFrameworkKind;
+}
+
+export interface DiscoveredTestFile {
+  filePath: string;
+  framework: TestFrameworkKind;
+  cases: DiscoveredTestCase[];
+  runCommand: string;
+}
+
+export interface TestDiscoveryResult {
+  workspacePath: string;
+  detectedRunner: TestFrameworkKind;
+  suggestedCommand: string;
+  files: DiscoveredTestFile[];
+  totalCases: number;
+  scannedAt: string;
+}
+
+export interface TestRunRequest {
+  workspacePath: string;
+  command?: string;
+  filePath?: string;
+  caseTitle?: string;
+  runId?: string;
+}
+
+export interface TestStreamEvent {
+  runId: string;
+  workspacePath: string;
+  kind: 'start' | 'chunk' | 'case' | 'done';
+  command?: string;
+  filePath?: string;
+  chunk?: string;
+  stream?: 'stdout' | 'stderr';
+  caseResult?: {
+    title: string;
+    status: 'passed' | 'failed' | 'skipped';
+    durationMs?: number;
+  };
+  ok?: boolean;
+  exitCode?: number;
+  durationMs?: number;
+  ts: string;
+}
