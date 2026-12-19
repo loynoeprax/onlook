@@ -53,7 +53,13 @@ const PROTECTED_PATTERNS: readonly RegExp[] = [
   /(^|\/)(package\.json|pnpm-lock\.yaml|bun\.lock|tsconfig(\.[^.]+)?\.json|vite\.config\.[^/]+)$/i,
 ];
 
+function isSpecArtifactPath(filePath: string): boolean {
+  const normalized = filePath.replace(/\\/g, '/');
+  return /^\.onlook\/specs\//.test(normalized);
+}
+
 function isProtectedPath(filePath: string): boolean {
+  if (isSpecArtifactPath(filePath)) return false;
   const normalized = filePath.replace(/\\/g, '/');
   return PROTECTED_PATTERNS.some((pattern) => pattern.test(normalized));
 }
@@ -448,10 +454,12 @@ export async function analyzeWorkspaceDiff(workspacePath: string): Promise<DiffG
     }
 
     const deletedRatio = totalLines > 0 ? deleted / totalLines : 0;
+    const isSpec = isSpecArtifactPath(filePath);
     const isProtected = isProtectedPath(filePath);
     const isHeavyShrink =
-      (deleted >= 60 && deleted > added * 1.5) ||
-      (totalLines >= 40 && deletedRatio >= 0.35 && deleted > added * 1.4);
+      !isSpec &&
+      ((deleted >= 60 && deleted > added * 1.5) ||
+        (totalLines >= 40 && deletedRatio >= 0.35 && deleted > added * 1.4));
 
     let status: DiffGuardFile['status'] = 'ok';
     let reason: string | undefined;

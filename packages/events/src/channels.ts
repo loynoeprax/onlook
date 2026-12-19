@@ -141,6 +141,9 @@ import type {
   RepoImportCustomRequest,
   RepoImportCustomResult,
   RepoInspectResult,
+  LivingSpec,
+  SpecLoadRequest,
+  SpecSaveRequest,
   TurnCheckpoint,
   VerifyRunRequest,
   VerifyRunResult,
@@ -384,6 +387,8 @@ export const CHANNELS = {
     workbenchAnalyzeDiff: { name: 'workbench:analyzeDiff', from: TAB, request: one<{ workspacePath: string }>(), response: of<DiffGuardReport>(), tab: 'workbenchAnalyzeDiff' },
     workbenchRunVerify: { name: 'workbench:runVerify', from: TAB, request: one<VerifyRunRequest>(), response: of<VerifyRunResult>(), tab: 'workbenchRunVerify' },
     workbenchCommit: { name: 'workbench:commit', from: TAB, request: one<WorkbenchCommitRequest>(), response: of<WorkbenchCommitResult>(), tab: 'workbenchCommit' },
+    workbenchGetSpec: { name: 'workbench:getSpec', from: TAB, request: one<SpecLoadRequest>(), response: of<LivingSpec>(), tab: 'workbenchGetSpec' },
+    workbenchSaveSpec: { name: 'workbench:saveSpec', from: TAB, request: one<SpecSaveRequest>(), response: of<LivingSpec>(), tab: 'workbenchSaveSpec' },
   },
   send: {
     previewAction: { name: 'preview:action', from: PREVIEW, request: one<PreviewAction>(), preview: 'act' },

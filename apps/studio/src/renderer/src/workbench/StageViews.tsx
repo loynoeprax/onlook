@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { AcceptanceCriterion, WorkbenchStage } from '@studio/events';
 import { CodePanelSurface } from '../code/CodePanelSurface.js';
+import { LivingSpecStudio } from './LivingSpecStudio.js';
 import { useCanvasStore } from '../canvas/store.js';
 import { useWorkspaceStore } from '../workspace/store.js';
 import { useServerStore } from '../server/store.js';
@@ -69,177 +70,6 @@ function DiffGuardBanner(): React.JSX.Element | null {
           ))}
       </div>
       {notice && <div style={{ fontSize: 11.5, fontWeight: 500 }}>{notice}</div>}
-    </div>
-  );
-}
-
-function DemandStageView(): React.JSX.Element {
-  const profile = useWorkbenchStore((s) => s.profile);
-  const saveProfile = useWorkbenchStore((s) => s.saveProfile);
-  const setStage = useWorkbenchStore((s) => s.setStage);
-
-  const [summary, setSummary] = useState(profile?.requirementSummary ?? '');
-  const [newAc, setNewAc] = useState('');
-  const [newTarget, setNewTarget] = useState<'both' | 'desktop' | 'mobile'>('both');
-
-  useEffect(() => {
-    setSummary(profile?.requirementSummary ?? '');
-  }, [profile?.workspacePath, profile?.requirementSummary]);
-
-  const criteria = profile?.acceptanceCriteria ?? [];
-  const activeTask = profile?.tasks?.find((item) => item.id === profile.activeTaskId) ?? profile?.tasks?.[0];
-
-  const handleAddCriterion = async (): Promise<void> => {
-    if (!newAc.trim() || !profile) return;
-    const item: AcceptanceCriterion = {
-      id: `ac-${Date.now()}`,
-      text: newAc.trim(),
-      target: newTarget,
-      status: 'pending',
-    };
-    await saveProfile({ acceptanceCriteria: [...criteria, item] });
-    setNewAc('');
-  };
-
-  const handleSendToDesign = async (): Promise<void> => {
-    await saveProfile({ requirementSummary: summary });
-    await setStage('design');
-    if (summary.trim()) {
-      const acLines = criteria.map((c, idx) => `${idx + 1}. [${c.target}] ${c.text}`).join('\n');
-      void submitChatPrompt({
-        text: `Generate an interactive desktop (1440×900) and mobile (390×844) prototype on the canvas based on the following requirements:\n\n${summary.trim()}${acLines ? `\n\nAcceptance Criteria:\n${acLines}` : ''}`,
-      });
-    }
-  };
-
-  return (
-    <div className="wb-stage-scroll">
-      <div className="wb-stage-inner">
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-          <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <span style={{ fontSize: 16, fontWeight: 650 }}>Requirements & Project Constraints</span>
-              {activeTask && (
-                <span className="wb-badge wb-badge-neutral">{activeTask.title}</span>
-              )}
-            </div>
-            <div style={{ color: 'var(--color-text-secondary)', marginTop: 2 }}>
-              Define goals and acceptance criteria for this task, then hand off directly to Project Chat to generate an interactive prototype on the Design canvas.
-            </div>
-          </div>
-          <div style={{ display: 'flex', gap: 8 }}>
-            <button type="button" className="wb-btn-primary" onClick={() => void handleSendToDesign()}>
-              Generate Design Canvas →
-            </button>
-          </div>
-        </div>
-
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 }}>
-          <div className="wb-card">
-            <span style={{ color: 'var(--color-text-secondary)' }}>Code Protection</span>
-            <span className="wb-badge wb-badge-ok" style={{ alignSelf: 'flex-start' }}>
-              {profile?.designWritePolicy === 'sandbox'
-                ? 'Sandbox Isolation (Safe)'
-                : profile?.designWritePolicy === 'targeted'
-                  ? 'Targeted Edits'
-                  : 'Free Rewrite'}
-            </span>
-          </div>
-          <div className="wb-card">
-            <span style={{ color: 'var(--color-text-secondary)' }}>Design System Spec</span>
-            <span className="wb-mono" style={{ fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {profile?.designSpecPath || 'Not bound (configure in Project Settings)'}
-            </span>
-          </div>
-        </div>
-
-        <div className="wb-card">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={{ fontWeight: 600 }}>Objective & Scope</span>
-            <button
-              type="button"
-              className="wb-btn-secondary"
-              onClick={() => void saveProfile({ requirementSummary: summary })}
-            >
-              Save Notes
-            </button>
-          </div>
-          <textarea
-            className="wb-textarea"
-            rows={5}
-            value={summary}
-            onChange={(e) => setSummary(e.target.value)}
-            placeholder="Describe the user workflow, key fields, and layout requirements for Desktop (1440×900) and Mobile (390×844)…"
-          />
-        </div>
-
-        <div className="wb-card">
-          <div style={{ fontWeight: 600 }}>Acceptance Criteria (verified in Test stage)</div>
-          <div style={{ display: 'flex', gap: 8 }}>
-            <input
-              className="wb-input"
-              style={{ flex: 1 }}
-              value={newAc}
-              onChange={(e) => setNewAc(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') void handleAddCriterion();
-              }}
-              placeholder="Add an acceptance criterion, e.g. Total weight recalculates live and mobile has zero horizontal overflow"
-            />
-            <select
-              className="wb-select"
-              style={{ width: 148 }}
-              value={newTarget}
-              onChange={(e) => setNewTarget(e.target.value as 'both' | 'desktop' | 'mobile')}
-            >
-              <option value="both">Desktop + Mobile</option>
-              <option value="desktop">Desktop</option>
-              <option value="mobile">Mobile</option>
-            </select>
-            <button type="button" className="wb-btn-secondary" onClick={() => void handleAddCriterion()}>
-              + Add
-            </button>
-          </div>
-          {criteria.length === 0 ? (
-            <div style={{ color: 'var(--color-text-secondary)' }}>No acceptance criteria yet. Add one above to track verification.</div>
-          ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              {criteria.map((item) => (
-                <div
-                  key={item.id}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 8,
-                    padding: '7px 10px',
-                    borderRadius: 7,
-                    border: '1px solid var(--color-border, #e4e4e7)',
-                  }}
-                >
-                  <span>{item.text}</span>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <span className="wb-badge wb-badge-neutral">
-                      {item.target === 'both' ? 'Both' : item.target === 'desktop' ? 'Desktop' : 'Mobile'}
-                    </span>
-                    <button
-                      type="button"
-                      className="wb-btn-secondary"
-                      onClick={() =>
-                        void saveProfile({
-                          acceptanceCriteria: criteria.filter((c) => c.id !== item.id),
-                        })
-                      }
-                    >
-                      Remove
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
     </div>
   );
 }
@@ -679,7 +509,7 @@ export function WorkbenchStageOverlay({ stage }: { stage: WorkbenchStage }): Rea
 
   return (
     <div className="wb-stage-surface" data-testid={`workbench-stage-${stage}`}>
-      {stage === 'demand' && <DemandStageView />}
+      {stage === 'demand' && <LivingSpecStudio />}
       {stage === 'develop' && <DevelopStageView />}
       {stage === 'preview' && <PreviewStageView />}
       {stage === 'test' && <TestStageView />}

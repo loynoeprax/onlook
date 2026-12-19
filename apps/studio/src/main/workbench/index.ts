@@ -11,6 +11,10 @@ import {
   switchBranchInRepo,
 } from './git-ops.js';
 import {
+  getLivingSpec,
+  saveLivingSpec,
+} from './spec-store.js';
+import {
   getWorkbenchProfile,
   listCheckpoints,
   saveWorkbenchProfile,
@@ -49,5 +53,11 @@ export function registerWorkbenchHandlers(): void {
   );
   handle(IPC_INVOKE.workbenchCommit, (_event, request) =>
     commitWorkspaceChanges(request),
+  );
+  handle(IPC_INVOKE.workbenchGetSpec, (_event, request) =>
+    getLivingSpec(request),
+  );
+  handle(IPC_INVOKE.workbenchSaveSpec, (_event, request) =>
+    saveLivingSpec(request.workspacePath, request.spec),
   );
 }

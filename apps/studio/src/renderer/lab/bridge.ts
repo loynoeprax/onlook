@@ -433,6 +433,24 @@ const answers: Omit<StudioBridge, Inert> & Partial<Pick<StudioBridge, Inert>> = 
     ranAt: new Date().toISOString(),
   }),
   workbenchCommit: async () => ({ ok: false, error: 'lab mode' }),
+  workbenchGetSpec: async ({ taskId, taskTitle }) => ({
+    schemaVersion: 1,
+    taskId,
+    title: taskTitle || 'Untitled Task',
+    version: 1,
+    thesis: { id: 'thesis', facet: 'brief', text: '', locked: false, struck: false },
+    activeFacets: ['brief', 'copy', 'arch', 'data'],
+    items: [],
+    flowNodes: [],
+    flowEdges: [],
+    archNodes: [],
+    archEdges: [],
+    entities: [],
+    entityEdges: [],
+    excluded: [],
+    updatedAt: new Date().toISOString(),
+  }),
+  workbenchSaveSpec: async ({ spec }) => spec,
 };
 
 window.studio = { ...inertMethods(), ...answers };

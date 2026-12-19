@@ -98,6 +98,10 @@ import { IconMagnifyingGlass } from '@central-icons-react/round-outlined-radius-
 import { IconRuler } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconRuler';
 import { IconSettingsGear2 } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconSettingsGear2';
 import { IconShield } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconShield';
+import { IconGrid } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconGrid';
+import { IconCompassRound } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconCompassRound';
+import { IconLayersThree } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconLayersThree';
+import { IconTable } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconTable';
 import { IconCode } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconCode';
 import { IconBubbleText } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconBubbleText';
 import { IconChainLink1 } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconChainLink1';
@@ -321,6 +325,11 @@ export const GlyphFolderAdd = IconFolderAddLeft;
 export const GlyphSettings = IconSettingsGear2;
 export const GlyphBranch = IconBranch;
 export const GlyphShield = IconShield;
+export const GlyphGrid = IconGrid;
+export const GlyphCompass = IconCompassRound;
+export const GlyphLayers = IconLayersThree;
+export const GlyphTable = IconTable;
+export const GlyphTextLines = IconText1;
 /** The machine checklist's developer-tools row. `IconCodeBrackets`, not `GlyphCode`: `IconCode` frames the `</>` in the rounded square the helper row's terminal already uses (ONL-3111). */
 export const CodeBracketsGlyph = IconCodeBrackets;
 

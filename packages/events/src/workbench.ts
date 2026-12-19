@@ -180,3 +180,96 @@ export interface ChromeWorkbenchSlot {
   hasDiffRisk?: boolean;
   projectsRailOpen?: boolean;
 }
+
+export type SpecFacetId = 'brief' | 'copy' | 'arch' | 'data' | 'sec';
+
+export interface SpecItem {
+  id: string;
+  facet: SpecFacetId;
+  label?: string;
+  text: string;
+  locked: boolean;
+  struck: boolean;
+  mark?: string;
+  pin?: number;
+  revised?: boolean;
+  oldText?: string;
+  answer?: string;
+  aiAnswer?: string;
+}
+
+export interface SpecGraphNode {
+  id: string;
+  facet: SpecFacetId;
+  title: string;
+  subtitle?: string;
+  group?: string;
+  kind?: 'flow' | 'arch';
+  locked: boolean;
+  struck: boolean;
+  mark?: string;
+  pin?: number;
+  revised?: boolean;
+  aiAnswer?: string;
+}
+
+export interface SpecGraphEdge {
+  id: string;
+  source: string;
+  target: string;
+  sourceHandle?: string;
+  targetHandle?: string;
+  label?: string;
+}
+
+export interface SpecEntityField {
+  id: string;
+  name: string;
+  type: string;
+  pk?: boolean;
+  fk?: boolean;
+  locked: boolean;
+  struck: boolean;
+  mark?: string;
+  pin?: number;
+  revised?: boolean;
+  oldType?: string;
+  aiAnswer?: string;
+}
+
+export interface SpecEntity {
+  id: string;
+  name: string;
+  scope: string;
+  fields: SpecEntityField[];
+}
+
+export interface LivingSpec {
+  schemaVersion: 1;
+  taskId: string;
+  title: string;
+  version: number;
+  thesis: SpecItem;
+  activeFacets: SpecFacetId[];
+  items: SpecItem[];
+  flowNodes: SpecGraphNode[];
+  flowEdges: SpecGraphEdge[];
+  archNodes: SpecGraphNode[];
+  archEdges: SpecGraphEdge[];
+  entities: SpecEntity[];
+  entityEdges: SpecGraphEdge[];
+  excluded: string[];
+  updatedAt: string;
+}
+
+export interface SpecLoadRequest {
+  workspacePath: string;
+  taskId: string;
+  taskTitle?: string;
+  summaryHint?: string;
+}
+
+export interface SpecSaveRequest {
+  workspacePath: string;
+  spec: LivingSpec;
+}

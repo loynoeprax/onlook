@@ -9,23 +9,24 @@
   "author": "Onlook",
   "main": "./out/main/index.js",
   "scripts": {
-    "//postinstall": "Electron ships no postinstall hook, so a fresh clone has no Electron without this. `install-app-deps` is the electron-rebuild escape hatch \u2014 normally a no-op, but where a future native module gets rebuilt against Electron's ABI.",
+    "//postinstall": "Electron ships no postinstall hook, so a fresh clone has no Electron without this. `install-app-deps` is the electron-rebuild escape hatch — normally a no-op, but where a future native module gets rebuilt against Electron's ABI.",
     "postinstall": "bun --no-env-file ../../scripts/install-app-deps.ts",
     "dev": "electron-vite dev",
-    "//dev:lab": "The app's chrome on localhost:5273 (or the next free port; `LAB_PORT` overrides), in a browser \u2014 no Electron, `window.studio` faked (src/renderer/lab/). A design lab: anything that would touch a repo, a shell or a real agent is inert. NOT 3000, which belongs to the user's own dev server and the proof fixture.",
+    "//dev:lab": "The app's chrome on localhost:5273 (or the next free port; `LAB_PORT` overrides), in a browser — no Electron, `window.studio` faked (src/renderer/lab/). A design lab: anything that would touch a repo, a shell or a real agent is inert. NOT 3000, which belongs to the user's own dev server and the proof fixture.",
     "dev:lab": "vite --config vite.lab.config.ts",
     "build": "electron-vite build",
     "preview": "electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.guest.json && tsc --noEmit -p tsconfig.web.json && tsc --noEmit -p tsconfig.theme.json",
-    "//build:dmg": "The raw packaging step, NOT the cut path \u2014 run `bun run build:dmg` from the repo root, which wraps this with signing-tier detection, notary credential mapping and artifact verification. `--publish never` is load-bearing: publishing is always a separate, deliberate act.",
+    "//build:dmg": "The raw packaging step, NOT the cut path — run `bun run build:dmg` from the repo root, which wraps this with signing-tier detection, notary credential mapping and artifact verification. `--publish never` is load-bearing: publishing is always a separate, deliberate act.",
     "build:dmg": "electron-vite build && electron-builder --mac --config electron-builder.yml --publish never",
     "build:unpack": "electron-vite build && electron-builder --dir --config electron-builder.yml --publish never"
   },
-  "//dependencies": "RUNTIME EXTERNALS ONLY \u2014 electron-builder's node-module-collector chokes on the workspace: protocol, so workspace packages live in devDependencies and Vite bundles them. Anything added here must be a real, unbundleable native/runtime module, and must be listed in electron-builder.yml's `files`/`asarUnpack`.",
+  "//dependencies": "RUNTIME EXTERNALS ONLY — electron-builder's node-module-collector chokes on the workspace: protocol, so workspace packages live in devDependencies and Vite bundles them. Anything added here must be a real, unbundleable native/runtime module, and must be listed in electron-builder.yml's `files`/`asarUnpack`.",
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "0.3.345",
     "@modelcontextprotocol/sdk": "1.32.1",
     "electron-updater": "^6.8.9",
+    "elkjs": "^0.12.2",
     "node-pty": "^1.1.0"
   },
   "devDependencies": {
