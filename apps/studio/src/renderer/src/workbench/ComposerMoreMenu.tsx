@@ -150,7 +150,7 @@ export function ComposerMoreMenu(): React.JSX.Element {
             <span className="wb-composer-more-icon">
               <GlyphTips mode="raw" size={15} color="inherit" />
             </span>
-            <span className="wb-composer-more-label">Prompt Templates &amp; Shortcuts</span>
+            <span className="wb-composer-more-label">Prompt Templates</span>
             <span className="wb-composer-more-meta wb-mono">Ctrl+/</span>
           </button>
 

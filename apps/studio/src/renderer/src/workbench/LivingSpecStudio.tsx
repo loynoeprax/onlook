@@ -28,9 +28,6 @@ interface FacetMeta {
 const FACETS: readonly FacetMeta[] = [
   { id: 'brief', label: 'Brief', file: 'brief.md' },
   { id: 'copy', label: 'Copy', file: 'copy.md' },
-  { id: 'arch', label: 'Architecture', file: 'arch.md' },
-  { id: 'data', label: 'Data', file: 'data.md' },
-  { id: 'sec', label: 'Security', file: 'sec.md' },
 ];
 
 type TargetRef =
@@ -76,6 +73,8 @@ function renderFacetIcon(id: SpecFacetId | 'all', size = 15): React.JSX.Element 
       return <GlyphTable mode="raw" size={size} color="inherit" />;
     case 'sec':
       return <GlyphShield mode="raw" size={size} color="inherit" />;
+    case 'crossapp':
+      return <GlyphLayers mode="raw" size={size} color="inherit" />;
   }
 }
 
@@ -252,6 +251,7 @@ export function LivingSpecStudio(): React.JSX.Element {
 
   const handleDiagramSelect = useCallback(
     (payload: MarkupSelectPayload) => {
+      if (payload.kind === 'crossAppNode') return;
       openMarkupAt({ kind: payload.kind, id: payload.id }, payload.anchorRect);
     },
     [openMarkupAt],

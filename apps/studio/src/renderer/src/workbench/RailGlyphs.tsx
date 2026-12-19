@@ -106,3 +106,39 @@ export function RailMoreGlyph({ size = 16 }: RailGlyphProps): React.JSX.Element 
     </svg>
   );
 }
+
+export function RailBlueprintGlyph({ size = 15 }: RailGlyphProps): React.JSX.Element {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="3.75" y="4.5" width="16.5" height="15" rx="2.5" />
+      <path d="M3.75 10h16.5" />
+      <path d="M10 10v9.5" />
+      <path d="M13.5 14.5h3.5" />
+    </svg>
+  );
+}
+
+export function RailDecisionsGlyph({ size = 15 }: RailGlyphProps): React.JSX.Element {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="6.5" cy="6.5" r="2.25" />
+      <circle cx="6.5" cy="17.5" r="2.25" />
+      <circle cx="17.5" cy="12" r="2.25" />
+      <path d="M8.75 6.5h2a2.5 2.5 0 0 1 2.5 2.5v3a2.5 2.5 0 0 0 2 2.45" />
+      <path d="M8.75 17.5h2a2.5 2.5 0 0 0 2.5-2.5V12h2" />
+    </svg>
+  );
+}
+
+export function RailCrossAppGlyph({ size = 15 }: RailGlyphProps): React.JSX.Element {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="3.5" y="4" width="6.5" height="6.5" rx="1.75" />
+      <rect x="14" y="4" width="6.5" height="6.5" rx="1.75" />
+      <rect x="8.75" y="13.5" width="6.5" height="6.5" rx="1.75" />
+      <path d="M10 7.25h4" />
+      <path d="M6.75 10.5v2a3 3 0 0 0 2 2.83" />
+      <path d="M17.25 10.5v2a3 3 0 0 1-2 2.83" />
+    </svg>
+  );
+}

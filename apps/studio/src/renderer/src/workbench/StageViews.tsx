@@ -17,7 +17,8 @@ import { CodePanelSurface } from '../code/CodePanelSurface.js';
 import { useCodeStore } from '../code/store.js';
 import { LivingSpecStudio } from './LivingSpecStudio.js';
 import { BuildProductionCockpit } from './BuildProductionCockpit.js';
-import { RailActivityGlyph } from './RailGlyphs.js';
+import { BuildBlueprintStudio } from './BuildBlueprintStudio.js';
+import { RailActivityGlyph, RailBlueprintGlyph } from './RailGlyphs.js';
 import { useProductionStore } from './productionStore.js';
 import { useCanvasStore } from '../canvas/store.js';
 import { useWorkspaceStore } from '../workspace/store.js';
@@ -99,8 +100,11 @@ function DevelopStageView(): React.JSX.Element {
   const revertCheckpoint = useWorkbenchStore((s) => s.revertCheckpoint);
   const setStage = useWorkbenchStore((s) => s.setStage);
   const isProducing = useProductionStore((s) => s.isStreaming);
+  const hasCalls = useProductionStore((s) => s.toolCalls.length > 0);
 
-  const [buildView, setBuildView] = useState<'production' | 'code'>('production');
+  const [buildView, setBuildView] = useState<'blueprint' | 'production' | 'code'>(() =>
+    isProducing || hasCalls ? 'production' : 'blueprint',
+  );
   const latestCp = checkpoints[0];
 
   return (
@@ -138,6 +142,20 @@ function DevelopStageView(): React.JSX.Element {
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <div className="wb-build-seg" role="tablist" aria-label="Build view">
+            <Tooltip content="Technical Blueprint — Decisions, Cross-App, Framework & Data" placement="below">
+              <button
+                type="button"
+                role="tab"
+                className="wb-build-seg-btn"
+                aria-selected={buildView === 'blueprint'}
+                aria-label="Blueprint"
+                data-active={buildView === 'blueprint' ? 'true' : undefined}
+                data-testid="build-view-blueprint"
+                onClick={() => setBuildView('blueprint')}
+              >
+                <RailBlueprintGlyph size={14} />
+              </button>
+            </Tooltip>
             <Tooltip content="AI Production Monitor" placement="below">
               <button
                 type="button"
@@ -221,7 +239,9 @@ function DevelopStageView(): React.JSX.Element {
       )}
 
       <div style={{ flex: '1 1 auto', minHeight: 0, display: 'flex', overflow: 'hidden' }}>
-        {buildView === 'production' ? (
+        {buildView === 'blueprint' ? (
+          <BuildBlueprintStudio onStartProduction={() => setBuildView('production')} />
+        ) : buildView === 'production' ? (
           <BuildProductionCockpit
             onOpenFile={(filePath) => {
               void useCodeStore.getState().open(filePath);

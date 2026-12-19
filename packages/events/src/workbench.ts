@@ -181,7 +181,7 @@ export interface ChromeWorkbenchSlot {
   projectsRailOpen?: boolean;
 }
 
-export type SpecFacetId = 'brief' | 'copy' | 'arch' | 'data' | 'sec';
+export type SpecFacetId = 'brief' | 'copy' | 'arch' | 'data' | 'sec' | 'crossapp';
 
 export interface SpecItem {
   id: string;
@@ -220,6 +220,32 @@ export interface SpecGraphEdge {
   sourceHandle?: string;
   targetHandle?: string;
   label?: string;
+  /** Integration protocol label for cross-app/async edges (e.g. HTTP, Event, Webhook, RPC, SQL). */
+  protocol?: string;
+}
+
+export interface SpecTechDecisionOption {
+  id: string;
+  label: string;
+  summary: string;
+  recommended?: boolean;
+}
+
+export interface SpecTechDecision {
+  id: string;
+  facet: SpecFacetId;
+  topic: string;
+  question: string;
+  impact: string;
+  options: SpecTechDecisionOption[];
+  selectedOptionId?: string;
+  locked: boolean;
+  struck: boolean;
+  mark?: string;
+  pin?: number;
+  revised?: boolean;
+  answer?: string;
+  aiAnswer?: string;
 }
 
 export interface SpecEntityField {
@@ -291,6 +317,9 @@ export interface LivingSpec {
   flowEdges: SpecGraphEdge[];
   archNodes: SpecGraphNode[];
   archEdges: SpecGraphEdge[];
+  crossAppNodes?: SpecGraphNode[];
+  crossAppEdges?: SpecGraphEdge[];
+  techDecisions?: SpecTechDecision[];
   entities: SpecEntity[];
   entityEdges: SpecGraphEdge[];
   excluded: string[];

@@ -18,7 +18,7 @@ import type { SpecEntity, SpecEntityField, SpecGraphEdge, SpecGraphNode } from '
 const elk = new ELK();
 
 export interface MarkupSelectPayload {
-  kind: 'flowNode' | 'archNode' | 'field';
+  kind: 'flowNode' | 'archNode' | 'crossAppNode' | 'field';
   id: string;
   anchorRect: DOMRect;
 }
@@ -184,8 +184,52 @@ const DatabaseSchemaNode = memo(function DatabaseSchemaNode({ data }: NodeProps<
   );
 });
 
+const SpecCrossAppNode = memo(function SpecCrossAppNode({ data }: NodeProps<Node<ArchNodeData>>) {
+  const { spec, onSelect } = data;
+  const handleClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    onSelect({ kind: 'crossAppNode', id: spec.id, anchorRect: e.currentTarget.getBoundingClientRect() });
+  };
+  return (
+    <div
+      className="wb-rf-card wb-rf-xapp"
+      data-locked={spec.locked ? 'true' : undefined}
+      data-marked={spec.mark ? 'true' : undefined}
+      data-struck={spec.struck ? 'true' : undefined}
+      data-revised={spec.revised ? 'true' : undefined}
+      onClick={handleClick}
+      role="button"
+      tabIndex={0}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onSelect({ kind: 'crossAppNode', id: spec.id, anchorRect: e.currentTarget.getBoundingClientRect() });
+        }
+      }}
+    >
+      <Handle type="target" position={Position.Left} className="wb-rf-handle" />
+      <div className="wb-rf-card-top">
+        <span className="wb-rf-xapp-lane">{spec.group || 'SERVICE'}</span>
+        <span className="wb-rf-badges">
+          {spec.locked && <span className="wb-breathe-dot wb-rf-dot" aria-label="Locked" />}
+          {spec.pin && spec.mark && <span className="wb-spec-pin">#{spec.pin}</span>}
+          {spec.revised && !spec.mark && <span className="wb-spec-rev">Rev</span>}
+        </span>
+      </div>
+      <div className="wb-rf-title">{spec.title}</div>
+      {(spec.mark || spec.subtitle) && (
+        <div className={spec.mark ? 'wb-rf-sub-mark' : 'wb-rf-path'}>
+          {spec.mark ? `#${spec.pin ?? ''} ${spec.mark}` : spec.subtitle}
+        </div>
+      )}
+      <Handle type="source" position={Position.Right} className="wb-rf-handle" />
+    </div>
+  );
+});
+
 const FLOW_NODE_TYPES = { specFlow: SpecFlowNode };
 const ARCH_NODE_TYPES = { specArch: SpecArchNode };
+const XAPP_NODE_TYPES = { specXApp: SpecCrossAppNode };
 const ERD_NODE_TYPES = { dbSchema: DatabaseSchemaNode };
 
 async function runElkLayout<T extends Record<string, unknown>>(
@@ -226,21 +270,26 @@ async function runElkLayout<T extends Record<string, unknown>>(
 }
 
 function styledEdges(raw: SpecGraphEdge[]): Edge[] {
-  return raw.map((e) => ({
-    id: e.id,
-    source: e.source,
-    target: e.target,
-    ...(e.sourceHandle ? { sourceHandle: e.sourceHandle } : {}),
-    ...(e.targetHandle ? { targetHandle: e.targetHandle } : {}),
-    ...(e.label ? { label: e.label } : {}),
-    type: 'smoothstep',
-    style: { stroke: '#cbd5e1', strokeWidth: 1.5 },
-    markerEnd: { type: MarkerType.ArrowClosed, width: 14, height: 14, color: '#94a3b8' },
-    labelStyle: { fontSize: 10, fontFamily: 'JetBrains Mono Variable, JetBrains Mono, monospace', fill: '#64748b', fontWeight: 500 },
-    labelBgStyle: { fill: '#ffffff', stroke: '#e4e4e7', strokeWidth: 1 },
-    labelBgPadding: [6, 3] as [number, number],
-    labelBgBorderRadius: 6,
-  }));
+  return raw.map((e) => {
+    const isAsync = e.protocol ? /event|webhook|queue|mq|ws|stream/i.test(e.protocol) : false;
+    const labelText = [e.protocol?.toUpperCase(), e.label].filter(Boolean).join(' · ');
+    return {
+      id: e.id,
+      source: e.source,
+      target: e.target,
+      ...(e.sourceHandle ? { sourceHandle: e.sourceHandle } : {}),
+      ...(e.targetHandle ? { targetHandle: e.targetHandle } : {}),
+      ...(labelText ? { label: labelText } : {}),
+      type: 'smoothstep',
+      animated: isAsync,
+      style: { stroke: isAsync ? '#60a5fa' : '#cbd5e1', strokeWidth: 1.5 },
+      markerEnd: { type: MarkerType.ArrowClosed, width: 14, height: 14, color: isAsync ? '#3b82f6' : '#94a3b8' },
+      labelStyle: { fontSize: 9.5, fontFamily: 'JetBrains Mono Variable, JetBrains Mono, monospace', fill: isAsync ? '#1d4ed8' : '#64748b', fontWeight: 550 },
+      labelBgStyle: { fill: isAsync ? '#eff6ff' : '#ffffff', stroke: isAsync ? '#bfdbfe' : '#e4e4e7', strokeWidth: 1 },
+      labelBgPadding: [6, 3] as [number, number],
+      labelBgBorderRadius: 6,
+    };
+  });
 }
 
 function FlowCanvasInner<T extends Record<string, unknown>>({
@@ -354,8 +403,8 @@ export function SpecFlowDiagram({
         edges={rfEdges}
         nodeTypes={FLOW_NODE_TYPES as Record<string, React.ComponentType<NodeProps<Node<FlowNodeData>>>>}
         dimsFor={dimsFor}
-        spacing={64}
-        height={166}
+        spacing={84}
+        height={172}
       />
     </ReactFlowProvider>
   );
@@ -392,6 +441,42 @@ export function SpecArchDiagram({
         dimsFor={dimsFor}
         spacing={78}
         height={172}
+      />
+    </ReactFlowProvider>
+  );
+}
+
+export function SpecCrossAppDiagram({
+  nodes,
+  edges,
+  onSelect,
+}: {
+  nodes: SpecGraphNode[];
+  edges: SpecGraphEdge[];
+  onSelect: (payload: MarkupSelectPayload) => void;
+}): React.JSX.Element {
+  const rfNodes = useMemo<Node<ArchNodeData>[]>(
+    () =>
+      nodes.map((spec, idx) => ({
+        id: spec.id,
+        type: 'specXApp',
+        position: { x: idx * 290, y: 0 },
+        data: { spec, onSelect },
+      })),
+    [nodes, onSelect],
+  );
+  const rfEdges = useMemo(() => styledEdges(edges), [edges]);
+  const dimsFor = useCallback(() => ({ width: 214, height: 88 }), []);
+
+  return (
+    <ReactFlowProvider>
+      <FlowCanvasInner
+        nodes={rfNodes}
+        edges={rfEdges}
+        nodeTypes={XAPP_NODE_TYPES as Record<string, React.ComponentType<NodeProps<Node<ArchNodeData>>>>}
+        dimsFor={dimsFor}
+        spacing={96}
+        height={212}
       />
     </ReactFlowProvider>
   );
