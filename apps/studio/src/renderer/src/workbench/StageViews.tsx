@@ -77,8 +77,6 @@ function DemandStageView(): React.JSX.Element {
   const profile = useWorkbenchStore((s) => s.profile);
   const saveProfile = useWorkbenchStore((s) => s.saveProfile);
   const setStage = useWorkbenchStore((s) => s.setStage);
-  const openSettingsModal = useWorkbenchStore((s) => s.openSettingsModal);
-  const workspace = useWorkspaceStore((s) => s.workspace);
 
   const [summary, setSummary] = useState(profile?.requirementSummary ?? '');
   const [newAc, setNewAc] = useState('');
@@ -130,22 +128,13 @@ function DemandStageView(): React.JSX.Element {
             </div>
           </div>
           <div style={{ display: 'flex', gap: 8 }}>
-            <button type="button" className="wb-btn-secondary" onClick={() => openSettingsModal('project')}>
-              Branch & Guard
-            </button>
             <button type="button" className="wb-btn-primary" onClick={() => void handleSendToDesign()}>
               Generate Design Canvas →
             </button>
           </div>
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 10 }}>
-          <div className="wb-card">
-            <span style={{ color: 'var(--color-text-secondary)' }}>Repository & Branch</span>
-            <span className="wb-mono" style={{ fontWeight: 600 }}>
-              {workspace?.sourceRepoName ?? 'Untitled'} @ {workspace?.branchName || 'local'}
-            </span>
-          </div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 }}>
           <div className="wb-card">
             <span style={{ color: 'var(--color-text-secondary)' }}>Code Protection</span>
             <span className="wb-badge wb-badge-ok" style={{ alignSelf: 'flex-start' }}>

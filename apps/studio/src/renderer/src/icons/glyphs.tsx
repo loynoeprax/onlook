@@ -97,6 +97,7 @@ import { IconMinusMedium } from '@central-icons-react/round-outlined-radius-1-st
 import { IconMagnifyingGlass } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconMagnifyingGlass';
 import { IconRuler } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconRuler';
 import { IconSettingsGear2 } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconSettingsGear2';
+import { IconShield } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconShield';
 import { IconCode } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconCode';
 import { IconBubbleText } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconBubbleText';
 import { IconChainLink1 } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconChainLink1';
@@ -319,6 +320,7 @@ export const GlyphProjects = IconProjects;
 export const GlyphFolderAdd = IconFolderAddLeft;
 export const GlyphSettings = IconSettingsGear2;
 export const GlyphBranch = IconBranch;
+export const GlyphShield = IconShield;
 /** The machine checklist's developer-tools row. `IconCodeBrackets`, not `GlyphCode`: `IconCode` frames the `</>` in the rounded square the helper row's terminal already uses (ONL-3111). */
 export const CodeBracketsGlyph = IconCodeBrackets;
 

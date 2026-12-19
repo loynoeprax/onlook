@@ -406,22 +406,6 @@ export function TopBarView({
             style={{ flex: '1 1 auto', minWidth: 0, height: '100%' }}
           >
             <div className="wb-pipeline-dock region-no-drag" data-testid="topbar-stage-strip">
-              <button
-                type="button"
-                className="wb-pipeline-owner"
-                data-testid="topbar-project-task-pill"
-                onClick={() => onToggleProjectsRail?.()}
-                title={`Active project & task: ${slots.workbench.projectName}${slots.workbench.activeTaskTitle ? ` / ${slots.workbench.activeTaskTitle}` : ''}`}
-              >
-                <span className="wb-pipeline-owner-proj">{slots.workbench.projectName}</span>
-                {slots.workbench.activeTaskTitle && (
-                  <>
-                    <span className="wb-pipeline-owner-sep" aria-hidden="true">/</span>
-                    <span className="wb-pipeline-owner-task">{slots.workbench.activeTaskTitle}</span>
-                  </>
-                )}
-              </button>
-              <span className="wb-pipeline-divider" aria-hidden="true" />
               <nav className="wb-stage-tabs" aria-label="Pipeline stages">
                 {WORKBENCH_STAGES.map((stageKey) => {
                   const isActive = slots.workbench?.stage === stageKey;
@@ -435,12 +419,14 @@ export function TopBarView({
                       data-active={isActive ? 'true' : undefined}
                       onClick={() => onSelectStage?.(stageKey)}
                     >
-                      <span
-                        className="wb-stage-dot"
-                        style={{
-                          background: isActive ? '#2563eb' : WORKBENCH_STATUS_COLORS[status],
-                        }}
-                      />
+                      {isActive ? (
+                        <span className="wb-breathe-dot" aria-hidden="true" />
+                      ) : (
+                        <span
+                          className="wb-stage-dot"
+                          style={{ background: WORKBENCH_STATUS_COLORS[status] }}
+                        />
+                      )}
                       <span>{WORKBENCH_STAGE_LABELS[stageKey]}</span>
                     </button>
                   );

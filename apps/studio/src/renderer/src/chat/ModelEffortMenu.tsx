@@ -1,6 +1,6 @@
 import { useRef } from 'react';
 import type { HarnessId } from '@studio/events';
-import { Button, type ButtonProps } from '@astryxdesign/core/Button';
+import type { ButtonProps } from '@astryxdesign/core/Button';
 import { Icon, type IconType } from '@astryxdesign/core/Icon';
 import { Submenu } from '../menu/Submenu.jsx';
 import { MENU_ITEM_STYLE, MenuHeading, MenuRow } from '../menu/composerMenuRow.js';
@@ -52,20 +52,20 @@ export function ModelEffortMenu({
 
   return (
     <>
-      <Button
+      <button
+        type="button"
         ref={(el: HTMLButtonElement | null) => {
           buttonRef.current = el;
           menu.triggerRef(el);
         }}
-        label={label}
-        size="sm"
-        variant="ghost"
-        isDisabled={isDisabled && (permission === undefined || permission.rows.length === 0) && agentAction === undefined}
+        className="wb-composer-icon-btn"
+        title={label}
+        aria-label={label}
+        disabled={isDisabled && (permission === undefined || permission.rows.length === 0) && agentAction === undefined}
         style={buttonStyle}
-        // `inherit` rides the button's ink, so the glyph brightens with the label on hover.
-        icon={<Icon icon={icon} color="inherit" style={{ width: size, height: size, flexShrink: 0 }} />}
         aria-haspopup="menu"
         aria-expanded={menu.isOpen}
+        data-active={menu.isOpen ? 'true' : undefined}
         data-testid={testId}
         onClick={() => {
           if (menu.isOpen) {
@@ -75,7 +75,10 @@ export function ModelEffortMenu({
           }
         }}
         onKeyDown={menu.onTriggerKeyDown}
-      />
+      >
+        {/* `inherit` rides the button's ink, so the glyph brightens on hover. */}
+        <Icon icon={icon} color="inherit" style={{ width: size, height: size, flexShrink: 0 }} />
+      </button>
       {menu.render(
         <div
           {...menu.list}

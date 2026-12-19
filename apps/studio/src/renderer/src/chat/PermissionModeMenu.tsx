@@ -1,5 +1,6 @@
 import { useRef } from 'react';
-import { Button, type ButtonProps } from '@astryxdesign/core/Button';
+import type { ButtonProps } from '@astryxdesign/core/Button';
+import { GlyphShield } from '../icons/glyphs.js';
 import { MenuHeading, MenuRow } from '../menu/composerMenuRow.js';
 import { t } from '@studio/i18n';
 import { MENU_PANEL } from '../menu/surface.js';
@@ -24,18 +25,20 @@ export function PermissionModeMenu({
 
   return (
     <>
-      <Button
+      <button
+        type="button"
         ref={(el: HTMLButtonElement | null) => {
           buttonRef.current = el;
           menu.triggerRef(el);
         }}
-        label={label}
-        size="sm"
-        variant="ghost"
-        isDisabled={isDisabled}
+        className="wb-composer-icon-btn"
+        title={`Mode: ${label}`}
+        aria-label={`Mode: ${label}`}
+        disabled={isDisabled}
         style={buttonStyle}
         aria-haspopup={isDisabled ? undefined : 'menu'}
         aria-expanded={isDisabled ? undefined : menu.isOpen}
+        data-active={menu.isOpen ? 'true' : undefined}
         data-testid="chat-permission-mode"
         onClick={() => {
           if (menu.isOpen) {
@@ -45,7 +48,9 @@ export function PermissionModeMenu({
           }
         }}
         onKeyDown={menu.onTriggerKeyDown}
-      />
+      >
+        <GlyphShield mode="raw" size={16} color="inherit" />
+      </button>
       {/* One offered mode is no choice: the trigger shows the posture and opens nothing (ONL-2190). */}
       {isDisabled
         ? null

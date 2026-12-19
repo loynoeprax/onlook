@@ -134,7 +134,14 @@ export function WorkbenchSettingsModal(): React.JSX.Element {
               data-active={shownTab === 'ai' ? 'true' : undefined}
               onClick={() => openSettingsModal('ai')}
             >
-              <span className="wb-proj-name">AI Engines, Models & MCP</span>
+              <span style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
+                {shownTab === 'ai' ? (
+                  <span className="wb-breathe-dot" aria-hidden="true" />
+                ) : (
+                  <span style={{ width: 7, height: 7, flexShrink: 0 }} aria-hidden="true" />
+                )}
+                <span className="wb-proj-name">AI Engines, Models & MCP</span>
+              </span>
             </button>
             {workspace && (
               <button
@@ -143,7 +150,14 @@ export function WorkbenchSettingsModal(): React.JSX.Element {
                 data-active={shownTab === 'project' ? 'true' : undefined}
                 onClick={() => openSettingsModal('project')}
               >
-                <span className="wb-proj-name">Branch, Guard & Snapshots</span>
+                <span style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
+                  {shownTab === 'project' ? (
+                    <span className="wb-breathe-dot" aria-hidden="true" />
+                  ) : (
+                    <span style={{ width: 7, height: 7, flexShrink: 0 }} aria-hidden="true" />
+                  )}
+                  <span className="wb-proj-name">Branch, Guard & Snapshots</span>
+                </span>
               </button>
             )}
           </nav>

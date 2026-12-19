@@ -238,12 +238,14 @@ export function ProjectsDrawerPanel(): React.JSX.Element {
                       onClick={() => handleSelectProject(project.workspacePath)}
                       title={project.workspacePath}
                     >
-                      <span className="wb-proj-name">{project.name}</span>
+                      <span style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
+                        {isActive && <span className="wb-breathe-dot" aria-hidden="true" />}
+                        <span className="wb-proj-name">{project.name}</span>
+                      </span>
                       <span className="wb-proj-meta">
                         <span className="wb-proj-branch">
                           {isActive ? `${tasks.length || 1} task${(tasks.length || 1) > 1 ? 's' : ''}` : 'Workspace'}
                         </span>
-                        {isActive && <span className="wb-proj-tag">Active</span>}
                       </span>
                     </button>
 
@@ -300,10 +302,14 @@ export function ProjectsDrawerPanel(): React.JSX.Element {
                               onClick={() => void selectTask(task.id)}
                               title={`${task.title} · ${STAGE_SHORT_LABELS[task.stage]}`}
                             >
-                              <span
-                                className="wb-stage-dot"
-                                style={{ background: isCurrentTask ? '#18181b' : '#a1a1aa' }}
-                              />
+                              {isCurrentTask ? (
+                                <span className="wb-breathe-dot" aria-hidden="true" />
+                              ) : (
+                                <span
+                                  className="wb-stage-dot"
+                                  style={{ background: '#a1a1aa' }}
+                                />
+                              )}
                               <span className="wb-task-title">{task.title}</span>
                               <span className="wb-task-stage">{STAGE_SHORT_LABELS[task.stage]}</span>
                             </button>
