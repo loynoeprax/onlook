@@ -266,6 +266,7 @@ function PreviewWebview({
 }): React.JSX.Element {
   const webviewRef = useRef<WebviewTag | null>(null);
   const readyRef = useRef(false);
+  const loadedUrlRef = useRef('');
   const latestUrlRef = useRef(url);
   latestUrlRef.current = url;
 
@@ -273,25 +274,37 @@ function PreviewWebview({
     const el = webviewRef.current;
     if (!el) return;
     readyRef.current = false;
-    const handleDomReady = () => {
-      if (!readyRef.current) {
-        readyRef.current = true;
-        const target = latestUrlRef.current;
-        if (target && el.getURL() !== target) {
-          void el.loadURL(target).catch(() => {});
-        }
+    loadedUrlRef.current = '';
+    const navigateOnceReady = () => {
+      if (readyRef.current) return;
+      readyRef.current = true;
+      const target = latestUrlRef.current;
+      if (target && loadedUrlRef.current !== target) {
+        loadedUrlRef.current = target;
+        void el.loadURL(target).catch(() => {});
       }
     };
-    el.addEventListener('dom-ready', handleDomReady);
+    el.addEventListener('dom-ready', navigateOnceReady);
+    let alreadyReady = false;
+    try {
+      el.getWebContentsId();
+      alreadyReady = true;
+    } catch {
+      // Guest has not emitted dom-ready yet; listener will fire once attached.
+    }
+    if (alreadyReady) {
+      navigateOnceReady();
+    }
     return () => {
-      el.removeEventListener('dom-ready', handleDomReady);
+      el.removeEventListener('dom-ready', navigateOnceReady);
     };
   }, [reloadNonce]);
 
   useEffect(() => {
     const el = webviewRef.current;
     if (!el || !readyRef.current || !url) return;
-    if (el.getURL() !== url) {
+    if (loadedUrlRef.current !== url) {
+      loadedUrlRef.current = url;
       void el.loadURL(url).catch(() => {});
     }
   }, [url]);
@@ -321,7 +334,7 @@ function PreviewStageView(): React.JSX.Element {
         .filter((p) => p.measured === 'live' && p.port > 0)
         .map((p) => `http://127.0.0.1:${String(p.port)}`),
     );
-  const basePreviewUrl = frameUrls[0] ?? serverUrls[0] ?? '';
+  const basePreviewUrl = serverUrls[0] ?? frameUrls[0] ?? '';
 
   const [routeInput, setRouteInput] = useState('/');
   const [appliedRoute, setAppliedRoute] = useState('/');
@@ -439,18 +452,30 @@ function PreviewStageView(): React.JSX.Element {
                   {effectiveUrl}
                 </span>
               </div>
-              <PreviewWebview
-                url={effectiveUrl}
-                reloadNonce={reloadNonce}
+              <div
                 style={{
-                  display: 'flex',
+                  position: 'relative',
                   width: '100%',
                   height: 540,
+                  overflow: 'hidden',
                   border: '1px solid var(--color-border, #e4e4e7)',
                   borderRadius: 8,
                   background: '#ffffff',
                 }}
-              />
+              >
+                <PreviewWebview
+                  url={effectiveUrl}
+                  reloadNonce={reloadNonce}
+                  style={{
+                    position: 'absolute',
+                    inset: 0,
+                    width: '100%',
+                    height: '100%',
+                    border: 'none',
+                    background: '#ffffff',
+                  }}
+                />
+              </div>
             </div>
 
             <div className="wb-card" style={{ width: 344, flex: '0 0 auto', padding: 10 }}>
@@ -460,6 +485,7 @@ function PreviewStageView(): React.JSX.Element {
               </div>
               <div
                 style={{
+                  position: 'relative',
                   width: 320,
                   height: 692,
                   overflow: 'hidden',
@@ -472,7 +498,9 @@ function PreviewStageView(): React.JSX.Element {
                   url={effectiveUrl}
                   reloadNonce={reloadNonce}
                   style={{
-                    display: 'flex',
+                    position: 'absolute',
+                    top: 0,
+                    left: 0,
                     width: 390,
                     height: 844,
                     transform: 'scale(0.82)',
