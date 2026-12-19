@@ -5,6 +5,7 @@ import type {
   TurnCheckpoint,
   VerifyRunResult,
   WorkbenchStage,
+  WorkbenchTask,
 } from '@studio/events';
 import { studio } from '../bridge.js';
 
@@ -24,6 +25,9 @@ interface WorkbenchStoreState {
 
   loadForProject: (workspacePath: string) => Promise<void>;
   setStage: (stage: WorkbenchStage) => Promise<void>;
+  selectTask: (taskId: string) => Promise<void>;
+  createTask: (title: string) => Promise<void>;
+  deleteTask: (taskId: string) => Promise<void>;
   saveProfile: (patch: Partial<ProjectWorkbenchProfile>) => Promise<void>;
   toggleProjectsRail: () => void;
   setProjectsRailOpen: (open: boolean) => void;
@@ -71,7 +75,11 @@ export const useWorkbenchStore = create<WorkbenchStoreState>()((set, get) => ({
   setStage: async (stage) => {
     const current = get().profile;
     if (!current) return;
-    const optimistic: ProjectWorkbenchProfile = { ...current, stage };
+    const now = new Date().toISOString();
+    const tasks = (current.tasks ?? []).map((task) =>
+      task.id === current.activeTaskId ? { ...task, stage, updatedAt: now } : task,
+    );
+    const optimistic: ProjectWorkbenchProfile = { ...current, stage, tasks };
     set({ profile: optimistic });
     try {
       const saved = await studio().workbenchSaveProfile(optimistic);
@@ -85,10 +93,98 @@ export const useWorkbenchStore = create<WorkbenchStoreState>()((set, get) => ({
     }
   },
 
+  selectTask: async (taskId) => {
+    const current = get().profile;
+    if (!current) return;
+    const target = (current.tasks ?? []).find((task) => task.id === taskId);
+    if (!target) return;
+    const optimistic: ProjectWorkbenchProfile = {
+      ...current,
+      activeTaskId: target.id,
+      stage: target.stage,
+      requirementSummary: target.requirementSummary,
+      acceptanceCriteria: target.acceptanceCriteria,
+    };
+    set({ profile: optimistic });
+    try {
+      const saved = await studio().workbenchSaveProfile(optimistic);
+      set({ profile: saved });
+    } catch (error) {
+      set({ lastError: error instanceof Error ? error.message : 'Failed to switch task' });
+    }
+  },
+
+  createTask: async (title) => {
+    const current = get().profile;
+    const trimmed = title.trim();
+    if (!current || !trimmed) return;
+    const now = new Date().toISOString();
+    const task: WorkbenchTask = {
+      id: `task-${Date.now().toString(36)}`,
+      title: trimmed,
+      stage: 'demand',
+      requirementSummary: '',
+      acceptanceCriteria: [],
+      updatedAt: now,
+    };
+    const nextTasks = [...(current.tasks ?? []), task];
+    const optimistic: ProjectWorkbenchProfile = {
+      ...current,
+      activeTaskId: task.id,
+      tasks: nextTasks,
+      stage: task.stage,
+      requirementSummary: task.requirementSummary,
+      acceptanceCriteria: task.acceptanceCriteria,
+    };
+    set({ profile: optimistic });
+    try {
+      const saved = await studio().workbenchSaveProfile(optimistic);
+      set({ profile: saved });
+    } catch (error) {
+      set({ lastError: error instanceof Error ? error.message : 'Failed to create task' });
+    }
+  },
+
+  deleteTask: async (taskId) => {
+    const current = get().profile;
+    if (!current) return;
+    const remaining = (current.tasks ?? []).filter((task) => task.id !== taskId);
+    if (remaining.length === 0) return;
+    const nextActive = remaining.find((task) => task.id === current.activeTaskId) ?? remaining[0]!;
+    const optimistic: ProjectWorkbenchProfile = {
+      ...current,
+      activeTaskId: nextActive.id,
+      tasks: remaining,
+      stage: nextActive.stage,
+      requirementSummary: nextActive.requirementSummary,
+      acceptanceCriteria: nextActive.acceptanceCriteria,
+    };
+    set({ profile: optimistic });
+    try {
+      const saved = await studio().workbenchSaveProfile(optimistic);
+      set({ profile: saved });
+    } catch (error) {
+      set({ lastError: error instanceof Error ? error.message : 'Failed to remove task' });
+    }
+  },
+
   saveProfile: async (patch) => {
     const current = get().profile;
     if (!current) return;
-    const next: ProjectWorkbenchProfile = { ...current, ...patch };
+    const now = new Date().toISOString();
+    const merged: ProjectWorkbenchProfile = { ...current, ...patch };
+    const tasks = (merged.tasks ?? []).map((task) =>
+      task.id === merged.activeTaskId
+        ? {
+            ...task,
+            stage: patch.stage ?? task.stage,
+            requirementSummary: patch.requirementSummary ?? task.requirementSummary,
+            acceptanceCriteria: patch.acceptanceCriteria ?? task.acceptanceCriteria,
+            updatedAt: now,
+          }
+        : task,
+    );
+    const next: ProjectWorkbenchProfile = { ...merged, tasks };
     set({ profile: next });
     try {
       const saved = await studio().workbenchSaveProfile(next);

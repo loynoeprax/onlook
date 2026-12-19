@@ -4,6 +4,7 @@ import type {
   DesignWritePolicy,
   ProjectWorkbenchProfile,
   TurnCheckpoint,
+  WorkbenchTask,
 } from '@studio/events';
 import { defineDomain } from '../state/store.js';
 
@@ -38,13 +39,40 @@ function detectDefaultDesignSpec(workspacePath: string): string {
   return '';
 }
 
+function normalizeProfile(profile: ProjectWorkbenchProfile): ProjectWorkbenchProfile {
+  const now = profile.updatedAt || new Date().toISOString();
+  const existingTasks = Array.isArray(profile.tasks) && profile.tasks.length > 0
+    ? profile.tasks
+    : [
+        {
+          id: 'task-default',
+          title: 'Main Task',
+          stage: profile.stage ?? 'design',
+          requirementSummary: profile.requirementSummary ?? '',
+          acceptanceCriteria: profile.acceptanceCriteria ?? [],
+          updatedAt: now,
+        } satisfies WorkbenchTask,
+      ];
+  const activeTask = existingTasks.find((task) => task.id === profile.activeTaskId) ?? existingTasks[0]!;
+  return {
+    ...profile,
+    activeTaskId: activeTask.id,
+    tasks: existingTasks,
+    stage: activeTask.stage,
+    requirementSummary: activeTask.requirementSummary,
+    acceptanceCriteria: activeTask.acceptanceCriteria,
+    updatedAt: now,
+  };
+}
+
 export function defaultProfileFor(
   workspacePath: string,
   overrides: Partial<ProjectWorkbenchProfile> = {},
 ): ProjectWorkbenchProfile {
   const isGit = existsSync(join(workspacePath, '.git'));
   const defaultPolicy: DesignWritePolicy = isGit ? 'sandbox' : 'free';
-  return {
+  const now = new Date().toISOString();
+  const base: ProjectWorkbenchProfile = {
     workspacePath,
     stage: 'design',
     designWritePolicy: defaultPolicy,
@@ -54,24 +82,25 @@ export function defaultProfileFor(
     deployCommand: '',
     requirementSummary: '',
     acceptanceCriteria: [],
-    updatedAt: new Date().toISOString(),
+    updatedAt: now,
     ...overrides,
   };
+  return normalizeProfile(base);
 }
 
 export function getWorkbenchProfile(workspacePath: string): ProjectWorkbenchProfile {
   const doc = readDoc();
   const existing = doc.profiles[workspacePath];
-  if (existing !== undefined) return existing;
+  if (existing !== undefined) return normalizeProfile(existing);
   return defaultProfileFor(workspacePath);
 }
 
 export function saveWorkbenchProfile(profile: ProjectWorkbenchProfile): ProjectWorkbenchProfile {
   const doc = readDoc();
-  const next: ProjectWorkbenchProfile = {
+  const next: ProjectWorkbenchProfile = normalizeProfile({
     ...profile,
     updatedAt: new Date().toISOString(),
-  };
+  });
   domain.write({
     ...doc,
     profiles: {

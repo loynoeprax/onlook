@@ -14,9 +14,20 @@ export interface AcceptanceCriterion {
   note?: string;
 }
 
+export interface WorkbenchTask {
+  id: string;
+  title: string;
+  stage: WorkbenchStage;
+  requirementSummary: string;
+  acceptanceCriteria: AcceptanceCriterion[];
+  updatedAt: string;
+}
+
 export interface ProjectWorkbenchProfile {
   workspacePath: string;
   stage: WorkbenchStage;
+  activeTaskId?: string;
+  tasks?: WorkbenchTask[];
   designWritePolicy: DesignWritePolicy;
   designSpecPath: string;
   devCommand: string;
@@ -157,6 +168,7 @@ export interface WorkbenchCommitResult {
 
 export interface ChromeWorkbenchSlot {
   projectName: string;
+  activeTaskTitle?: string;
   repoLabel: string;
   branch: string;
   worktreeMode: 'in-place' | 'worktree';

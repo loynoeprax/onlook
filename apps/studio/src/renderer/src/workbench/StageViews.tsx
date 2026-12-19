@@ -89,6 +89,7 @@ function DemandStageView(): React.JSX.Element {
   }, [profile?.workspacePath, profile?.requirementSummary]);
 
   const criteria = profile?.acceptanceCriteria ?? [];
+  const activeTask = profile?.tasks?.find((item) => item.id === profile.activeTaskId) ?? profile?.tasks?.[0];
 
   const handleAddCriterion = async (): Promise<void> => {
     if (!newAc.trim() || !profile) return;
@@ -118,9 +119,14 @@ function DemandStageView(): React.JSX.Element {
       <div className="wb-stage-inner">
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
           <div>
-            <div style={{ fontSize: 16, fontWeight: 650 }}>Requirements & Project Constraints</div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span style={{ fontSize: 16, fontWeight: 650 }}>Requirements & Project Constraints</span>
+              {activeTask && (
+                <span className="wb-badge wb-badge-neutral">{activeTask.title}</span>
+              )}
+            </div>
             <div style={{ color: 'var(--color-text-secondary)', marginTop: 2 }}>
-              Define goals and acceptance criteria, then hand off directly to Project Chat to generate an interactive prototype on the Design canvas.
+              Define goals and acceptance criteria for this task, then hand off directly to Project Chat to generate an interactive prototype on the Design canvas.
             </div>
           </div>
           <div style={{ display: 'flex', gap: 8 }}>

@@ -374,7 +374,7 @@ export function TopBarView({
             <HStack align="center" style={{ gap: 6, flex: '0 0 auto' }}>
               <BandIconButton
                 icon={ProjectsIcon}
-                label={slots.workbench.projectsRailOpen ? 'Hide project switcher' : 'Show project switcher'}
+                label={slots.workbench.projectsRailOpen ? 'Collapse project rail' : 'Expand project rail'}
                 testId="topbar-projects-rail"
                 isSelected={slots.workbench.projectsRailOpen === true}
                 onPress={() => onToggleProjectsRail?.()}
@@ -387,27 +387,6 @@ export function TopBarView({
                   onPress={() => onToggleRail('left')}
                 />
               )}
-              <button
-                type="button"
-                className="region-no-drag wb-top-pill"
-                data-testid="topbar-branch-pill"
-                onClick={() => onOpenSettings?.('project')}
-                title="Manage bound branch & repository settings"
-                style={{ maxWidth: 280 }}
-              >
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0, opacity: 0.72 }} aria-hidden="true">
-                  <line x1="6" y1="3" x2="6" y2="15" />
-                  <circle cx="18" cy="6" r="3" />
-                  <circle cx="6" cy="18" r="3" />
-                  <path d="M18 9a9 9 0 0 1-9 9" />
-                </svg>
-                <span style={{ fontWeight: 600, flexShrink: 0, maxWidth: 140, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {slots.workbench.projectName}
-                </span>
-                <span className="wb-mono" style={{ color: 'var(--color-text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {slots.workbench.branch || 'local'}
-                </span>
-              </button>
             </HStack>
           ) : slots.showFolder === undefined ? null : <HStack align="center" style={{ gap: ICON_GAP, flex: '0 0 auto' }}>
             <BandIconButton
@@ -434,30 +413,48 @@ export function TopBarView({
             justify="center"
             style={{ flex: '1 1 auto', minWidth: 0, height: '100%' }}
           >
-            <nav className="wb-stage-strip region-no-drag" aria-label="Pipeline stages" data-testid="topbar-stage-strip">
-              {WORKBENCH_STAGES.map((stageKey) => {
-                const isActive = slots.workbench?.stage === stageKey;
-                const status = slots.workbench?.stageStatuses?.[stageKey] ?? (isActive ? 'active' : 'idle');
-                return (
-                  <button
-                    key={stageKey}
-                    type="button"
-                    className="wb-stage-tab"
-                    data-stage={stageKey}
-                    data-active={isActive ? 'true' : undefined}
-                    onClick={() => onSelectStage?.(stageKey)}
-                  >
-                    <span
-                      className="wb-stage-dot"
-                      style={{
-                        background: isActive ? '#60a5fa' : WORKBENCH_STATUS_COLORS[status],
-                      }}
-                    />
-                    <span>{WORKBENCH_STAGE_LABELS[stageKey]}</span>
-                  </button>
-                );
-              })}
-            </nav>
+            <div className="wb-pipeline-dock region-no-drag" data-testid="topbar-stage-strip">
+              <button
+                type="button"
+                className="wb-pipeline-owner"
+                data-testid="topbar-project-task-pill"
+                onClick={() => onToggleProjectsRail?.()}
+                title={`Active project & task: ${slots.workbench.projectName}${slots.workbench.activeTaskTitle ? ` / ${slots.workbench.activeTaskTitle}` : ''}`}
+              >
+                <span className="wb-pipeline-owner-proj">{slots.workbench.projectName}</span>
+                {slots.workbench.activeTaskTitle && (
+                  <>
+                    <span className="wb-pipeline-owner-sep" aria-hidden="true">/</span>
+                    <span className="wb-pipeline-owner-task">{slots.workbench.activeTaskTitle}</span>
+                  </>
+                )}
+              </button>
+              <span className="wb-pipeline-divider" aria-hidden="true" />
+              <nav className="wb-stage-tabs" aria-label="Pipeline stages">
+                {WORKBENCH_STAGES.map((stageKey) => {
+                  const isActive = slots.workbench?.stage === stageKey;
+                  const status = slots.workbench?.stageStatuses?.[stageKey] ?? (isActive ? 'active' : 'idle');
+                  return (
+                    <button
+                      key={stageKey}
+                      type="button"
+                      className="wb-stage-tab"
+                      data-stage={stageKey}
+                      data-active={isActive ? 'true' : undefined}
+                      onClick={() => onSelectStage?.(stageKey)}
+                    >
+                      <span
+                        className="wb-stage-dot"
+                        style={{
+                          background: isActive ? '#60a5fa' : WORKBENCH_STATUS_COLORS[status],
+                        }}
+                      />
+                      <span>{WORKBENCH_STAGE_LABELS[stageKey]}</span>
+                    </button>
+                  );
+                })}
+              </nav>
+            </div>
           </Stack>
         ) : slots.tabsHidden ? null : <Stack
           justify="center"

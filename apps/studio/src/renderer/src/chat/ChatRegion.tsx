@@ -39,6 +39,7 @@ import { AttachmentChips } from './AttachmentChips.js';
 import { ElementChips } from './ElementChips.js';
 import { FrameChips } from './FrameChips.js';
 import type { ArtifactAttachment, MessageAction, MessageActionRole, PromptAttachment, PromptRecallNextAction } from '@studio/events';
+import { ComposerBranchControl } from '../workbench/ComposerBranchControl.js';
 import { ChatPanelFrame } from './ChatPanelFrame.js';
 import { NewChatDialog } from './NewChatDialog.js';
 import { TouchedFilesCard } from './TouchedFilesCard.js';
@@ -1270,6 +1271,7 @@ export function ChatRegion(): React.JSX.Element {
           composerHandleRef: composerHandle,
           composerSlots: shownComposerSlots,
           permission: { control: permissionControl, isInModelMenu: hasConnectors },
+          ...(workspace === null ? {} : { branchControl: <ComposerBranchControl /> }),
           isPlaceholderShimmering: isStartingFresh,
           usage: {
             items: session.state.items,

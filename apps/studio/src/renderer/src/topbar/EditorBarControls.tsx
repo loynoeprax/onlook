@@ -102,8 +102,10 @@ export function EditorBarSlot({
       ...(isChatOff ? { hasRight: false as const } : {}),
     };
     const activeStage = wbProfile?.stage ?? 'design';
+    const activeTask = wbProfile?.tasks?.find((item) => item.id === wbProfile.activeTaskId) ?? wbProfile?.tasks?.[0];
     if (settled) next.workbench = {
       projectName: workspace?.workspaceName ?? 'Untitled Project',
+      ...(activeTask?.title ? { activeTaskTitle: activeTask.title } : {}),
       repoLabel: workspace?.sourceRepoName ?? '',
       branch: wbDiff?.branch || workspace?.branchName || 'local',
       worktreeMode: isInPlace ? 'in-place' : 'worktree',

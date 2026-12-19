@@ -20,6 +20,153 @@ html[data-theme='light'] .wb-rail {
   border-right: 1px solid #e4e4e7;
 }
 
+/* Collapsed slim icon rail */
+.wb-rail-collapsed {
+  width: 44px;
+  flex: 0 0 44px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 0;
+}
+
+.wb-rail-collapsed-top,
+.wb-rail-collapsed-foot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.wb-icon-btn {
+  appearance: none;
+  border: 1px solid transparent;
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.wb-icon-btn:hover {
+  background: var(--color-overlay-hover);
+  color: var(--color-text-primary);
+}
+
+.wb-rail-monogram {
+  appearance: none;
+  border: 0;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--color-text-primary);
+  color: var(--studio-band);
+  font-size: 12px;
+  font-weight: 650;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+html[data-theme='light'] .wb-rail-monogram {
+  background: #18181b;
+  color: #fafafa;
+}
+
+/* Nested Task Tree inside Active Project */
+.wb-task-tree {
+  margin-left: 8px;
+  padding-left: 9px;
+  border-left: 1px solid var(--color-border);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.wb-task-tree-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.wb-task-add-btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
+.wb-task-add-btn:hover {
+  background: var(--color-overlay-hover);
+  color: var(--color-text-primary);
+}
+
+.wb-task-item {
+  appearance: none;
+  width: 100%;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-text-secondary);
+  padding: 5px 7px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  font-size: 11.5px;
+  text-align: left;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.wb-task-item:hover {
+  background: var(--color-overlay-hover);
+  color: var(--color-text-primary);
+}
+
+.wb-task-item[data-active='true'] {
+  background: var(--color-background-surface);
+  border-color: var(--color-border);
+  color: var(--color-text-primary);
+  font-weight: 600;
+}
+
+html[data-theme='light'] .wb-task-item[data-active='true'] {
+  background: #ffffff;
+  border-color: #e4e4e7;
+  box-shadow: 0 1px 2px rgba(24, 24, 27, 0.04);
+}
+
+.wb-task-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-task-stage {
+  flex-shrink: 0;
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--color-text-secondary);
+}
+
 .wb-rail-head {
   padding: 11px 10px 10px;
   border-bottom: var(--border-width, 1px) solid var(--color-border);
@@ -435,6 +582,210 @@ html[data-theme='light'] .wb-modal-shell {
 
 html[data-theme='light'] .wb-modal-foot {
   background: #f9fafb;
+}
+
+/* Top Bar Unified Project/Task + 6-Stage Pipeline Dock */
+.wb-pipeline-dock {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--color-background-muted);
+  border: var(--border-width, 1px) solid var(--color-border);
+  max-width: 100%;
+}
+
+html[data-theme='light'] .wb-pipeline-dock {
+  background: #f4f4f5;
+  border-color: #e4e4e7;
+}
+
+.wb-pipeline-owner {
+  appearance: none;
+  border: 0;
+  margin: 0;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-text-primary);
+  font-size: 11.5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  max-width: 240px;
+  transition: background-color 120ms ease;
+}
+
+.wb-pipeline-owner:hover {
+  background: var(--color-overlay-hover);
+}
+
+.wb-pipeline-owner-proj {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 120px;
+}
+
+.wb-pipeline-owner-sep {
+  color: var(--color-text-disabled);
+  flex-shrink: 0;
+}
+
+.wb-pipeline-owner-task {
+  color: var(--color-text-secondary);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100px;
+}
+
+.wb-pipeline-divider {
+  width: 1px;
+  height: 14px;
+  background: var(--color-border-emphasized);
+  margin: 0 3px;
+  flex-shrink: 0;
+}
+
+.wb-stage-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+/* Bottom-Right Chat Composer Branch Manager Trigger & Popover */
+.wb-composer-branch-btn {
+  appearance: none;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  height: 24px;
+  padding: 0 7px;
+  background: var(--color-background-surface);
+  color: var(--color-text-secondary);
+  font-size: 11px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  max-width: 116px;
+  min-width: 0;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.wb-composer-branch-btn:hover,
+.wb-composer-branch-btn[data-open='true'] {
+  background: var(--color-overlay-hover);
+  border-color: var(--color-border-emphasized);
+  color: var(--color-text-primary);
+}
+
+html[data-theme='light'] .wb-composer-branch-btn {
+  background: #f9fafb;
+  border-color: #e4e4e7;
+  color: #52525b;
+}
+
+html[data-theme='light'] .wb-composer-branch-btn:hover,
+html[data-theme='light'] .wb-composer-branch-btn[data-open='true'] {
+  background: #f4f4f5;
+  border-color: #d4d4d8;
+  color: #18181b;
+}
+
+.wb-composer-branch-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.wb-composer-branch-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: #d97706;
+  flex-shrink: 0;
+}
+
+.wb-branch-popover {
+  position: fixed;
+  width: 280px;
+  z-index: 1200;
+  border-radius: 10px;
+  border: 1px solid var(--color-border);
+  background: var(--color-background-popover);
+  color: var(--color-text-primary);
+  box-shadow: var(--shadow-high, 0 12px 32px rgba(0, 0, 0, 0.2));
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 12px;
+}
+
+html[data-theme='light'] .wb-branch-popover {
+  background: #ffffff;
+  border-color: #e4e4e7;
+  box-shadow: 0 14px 36px rgba(24, 24, 27, 0.14), 0 2px 6px rgba(24, 24, 27, 0.06);
+}
+
+.wb-branch-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 2px;
+}
+
+.wb-branch-pop-list {
+  max-height: 168px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.wb-branch-pop-item {
+  appearance: none;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-text-primary);
+  padding: 6px 8px;
+  font-size: 11.5px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.wb-branch-pop-item:hover:not(:disabled) {
+  background: var(--color-overlay-hover);
+}
+
+.wb-branch-pop-item[data-active='true'] {
+  background: var(--color-background-muted);
+  font-weight: 600;
+  cursor: default;
+}
+
+.wb-branch-pop-create {
+  display: flex;
+  gap: 6px;
+  padding-top: 4px;
+  border-top: 1px solid var(--color-border);
+}
+
+.wb-branch-pop-foot {
+  padding-top: 4px;
+  border-top: 1px solid var(--color-border);
 }
 
 /* Top Bar 6-Stage Pipeline Pill Strip (Refined Craft) */
