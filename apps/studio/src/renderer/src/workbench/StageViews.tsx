@@ -1,5 +1,6 @@
 import { Tooltip } from '@astryxdesign/core/Tooltip';
-import { useState } from 'react';
+import type { WebviewTag } from 'electron';
+import { useEffect, useRef, useState } from 'react';
 import type { WorkbenchStage } from '@studio/events';
 import {
   GlyphBranch,
@@ -254,6 +255,58 @@ function DevelopStageView(): React.JSX.Element {
   );
 }
 
+function PreviewWebview({
+  url,
+  reloadNonce,
+  style,
+}: {
+  url: string;
+  reloadNonce: number;
+  style: React.CSSProperties;
+}): React.JSX.Element {
+  const webviewRef = useRef<WebviewTag | null>(null);
+  const readyRef = useRef(false);
+  const latestUrlRef = useRef(url);
+  latestUrlRef.current = url;
+
+  useEffect(() => {
+    const el = webviewRef.current;
+    if (!el) return;
+    readyRef.current = false;
+    const handleDomReady = () => {
+      if (!readyRef.current) {
+        readyRef.current = true;
+        const target = latestUrlRef.current;
+        if (target && el.getURL() !== target) {
+          void el.loadURL(target).catch(() => {});
+        }
+      }
+    };
+    el.addEventListener('dom-ready', handleDomReady);
+    return () => {
+      el.removeEventListener('dom-ready', handleDomReady);
+    };
+  }, [reloadNonce]);
+
+  useEffect(() => {
+    const el = webviewRef.current;
+    if (!el || !readyRef.current || !url) return;
+    if (el.getURL() !== url) {
+      void el.loadURL(url).catch(() => {});
+    }
+  }, [url]);
+
+  return (
+    <webview
+      key={`preview-${String(reloadNonce)}`}
+      ref={webviewRef}
+      src="about:blank"
+      partition="persist:studio-frames"
+      style={style}
+    />
+  );
+}
+
 function PreviewStageView(): React.JSX.Element {
   const doc = useCanvasStore((s) => s.doc);
   const servers = useServerStore((s) => s.entries);
@@ -386,12 +439,11 @@ function PreviewStageView(): React.JSX.Element {
                   {effectiveUrl}
                 </span>
               </div>
-              <webview
-                key={`desktop-${effectiveUrl}-${String(reloadNonce)}`}
-                src={effectiveUrl}
-                partition="persist:studio-frames"
+              <PreviewWebview
+                url={effectiveUrl}
+                reloadNonce={reloadNonce}
                 style={{
-                  display: 'inline-flex',
+                  display: 'flex',
                   width: '100%',
                   height: 540,
                   border: '1px solid var(--color-border, #e4e4e7)',
@@ -416,12 +468,11 @@ function PreviewStageView(): React.JSX.Element {
                   background: '#ffffff',
                 }}
               >
-                <webview
-                  key={`mobile-${effectiveUrl}-${String(reloadNonce)}`}
-                  src={effectiveUrl}
-                  partition="persist:studio-frames"
+                <PreviewWebview
+                  url={effectiveUrl}
+                  reloadNonce={reloadNonce}
                   style={{
-                    display: 'inline-flex',
+                    display: 'flex',
                     width: 390,
                     height: 844,
                     transform: 'scale(0.82)',

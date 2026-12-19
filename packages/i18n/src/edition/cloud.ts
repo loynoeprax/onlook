@@ -5,7 +5,13 @@ import jaTeams from '../locales/ja/teams.json' with { type: 'json' };
 import zhAccount from '../locales/zh-CN/account.json' with { type: 'json' };
 import zhTeams from '../locales/zh-CN/teams.json' with { type: 'json' };
 
-export type EditionKey = keyof typeof account | keyof typeof teams;
+export type EditionKey =
+  | keyof typeof account
+  | keyof typeof teams
+  | 'menu.resetStudio'
+  | 'reset.confirm.message'
+  | 'reset.confirm.detail'
+  | 'settings.agentApps.description';
 
 export interface Edition {
   /** Applies in every language: a product name is never translated. */
