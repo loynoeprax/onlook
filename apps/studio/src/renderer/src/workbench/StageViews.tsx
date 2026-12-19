@@ -199,7 +199,7 @@ function DemandStageView(): React.JSX.Element {
             />
             <select
               className="wb-select"
-              style={{ width: 118 }}
+              style={{ width: 148 }}
               value={newTarget}
               onChange={(e) => setNewTarget(e.target.value as 'both' | 'desktop' | 'mobile')}
             >
@@ -310,7 +310,7 @@ function DevelopStageView(): React.JSX.Element {
       )}
 
       <div style={{ flex: '1 1 auto', minHeight: 0, display: 'flex', overflow: 'hidden' }}>
-        <CodePanelSurface />
+        <CodePanelSurface defaultScope="all" />
       </div>
     </div>
   );
@@ -412,12 +412,26 @@ function TestStageView(): React.JSX.Element {
   const setStage = useWorkbenchStore((s) => s.setStage);
 
   const criteria = profile?.acceptanceCriteria ?? [];
+  const [verifyDraft, setVerifyDraft] = useState(profile?.verifyCommand ?? '');
+
+  useEffect(() => {
+    setVerifyDraft(profile?.verifyCommand ?? '');
+  }, [profile?.workspacePath, profile?.verifyCommand]);
 
   const handleSendFailureToAi = (): void => {
     if (!verifyResult || verifyResult.ok) return;
     void submitChatPrompt({
       text: `Verification command \`${verifyResult.command}\` failed (exit code ${verifyResult.exitCode}). Diagnose and fix the errors while preserving existing business logic:\n\n\`\`\`\n${verifyResult.output.slice(0, 2400)}\n\`\`\``,
     });
+  };
+
+  const handleRunChecks = async (): Promise<void> => {
+    const trimmed = verifyDraft.trim();
+    if (profile && trimmed !== profile.verifyCommand) {
+      await saveProfile({ verifyCommand: trimmed });
+    }
+    await refreshDiff();
+    await runVerify(trimmed);
   };
 
   return (
@@ -435,10 +449,7 @@ function TestStageView(): React.JSX.Element {
               type="button"
               className="wb-btn-secondary"
               disabled={isVerifying}
-              onClick={async () => {
-                await refreshDiff();
-                await runVerify();
-              }}
+              onClick={() => void handleRunChecks()}
             >
               {isVerifying ? 'Running Checks…' : 'Run All Checks'}
             </button>
@@ -451,11 +462,28 @@ function TestStageView(): React.JSX.Element {
         <DiffGuardBanner />
 
         <div className="wb-card">
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
             <span style={{ fontWeight: 600 }}>Command Output</span>
-            <span className="wb-mono" style={{ fontSize: 11.5, color: 'var(--color-text-secondary)' }}>
-              {profile?.verifyCommand || 'npx tsc --noEmit'}
-            </span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flex: '0 1 420px' }}>
+              <input
+                className="wb-input wb-mono"
+                style={{ height: 28, fontSize: 11.5 }}
+                value={verifyDraft}
+                onChange={(e) => setVerifyDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') void handleRunChecks();
+                }}
+                placeholder="e.g. node --check server.mjs or pnpm tsc --noEmit"
+              />
+              <button
+                type="button"
+                className="wb-btn-secondary"
+                style={{ height: 28, flexShrink: 0 }}
+                onClick={() => void saveProfile({ verifyCommand: verifyDraft.trim() })}
+              >
+                Save
+              </button>
+            </div>
           </div>
           {!verifyResult ? (
             <div style={{ color: 'var(--color-text-secondary)' }}>No checks run yet. Click &ldquo;Run All Checks&rdquo; to verify the workspace.</div>

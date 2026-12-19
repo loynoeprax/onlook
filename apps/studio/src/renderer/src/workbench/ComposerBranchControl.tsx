@@ -26,15 +26,23 @@ export function ComposerBranchControl(): React.JSX.Element | null {
   const changedCount = diffReport?.files.length ?? branchInfo?.changedCount ?? 0;
 
   useEffect(() => {
+    if (!workspacePath) return;
+    return studio().onCodeWritten(() => {
+      void refreshDiff(workspacePath);
+    });
+  }, [workspacePath, refreshDiff]);
+
+  useEffect(() => {
     if (!open || !workspacePath) return;
     setErrorMsg(null);
+    void refreshDiff(workspacePath);
     void studio()
       .workbenchInspectRepo({ pathOrUrl: workspacePath })
       .then((res) => {
         if (res.ok) setBranchInfo(res.branches);
       })
       .catch(() => {});
-  }, [open, workspacePath]);
+  }, [open, workspacePath, refreshDiff]);
 
   useEffect(() => {
     if (!open) return;

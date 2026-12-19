@@ -65,6 +65,14 @@ function normalizeProfile(profile: ProjectWorkbenchProfile): ProjectWorkbenchPro
   };
 }
 
+function detectDefaultVerifyCommand(workspacePath: string): string {
+  if (existsSync(join(workspacePath, 'package.json'))) return 'pnpm tsc --noEmit';
+  if (existsSync(join(workspacePath, 'server.mjs'))) return 'node --check server.mjs';
+  if (existsSync(join(workspacePath, 'index.mjs'))) return 'node --check index.mjs';
+  if (existsSync(join(workspacePath, 'index.js'))) return 'node --check index.js';
+  return '';
+}
+
 export function defaultProfileFor(
   workspacePath: string,
   overrides: Partial<ProjectWorkbenchProfile> = {},
@@ -78,7 +86,7 @@ export function defaultProfileFor(
     designWritePolicy: defaultPolicy,
     designSpecPath: detectDefaultDesignSpec(workspacePath),
     devCommand: '',
-    verifyCommand: 'pnpm tsc --noEmit',
+    verifyCommand: detectDefaultVerifyCommand(workspacePath),
     deployCommand: '',
     requirementSummary: '',
     acceptanceCriteria: [],

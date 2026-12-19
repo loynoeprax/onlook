@@ -542,7 +542,7 @@ export class AcpSession implements AgentBackend {
     this.publishState();
 
     void this.peer
-      ?.request('session/prompt', { sessionId: this.sessionId, prompt: this.promptBlocks(text, attachments, context) })
+      ?.request('session/prompt', { sessionId: this.sessionId, prompt: this.promptBlocks(text, attachments, context) }, 0)
       .then((result) => {
         const response = result as { stopReason?: string; usage?: unknown } | null;
         this.finishTurn(response?.stopReason ?? 'end_turn', response?.usage);

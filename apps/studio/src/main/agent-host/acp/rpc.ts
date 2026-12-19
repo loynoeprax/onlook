@@ -37,7 +37,7 @@ export interface RpcHandlers {
 interface Pending {
   resolve: (value: unknown) => void;
   reject: (error: Error) => void;
-  timer: ReturnType<typeof setTimeout>;
+  timer?: ReturnType<typeof setTimeout>;
 }
 
 export class RpcClosedError extends Error {
@@ -92,10 +92,12 @@ export class StdioRpc {
     if (this.closed) return Promise.reject(new RpcClosedError());
     const id = this.nextId++;
     return new Promise<unknown>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pending.delete(id);
-        reject(new Error(`${method} did not answer within ${String(deadlineMs)}ms`));
-      }, deadlineMs);
+      const timer = deadlineMs > 0
+        ? setTimeout(() => {
+            this.pending.delete(id);
+            reject(new Error(`${method} did not answer within ${String(deadlineMs)}ms`));
+          }, deadlineMs)
+        : undefined;
       this.pending.set(id, { resolve, reject, timer });
       this.write({ jsonrpc: '2.0', id, method, params });
     });
@@ -120,7 +122,7 @@ export class StdioRpc {
     if (this.closed) return;
     this.closed = true;
     for (const [, pending] of this.pending) {
-      clearTimeout(pending.timer);
+      if (pending.timer !== undefined) clearTimeout(pending.timer);
       pending.reject(new RpcClosedError('the session closed'));
     }
     this.pending.clear();
@@ -177,7 +179,7 @@ export class StdioRpc {
     const pending = this.pending.get(frame.id);
     if (pending === undefined) return;
     this.pending.delete(frame.id);
-    clearTimeout(pending.timer);
+    if (pending.timer !== undefined) clearTimeout(pending.timer);
     if (frame.error !== undefined) {
       pending.reject(new Error(`${frame.error.message} (${String(frame.error.code)})`));
       return;
@@ -189,7 +191,7 @@ export class StdioRpc {
     if (this.closed) return;
     this.closed = true;
     for (const [, pending] of this.pending) {
-      clearTimeout(pending.timer);
+      if (pending.timer !== undefined) clearTimeout(pending.timer);
       pending.reject(error);
     }
     this.pending.clear();

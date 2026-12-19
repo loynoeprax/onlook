@@ -44,4 +44,18 @@ describe('workbench code protection guard', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  test('includes newly created untracked files in diff guard report', async () => {
+    const dir = makeTempGitRepo();
+    try {
+      writeFileSync(join(dir, 'preview.html'), '<!doctype html>\n<html><body>ok</body></html>\n');
+      const report = await analyzeWorkspaceDiff(dir);
+      const entry = report.files.find((file) => file.path === 'preview.html');
+      expect(entry).toBeDefined();
+      expect(entry?.added).toBeGreaterThanOrEqual(2);
+      expect(entry?.deleted).toBe(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

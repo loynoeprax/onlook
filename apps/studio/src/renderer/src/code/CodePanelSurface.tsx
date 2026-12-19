@@ -51,7 +51,7 @@ function useSaveBarPhase(dirty: boolean, savedToken: number): SaveBarPhase | nul
 }
 
 /** The code view as the app mounts it. The error boundary's retry re-mounts this subtree, which the buffer survives because it lives in the store, not the editor. */
-export function CodePanelSurface(): React.JSX.Element {
+export function CodePanelSurface({ defaultScope = 'design' }: { defaultScope?: FileScope } = {}): React.JSX.Element {
   const projectName = useProjectTitle();
   const repositoryName = useWorkspaceStore((state) => state.workspace?.sourceRepoName);
   const tabs = useCodeStore((state) => state.tabs);
@@ -115,7 +115,7 @@ export function CodePanelSurface(): React.JSX.Element {
   const open = useCodeStore((state) => state.open);
   const takeFocus = useCodeStore((state) => state.takeFocus);
   const focus = useCodeStore((state) => state.focus);
-  const [scope, setScope] = useState<FileScope>('design');
+  const [scope, setScope] = useState<FileScope>(defaultScope);
   const [browse, setBrowse] = useState(false);
   const isBrowsing = active === undefined || browse;
 

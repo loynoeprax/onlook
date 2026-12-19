@@ -5,6 +5,7 @@ import { t } from '@studio/i18n';
 import { studio } from '../../bridge.js';
 import { LAYER } from '../../overlay/layers.js';
 import { usePanelCover } from '../panelCover.js';
+import { useWorkbenchStore } from '../../workbench/store.js';
 import { FOLLOW_CONTROL } from './personCamera.js';
 import { startFollowing, stopFollowing, useAgentCursorStore } from './store.js';
 
@@ -23,6 +24,7 @@ function pillLabel(agent: OutsideAgentName | null, isFollowing: boolean): string
 export function FollowOutline(): React.JSX.Element | null {
   const presence = useAgentCursorStore((state) => state.presence);
   const isFollowing = useAgentCursorStore((state) => state.following);
+  const stage = useWorkbenchStore((state) => state.profile?.stage ?? 'design');
   const cover = usePanelCover();
   const corner = WINDOW_CORNER[studio().windowControls ?? 'none'];
   useEffect(() => {
@@ -32,7 +34,7 @@ export function FollowOutline(): React.JSX.Element | null {
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
   }, []);
-  if (presence === null || presence.target === null) return null;
+  if (stage !== 'design' || presence === null || presence.target === null) return null;
   return (
     <div
       data-accent="canvas"

@@ -431,11 +431,13 @@ export async function analyzeWorkspaceDiff(workspacePath: string): Promise<DiffG
   const numstat = await runGit(root, ['diff', '--numstat', 'HEAD']);
   const lines = numstat.ok && numstat.stdout ? numstat.stdout.split('\n').filter(Boolean) : [];
   const files: DiffGuardFile[] = [];
+  const seen = new Set<string>();
 
   for (const line of lines) {
     const [rawAdd, rawDel, ...pathParts] = line.split('\t');
     const filePath = pathParts.join('\t').trim();
     if (!filePath) continue;
+    seen.add(filePath);
     const added = rawAdd === '-' ? 0 : Number.parseInt(rawAdd ?? '0', 10) || 0;
     const deleted = rawDel === '-' ? 0 : Number.parseInt(rawDel ?? '0', 10) || 0;
 
@@ -476,6 +478,41 @@ export async function analyzeWorkspaceDiff(workspacePath: string): Promise<DiffG
     });
   }
 
+  const untrackedRes = await runGit(root, ['status', '--porcelain', '-uall']);
+  if (untrackedRes.ok && untrackedRes.stdout) {
+    for (const rawLine of untrackedRes.stdout.split('\n')) {
+      if (!rawLine.startsWith('?? ')) continue;
+      let filePath = rawLine.slice(3).trim();
+      if (filePath.startsWith('"') && filePath.endsWith('"')) {
+        filePath = filePath.slice(1, -1).replace(/\\"/g, '"').replace(/\\\\/g, '\\');
+      }
+      if (!filePath || seen.has(filePath)) continue;
+      seen.add(filePath);
+      let lineCount = 1;
+      try {
+        const absPath = join(root, filePath);
+        const st = statSync(absPath);
+        if (st.isFile() && st.size > 0 && st.size <= 512 * 1024) {
+          const content = readFileSync(absPath, 'utf8');
+          if (!content.includes('\0')) {
+            lineCount = Math.max(1, content.split('\n').length);
+          }
+        }
+      } catch {
+        lineCount = 1;
+      }
+      files.push({
+        path: filePath,
+        added: lineCount,
+        deleted: 0,
+        totalLines: lineCount,
+        deletedRatio: 0,
+        isProtected: isProtectedPath(filePath),
+        status: 'ok',
+      });
+    }
+  }
+
   const riskCount = files.filter((file) => file.status !== 'ok').length;
   const summary = riskCount > 0
     ? `Flagged ${riskCount} file(s) with heavy deletions or protected entry edits. Review or undo.`
@@ -495,7 +532,28 @@ export async function analyzeWorkspaceDiff(workspacePath: string): Promise<DiffG
 
 export async function runWorkspaceVerify(request: VerifyRunRequest): Promise<VerifyRunResult> {
   const profile = getWorkbenchProfile(request.workspacePath);
-  const command = request.command?.trim() || profile.verifyCommand.trim() || 'npx tsc --noEmit';
+  const rawCommand = request.command?.trim() ?? profile.verifyCommand.trim();
+  const hasManifest = existsSync(join(request.workspacePath, 'package.json')) || existsSync(join(request.workspacePath, 'tsconfig.json'));
+  const isDefaultTsc = rawCommand === '' || rawCommand === 'pnpm tsc --noEmit' || rawCommand === 'npx tsc --noEmit';
+  let command = rawCommand || 'npx tsc --noEmit';
+  if (!hasManifest && isDefaultTsc) {
+    if (existsSync(join(request.workspacePath, 'server.mjs'))) {
+      command = 'node --check server.mjs';
+    } else if (existsSync(join(request.workspacePath, 'index.mjs'))) {
+      command = 'node --check index.mjs';
+    } else if (existsSync(join(request.workspacePath, 'index.js'))) {
+      command = 'node --check index.js';
+    } else {
+      return {
+        ok: true,
+        command: rawCommand || '(none)',
+        exitCode: 0,
+        durationMs: 0,
+        output: 'No package.json or tsconfig.json detected; configure a custom verify command above to run checks.',
+        ranAt: new Date().toISOString(),
+      };
+    }
+  }
   const started = Date.now();
   try {
     const { stdout, stderr } = await execAsync(command, {
