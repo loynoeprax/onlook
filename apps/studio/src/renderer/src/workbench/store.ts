@@ -10,10 +10,12 @@ import type {
 import { studio } from '../bridge.js';
 
 export type WorkbenchSettingsTab = 'ai' | 'project';
+export type WorkbenchLeftTab = 'projects' | 'files' | 'samples';
 
 interface WorkbenchStoreState {
   profile: ProjectWorkbenchProfile | null;
   projectsRailOpen: boolean;
+  leftNavTab: WorkbenchLeftTab;
   importModalOpen: boolean;
   settingsModalTab: WorkbenchSettingsTab | null;
   checkpoints: TurnCheckpoint[];
@@ -31,6 +33,7 @@ interface WorkbenchStoreState {
   saveProfile: (patch: Partial<ProjectWorkbenchProfile>) => Promise<void>;
   toggleProjectsRail: () => void;
   setProjectsRailOpen: (open: boolean) => void;
+  selectLeftNavTab: (tab: WorkbenchLeftTab) => void;
   openImportModal: () => void;
   closeImportModal: () => void;
   openSettingsModal: (tab?: WorkbenchSettingsTab) => void;
@@ -46,6 +49,7 @@ interface WorkbenchStoreState {
 export const useWorkbenchStore = create<WorkbenchStoreState>()((set, get) => ({
   profile: null,
   projectsRailOpen: true,
+  leftNavTab: 'projects',
   importModalOpen: false,
   settingsModalTab: null,
   checkpoints: [],
@@ -196,6 +200,13 @@ export const useWorkbenchStore = create<WorkbenchStoreState>()((set, get) => ({
 
   toggleProjectsRail: () => set((state) => ({ projectsRailOpen: !state.projectsRailOpen })),
   setProjectsRailOpen: (open) => set({ projectsRailOpen: open }),
+  selectLeftNavTab: (tab) =>
+    set((state) => {
+      if (state.projectsRailOpen && state.leftNavTab === tab) {
+        return { projectsRailOpen: false };
+      }
+      return { leftNavTab: tab, projectsRailOpen: true };
+    }),
   openImportModal: () => set({ importModalOpen: true }),
   closeImportModal: () => set({ importModalOpen: false }),
   openSettingsModal: (tab = 'ai') => set({ settingsModalTab: tab }),

@@ -1,11 +1,13 @@
 import { useMemo, useState } from 'react';
 import type { WorkbenchStage } from '@studio/events';
+import { GlyphArtifact, GlyphFiles } from '../icons/glyphs.js';
+import { LogoMenu } from '../rail/LogoMenu.js';
+import { RailFoot } from '../rail/RailFoot.js';
 import { useProjectsStore } from '../projects/store.js';
 import { useWorkspaceStore } from '../workspace/store.js';
 import { openProject } from '../workspace/session.js';
 import { useCanvasStore } from '../canvas/store.js';
-import { useArtifactListing } from '../canvas/sample/listing.js';
-import { useWorkbenchStore } from './store.js';
+import { useWorkbenchStore, type WorkbenchLeftTab } from './store.js';
 import './workbench.css';
 
 const STAGE_SHORT_LABELS: Record<WorkbenchStage, string> = {
@@ -17,19 +19,141 @@ const STAGE_SHORT_LABELS: Record<WorkbenchStage, string> = {
   release: 'Release',
 };
 
-export function ProjectSwitcherRail(): React.JSX.Element {
-  const isOpen = useWorkbenchStore((s) => s.projectsRailOpen);
-  const toggleProjectsRail = useWorkbenchStore((s) => s.toggleProjectsRail);
+/**
+ * Single unified vertical activity rail on the far left.
+ * Merges Onlook's native rail (LogoMenu, Files, Samples, Help) with
+ * Workbench navigation (Projects & Tasks, + Import, AI & Settings) so there is never a double rail.
+ */
+export function UnifiedActivityRail(): React.JSX.Element {
+  const isDrawerOpen = useWorkbenchStore((s) => s.projectsRailOpen);
+  const leftNavTab = useWorkbenchStore((s) => s.leftNavTab);
+  const selectLeftNavTab = useWorkbenchStore((s) => s.selectLeftNavTab);
   const openImportModal = useWorkbenchStore((s) => s.openImportModal);
   const openSettingsModal = useWorkbenchStore((s) => s.openSettingsModal);
   const setStage = useWorkbenchStore((s) => s.setStage);
+  const activeStage = useWorkbenchStore((s) => s.profile?.stage ?? 'design');
+  const isInteract = useCanvasStore((s) => s.mode === 'interact');
+
+  const handleTabClick = (tab: WorkbenchLeftTab): void => {
+    if (tab === 'files' || tab === 'samples') {
+      const targetView = tab === 'files' ? 'designs' : 'artifacts';
+      useCanvasStore.getState().setLeftPanelView(targetView);
+      if (activeStage !== 'design') {
+        void setStage('design');
+        useWorkbenchStore.setState({ leftNavTab: tab, projectsRailOpen: true });
+        return;
+      }
+    }
+    selectLeftNavTab(tab);
+  };
+
+  return (
+    <nav
+      className="wb-activity-rail"
+      aria-label="Primary navigation"
+      data-testid="canvas-rail"
+    >
+      <div className="wb-activity-top">
+        <div className="wb-activity-logo">
+          <LogoMenu />
+        </div>
+        <div className="wb-activity-divider" aria-hidden="true" />
+
+        <button
+          type="button"
+          className="wb-activity-btn"
+          data-active={isDrawerOpen && leftNavTab === 'projects' ? 'true' : undefined}
+          data-testid="rail-view-projects"
+          onClick={() => handleTabClick('projects')}
+          title="Projects & Tasks"
+        >
+          <span className="wb-activity-icon">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z" />
+            </svg>
+          </span>
+          <span className="wb-activity-caption">Projects</span>
+        </button>
+
+        <button
+          type="button"
+          className="wb-activity-btn"
+          data-active={isDrawerOpen && leftNavTab === 'files' && activeStage === 'design' ? 'true' : undefined}
+          data-testid="rail-view-designs"
+          onClick={() => handleTabClick('files')}
+          title="Pages & Design Files"
+        >
+          <span className="wb-activity-icon">
+            <GlyphFiles mode="raw" size={18} color="inherit" />
+          </span>
+          <span className="wb-activity-caption">Files</span>
+        </button>
+
+        <button
+          type="button"
+          className="wb-activity-btn"
+          data-active={isDrawerOpen && leftNavTab === 'samples' && activeStage === 'design' ? 'true' : undefined}
+          data-testid="rail-view-artifacts"
+          onClick={() => handleTabClick('samples')}
+          title="Design Assets & Samples"
+        >
+          <span className="wb-activity-icon">
+            <GlyphArtifact mode="raw" size={18} color="inherit" />
+          </span>
+          <span className="wb-activity-caption">Samples</span>
+        </button>
+
+        <div className="wb-activity-divider" aria-hidden="true" />
+
+        <button
+          type="button"
+          className="wb-activity-btn"
+          data-testid="wb-rail-import-btn"
+          onClick={openImportModal}
+          title="Import Repository / New Project"
+        >
+          <span className="wb-activity-icon">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M12 5v14M5 12h14" />
+            </svg>
+          </span>
+          <span className="wb-activity-caption">Import</span>
+        </button>
+      </div>
+
+      <div className="wb-activity-foot">
+        <button
+          type="button"
+          className="wb-activity-icon-only"
+          data-testid="wb-open-settings-btn"
+          onClick={() => openSettingsModal('ai')}
+          title="AI & Project Settings"
+          aria-label="AI & Project Settings"
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3" />
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+          </svg>
+          <span className="wb-activity-dot" aria-hidden="true" />
+        </button>
+        {!isInteract && <RailFoot />}
+      </div>
+    </nav>
+  );
+}
+
+/**
+ * Projects & Tasks content panel rendered inside the single collapsible left drawer.
+ */
+export function ProjectsDrawerPanel(): React.JSX.Element {
+  const toggleProjectsRail = useWorkbenchStore((s) => s.toggleProjectsRail);
+  const openImportModal = useWorkbenchStore((s) => s.openImportModal);
   const profile = useWorkbenchStore((s) => s.profile);
   const selectTask = useWorkbenchStore((s) => s.selectTask);
   const createTask = useWorkbenchStore((s) => s.createTask);
 
   const workspaces = useProjectsStore((s) => s.workspaces);
   const currentWorkspace = useWorkspaceStore((s) => s.workspace);
-  const { records: artifacts } = useArtifactListing();
 
   const [addingTask, setAddingTask] = useState(false);
   const [newTaskTitle, setNewTaskTitle] = useState('');
@@ -56,12 +180,6 @@ export function ProjectSwitcherRail(): React.JSX.Element {
     void openProject(workspacePath);
   };
 
-  const handleOpenSamples = (): void => {
-    void setStage('design');
-    useCanvasStore.getState().setRail('left', false);
-    useCanvasStore.getState().setLeftPanelView('artifacts');
-  };
-
   const handleCommitNewTask = async (): Promise<void> => {
     const trimmed = newTaskTitle.trim();
     if (!trimmed) {
@@ -73,86 +191,8 @@ export function ProjectSwitcherRail(): React.JSX.Element {
     setAddingTask(false);
   };
 
-  /* Collapsed slim icon rail — 1 click to expand, import, view assets, or open settings */
-  if (!isOpen) {
-    const activeInitial = (currentWorkspace?.workspaceName || 'P').slice(0, 1).toUpperCase();
-    return (
-      <aside
-        className="wb-rail wb-rail-collapsed"
-        aria-label="Project Switcher (Collapsed)"
-        data-testid="workbench-projects-rail"
-        data-collapsed="true"
-      >
-        <div className="wb-rail-collapsed-top">
-          <button
-            type="button"
-            className="wb-icon-btn"
-            data-testid="wb-expand-rail-btn"
-            onClick={toggleProjectsRail}
-            title="Expand Projects & Tasks"
-            aria-label="Expand Projects & Tasks"
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <rect width="18" height="18" x="3" y="3" rx="2" />
-              <path d="M9 3v18" />
-              <path d="m14 9 3 3-3 3" />
-            </svg>
-          </button>
-          <button
-            type="button"
-            className="wb-icon-btn"
-            data-testid="wb-open-import-btn"
-            onClick={openImportModal}
-            title="Import Repository / New Project"
-            aria-label="Import Repository / New Project"
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M12 5v14M5 12h14" />
-            </svg>
-          </button>
-          <button
-            type="button"
-            className="wb-rail-monogram"
-            onClick={toggleProjectsRail}
-            title={currentWorkspace?.workspaceName ?? 'Projects'}
-          >
-            {activeInitial}
-          </button>
-        </div>
-
-        <div className="wb-rail-collapsed-foot">
-          <button
-            type="button"
-            className="wb-icon-btn"
-            onClick={handleOpenSamples}
-            title={`Design Assets (${artifacts?.length ?? 0})`}
-            aria-label="Design Assets"
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M12 2 2 7l10 5 10-5-10-5Z" />
-              <path d="m2 17 10 5 10-5" />
-              <path d="m2 12 10 5 10-5" />
-            </svg>
-          </button>
-          <button
-            type="button"
-            className="wb-icon-btn"
-            onClick={() => openSettingsModal('ai')}
-            title="AI & Project Settings"
-            aria-label="AI & Project Settings"
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <circle cx="12" cy="12" r="3" />
-              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
-            </svg>
-          </button>
-        </div>
-      </aside>
-    );
-  }
-
   return (
-    <aside className="wb-rail" aria-label="Project Switcher" data-testid="workbench-projects-rail">
+    <div className="wb-drawer-panel" data-testid="workbench-projects-rail">
       <div className="wb-rail-head">
         <span className="wb-rail-title">Projects</span>
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
@@ -170,13 +210,11 @@ export function ProjectSwitcherRail(): React.JSX.Element {
             className="wb-icon-btn"
             data-testid="wb-collapse-rail-btn"
             onClick={toggleProjectsRail}
-            title="Collapse sidebar"
-            aria-label="Collapse sidebar"
+            title="Collapse panel"
+            aria-label="Collapse panel"
           >
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <rect width="18" height="18" x="3" y="3" rx="2" />
-              <path d="M9 3v18" />
-              <path d="m16 15-3-3 3-3" />
+              <path d="m15 18-6-6 6-6" />
             </svg>
           </button>
         </div>
@@ -287,40 +325,6 @@ export function ProjectSwitcherRail(): React.JSX.Element {
           ))
         )}
       </div>
-
-      <div className="wb-rail-foot">
-        <button
-          type="button"
-          className="wb-foot-btn"
-          onClick={handleOpenSamples}
-          data-testid="wb-open-samples-btn"
-        >
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M12 2 2 7l10 5 10-5-10-5Z" />
-              <path d="m2 17 10 5 10-5" />
-              <path d="m2 12 10 5 10-5" />
-            </svg>
-            <span>Design Assets</span>
-          </span>
-          <span className="wb-mono">{artifacts?.length ?? 0}</span>
-        </button>
-        <button
-          type="button"
-          className="wb-foot-btn"
-          onClick={() => openSettingsModal('ai')}
-          data-testid="wb-open-settings-btn"
-        >
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <circle cx="12" cy="12" r="3" />
-              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
-            </svg>
-            <span>AI & Settings</span>
-          </span>
-          <span className="wb-stage-dot" style={{ background: '#059669' }} />
-        </button>
-      </div>
-    </aside>
+    </div>
   );
 }

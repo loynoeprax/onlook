@@ -26,10 +26,6 @@ import { ChatRegion } from './chat/ChatRegion.js';
 import { CodePanelSurface } from './code/CodePanelSurface.js';
 import { useLeftPanelView } from './rail/useLeftPanelView.js';
 import { t } from '@studio/i18n';
-import { REGION } from './layout.js';
-import { LogoMenu } from './rail/LogoMenu.js';
-import { Rail } from './rail/Rail.js';
-import { RailFoot } from './rail/RailFoot.js';
 import { RegionErrorBoundary } from './RegionErrorBoundary.js';
 import { HAIRLINE, SURFACE } from './panels/rowGeometry.js';
 import { subscribeToPanelWidths, usePanelsStore } from './panels/store.js';
@@ -47,7 +43,7 @@ import { LAYER } from './overlay/layers.js';
 import { useFlag } from './flags/store.js';
 import { projectChatOff, useWorkspaceStore } from './workspace/store.js';
 import { selectStartHold, useProjectSetupStore } from './project-setup/store.js';
-import { ProjectSwitcherRail } from './workbench/ProjectSwitcherRail.js';
+import { ProjectsDrawerPanel, UnifiedActivityRail } from './workbench/ProjectSwitcherRail.js';
 import { WorkbenchStageOverlay } from './workbench/StageViews.js';
 import { useWorkbenchStore } from './workbench/store.js';
 
@@ -75,6 +71,8 @@ export function App({
   const isChatOff = useWorkspaceStore((state) => projectChatOff(state.workspace, inPlaceChat));
   const workspacePath = useWorkspaceStore((state) => state.workspace?.workspacePath);
   const activeStage = useWorkbenchStore((state) => state.profile?.stage ?? 'design');
+  const leftDrawerOpen = useWorkbenchStore((state) => state.projectsRailOpen);
+  const leftNavTab = useWorkbenchStore((state) => state.leftNavTab);
   const startHold = useProjectSetupStore(selectStartHold);
 
   useEffect(() => {
@@ -159,13 +157,15 @@ export function App({
   }, []);
 
 
+  const isLeftDrawerVisible = leftDrawerOpen && (leftNavTab === 'projects' || activeStage === 'design');
+
   return (
     <ConnectFlowProvider
       {...(restoredWorkspace ? { restoredWorkspace } : {})}
       {...(creating ? { creating } : {})}
     >
       <HStack style={{ position: 'relative', width: '100%', height: '100%', overflow: 'hidden' }}>
-        <ProjectSwitcherRail />
+        <UnifiedActivityRail />
         <Stack style={{ position: 'relative', flex: '1 1 auto', minWidth: 0, height: '100%' }}>
           {/* ⚠️ Stays inside `ConnectFlowProvider`'s children: the provider swaps
               them for the project switcher, and unmounting with them takes Create
@@ -199,7 +199,7 @@ export function App({
                 position: 'absolute',
                 top: 0,
                 bottom: 0,
-                left: 0,
+                left: isLeftDrawerVisible ? left.size : 0,
                 right: rightHidden ? 0 : chat.size,
                 zIndex: LAYER.raised,
                 display: 'flex',
@@ -211,32 +211,40 @@ export function App({
 
           <TipsToast />
 
-          {activeStage === 'design' && (
-            <HStack
-              as="aside"
-              aria-label={isCode ? t('code.panel.label') : leftPanelView === 'artifacts' ? t('rail.artifacts') : t('sidebar.label')}
-              width={REGION.rail + left.size}
-              className="left-panel-width"
-              data-testid="sidebar"
-              style={panelStyle('left')}
-            >
-              <Rail head={<LogoMenu />} {...(isInteract ? {} : { foot: <RailFoot /> })} />
+          <HStack
+            as="aside"
+            aria-label={leftNavTab === 'projects' ? 'Projects & Tasks' : isCode ? t('code.panel.label') : leftPanelView === 'artifacts' ? t('rail.artifacts') : t('sidebar.label')}
+            width={left.size}
+            className="left-panel-width"
+            data-testid="sidebar"
+            style={{
+              position: 'absolute',
+              top: 0,
+              bottom: 0,
+              left: 0,
+              zIndex: LAYER.raised,
+              ...(isLeftDrawerVisible ? {} : { display: 'none' }),
+            }}
+          >
+            {leftNavTab === 'projects' ? (
+              <ProjectsDrawerPanel />
+            ) : (
               <RegionErrorBoundary region="sidebar" key={leftPanelView}
                 fallbackStyle={{ flex: '1 1 auto', minWidth: 0, ...SURFACE, borderRight: HAIRLINE }}>
                 <LeftPanelContent view={leftPanelView} width={left.size - 1}>
                   {isCode ? <CodeSurface /> : leftPanelView === 'artifacts' ? <ArtifactsSurface /> : <SidebarSurface />}
                 </LeftPanelContent>
               </RegionErrorBoundary>
-              {!leftHidden && <ResizeHandle
-                resizable={left.props}
-                tabIndex={-1}
-                aria-hidden="true"
-                className="panel-resize-handle"
-              >
-                <span aria-hidden="true" className="panel-resize-edge" />
-              </ResizeHandle>}
-            </HStack>
-          )}
+            )}
+            {isLeftDrawerVisible && <ResizeHandle
+              resizable={left.props}
+              tabIndex={-1}
+              aria-hidden="true"
+              className="panel-resize-handle"
+            >
+              <span aria-hidden="true" className="panel-resize-edge" />
+            </ResizeHandle>}
+          </HStack>
 
           <HStack
             as="aside"

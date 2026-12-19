@@ -373,20 +373,12 @@ export function TopBarView({
           {slots.workbench !== undefined ? (
             <HStack align="center" style={{ gap: 6, flex: '0 0 auto' }}>
               <BandIconButton
-                icon={ProjectsIcon}
-                label={slots.workbench.projectsRailOpen ? 'Collapse project rail' : 'Expand project rail'}
+                icon={slots.workbench.projectsRailOpen ? RailLeftOpenIcon : RailLeftClosedIcon}
+                label={slots.workbench.projectsRailOpen ? 'Collapse sidebar' : 'Expand sidebar'}
                 testId="topbar-projects-rail"
                 isSelected={slots.workbench.projectsRailOpen === true}
                 onPress={() => onToggleProjectsRail?.()}
               />
-              {slots.workbench.stage === 'design' && (
-                <RailToggle
-                  side="left"
-                  isHidden={slots.rails?.left ?? false}
-                  isInert={slots.rails === undefined}
-                  onPress={() => onToggleRail('left')}
-                />
-              )}
             </HStack>
           ) : slots.showFolder === undefined ? null : <HStack align="center" style={{ gap: ICON_GAP, flex: '0 0 auto' }}>
             <BandIconButton

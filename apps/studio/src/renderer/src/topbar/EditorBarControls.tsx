@@ -149,6 +149,10 @@ export function EditorBarSlot({
       if (action.slot === 'rail') {
         if (action.hidden === undefined) useCanvasStore.getState().toggleRail(action.side);
         else useCanvasStore.getState().setRail(action.side, action.hidden);
+        if (action.side === 'left') {
+          if (action.hidden === undefined) useWorkbenchStore.getState().toggleProjectsRail();
+          else useWorkbenchStore.getState().setProjectsRailOpen(!action.hidden);
+        }
         return;
       }
       if (action.slot === 'stage') {
