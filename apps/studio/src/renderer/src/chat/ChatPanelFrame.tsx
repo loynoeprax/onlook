@@ -21,6 +21,7 @@ export interface ChatPanelFrameProps {
   /** Present when the control is refused; it names what to do instead (ONL-2198). */
   newChatRefusal?: string | undefined;
   footerBar?: ReactNode;
+  overlay?: ReactNode;
 }
 
 export function ChatPanelFrame({
@@ -29,6 +30,7 @@ export function ChatPanelFrame({
   onNewChat,
   newChatRefusal,
   footerBar,
+  overlay,
 }: ChatPanelFrameProps): React.JSX.Element {
   const isRefused = newChatRefusal !== undefined;
   return (
@@ -73,8 +75,9 @@ export function ChatPanelFrame({
       </HStack>
 
       {/* Without `minHeight: 0` the transcript pushes the composer past the panel's clip edge (ONL-1806). */}
-      <VStack width="100%" style={{ flex: '1 0 0', minHeight: 0 }}>
+      <VStack width="100%" style={{ flex: '1 0 0', minHeight: 0, position: 'relative' }}>
         {children}
+        {overlay}
       </VStack>
       {footerBar}
     </VStack>

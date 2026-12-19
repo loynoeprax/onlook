@@ -12,12 +12,9 @@ import {
   CORNER_YIELDS_BELOW,
   helpButtonVisible,
   tipsPillPlacement,
-  tipsPillVisible,
 } from './cornerPlacement.js';
 import { remeasureFootClaims, useToastFootClaim } from '../notifications/foot.js';
 import { TipsButton } from '../tips/TipsButton.js';
-import { useFlag } from '../flags/store.js';
-import { useFootHoldsPill, useInspireTipShown } from '../sidebar/footSeat.js';
 import { useLeftPanelFootStore } from '../sidebar/footStore.js';
 import { LAYER } from '../overlay/layers.js';
 
@@ -35,7 +32,6 @@ export function CanvasCorner({ cover }: { cover: PanelCover }): React.JSX.Elemen
   const isInteract = useCanvasStore((state) => state.mode) === 'interact';
   const chromeHidden = useCanvasStore(isChromeHidden);
   const isLeftPanelHidden = useCanvasStore((state) => isRailHidden(state, 'left'));
-  const isTipShown = useInspireTipShown();
   const corner = { chromeHidden, isInteract, isLeftPanelHidden };
   const panelFootPx = useLeftPanelFootStore((state) => state.footPx);
   /* The pill only: the help button and an unlifted pill both sit inside the `--size-element-lg` floor `TOAST_LANE_BOTTOM` already keeps (ONL-3182). */
@@ -44,9 +40,7 @@ export function CanvasCorner({ cover }: { cover: PanelCover }): React.JSX.Elemen
   useEffect(remeasureFootClaims, [panelFootPx]);
 
   const showsHelp = helpButtonVisible(corner);
-  const isTipsPillHidden = useFlag('rail-foot');
-  const isPillInFoot = useFootHoldsPill();
-  const showsPill = !isPillInFoot && tipsPillVisible({ ...corner, isInspireTipShown: isTipShown, isTipsPillHidden });
+  const showsPill = false;
   if (!showsHelp && !showsPill) return null;
 
   const { onPanel, ...placement } = tipsPillPlacement(corner, panelFootPx);

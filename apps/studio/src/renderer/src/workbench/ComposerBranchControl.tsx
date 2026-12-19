@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { GitBranchInfo } from '@studio/events';
+import { GlyphBranch } from '../icons/glyphs.js';
 import { studio } from '../bridge.js';
 import { useWorkspaceStore } from '../workspace/store.js';
 import { useWorkbenchStore } from './store.js';
@@ -72,8 +73,13 @@ export function ComposerBranchControl(): React.JSX.Element | null {
     }
     const rect = triggerRef.current?.getBoundingClientRect();
     if (rect) {
+      const popoverWidth = 264;
+      const clampedRight = Math.min(
+        Math.max(12, window.innerWidth - rect.right),
+        Math.max(12, window.innerWidth - popoverWidth - 12),
+      );
       setAnchorRect({
-        right: Math.max(12, window.innerWidth - rect.right),
+        right: clampedRight,
         bottom: Math.max(12, window.innerHeight - rect.top + 8),
       });
     }
@@ -107,56 +113,25 @@ export function ComposerBranchControl(): React.JSX.Element | null {
 
   const localBranches = branchInfo?.local ?? (currentBranch ? [currentBranch] : ['main']);
 
+  const statusLabel = changedCount > 0 ? `${changedCount} changed` : 'Clean';
+
   return (
-    <div className="wb-composer-branch-bar">
+    <span style={{ position: 'relative', display: 'inline-flex', alignItems: 'center' }}>
       <button
         ref={triggerRef}
         type="button"
-        className="wb-composer-branch-btn"
+        className="wb-composer-icon-btn"
         data-testid="composer-branch-trigger"
         data-open={open ? 'true' : undefined}
+        data-active={open ? 'true' : undefined}
         onClick={togglePopover}
-        title={`Code branch: ${currentBranch} (click to switch or manage)`}
+        title={`Code branch: ${currentBranch} (${statusLabel})`}
+        aria-label="Code branch"
+        aria-haspopup="dialog"
+        aria-expanded={open}
       >
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0, flex: '1 1 auto' }}>
-          <svg
-            width="13"
-            height="13"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.8"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            style={{ flexShrink: 0, opacity: 0.78 }}
-            aria-hidden="true"
-          >
-            <line x1="6" y1="3" x2="6" y2="15" />
-            <circle cx="18" cy="6" r="3" />
-            <circle cx="6" cy="18" r="3" />
-            <path d="M18 9a9 9 0 0 1-9 9" />
-          </svg>
-          <span className="wb-composer-branch-name wb-mono">{currentBranch}</span>
-        </span>
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
-          <span className={changedCount > 0 ? 'wb-badge wb-badge-warn' : 'wb-badge wb-badge-ok'} style={{ padding: '1px 6px', fontSize: 10 }}>
-            {changedCount > 0 ? `${changedCount} changed` : 'Clean'}
-          </span>
-          <svg
-            width="11"
-            height="11"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            style={{ flexShrink: 0, opacity: 0.65 }}
-            aria-hidden="true"
-          >
-            <path d="m18 15-6-6-6 6" />
-          </svg>
-        </span>
+        <GlyphBranch mode="raw" size={16} color="inherit" />
+        {changedCount > 0 && <span className="wb-composer-branch-dot" aria-hidden="true" />}
       </button>
 
       {open && anchorRect && (
@@ -171,7 +146,7 @@ export function ComposerBranchControl(): React.JSX.Element | null {
           <div className="wb-branch-pop-head">
             <span style={{ fontWeight: 600 }}>Code Branch</span>
             <span className={changedCount > 0 ? 'wb-badge wb-badge-warn' : 'wb-badge wb-badge-ok'}>
-              {changedCount > 0 ? `${changedCount} changed` : 'Clean'}
+              {statusLabel}
             </span>
           </div>
 
@@ -244,6 +219,6 @@ export function ComposerBranchControl(): React.JSX.Element | null {
           </div>
         </div>
       )}
-    </div>
+    </span>
   );
 }

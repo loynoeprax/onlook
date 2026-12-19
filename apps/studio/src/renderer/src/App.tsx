@@ -34,7 +34,6 @@ import { Sidebar } from './sidebar/Sidebar.js';
 import { SampleSidebar as ArtifactSidebar } from './canvas/sample/SampleSidebar.js';
 import { EditorBarSlot } from './topbar/EditorBarControls.js';
 import { TipsToast } from './tips/TipsToast.js';
-import { TipsDialog } from './tips/TipsDialog.js';
 import { TourHost } from './tour/TourHost.js';
 import { useTipsShortcut } from './tips/TipsButton.js';
 import { useTipMoments } from './tips/moment.js';
@@ -284,7 +283,6 @@ export function App({
           </HStack>
 
           {activeStage === 'design' && <CanvasCorner cover={covered} />}
-          <TipsDialog />
           <TourHost />
 
           <Stack
