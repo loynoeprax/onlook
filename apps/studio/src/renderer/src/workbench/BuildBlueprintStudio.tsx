@@ -84,7 +84,7 @@ export function BuildBlueprintStudio({
   const profile = useWorkbenchStore((s) => s.profile);
   const activeTask = profile?.tasks?.find((t) => t.id === profile.activeTaskId) ?? profile?.tasks?.[0];
   const workspacePath = profile?.workspacePath ?? '';
-  const taskId = activeTask?.id ?? 'main-task';
+  const taskId = activeTask?.id ?? 'task-default';
   const taskTitle = activeTask?.title ?? 'Main Task';
 
   const [spec, setSpec] = useState<LivingSpec | null>(null);
@@ -587,11 +587,19 @@ export function BuildBlueprintStudio({
                     {archItems.map((item) => (
                       <div
                         key={item.id}
+                        role="button"
+                        tabIndex={0}
                         className="wb-spec-item"
                         data-struck={item.struck ? 'true' : undefined}
                         onClick={(e) => {
                           e.stopPropagation();
                           openMarkupAt({ kind: 'item', id: item.id }, e.currentTarget.getBoundingClientRect());
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            openMarkupAt({ kind: 'item', id: item.id }, e.currentTarget.getBoundingClientRect());
+                          }
                         }}
                       >
                         <div className="wb-spec-item-row">
@@ -632,11 +640,19 @@ export function BuildBlueprintStudio({
                     {dataItems.map((item) => (
                       <div
                         key={item.id}
+                        role="button"
+                        tabIndex={0}
                         className="wb-spec-item"
                         data-struck={item.struck ? 'true' : undefined}
                         onClick={(e) => {
                           e.stopPropagation();
                           openMarkupAt({ kind: 'item', id: item.id }, e.currentTarget.getBoundingClientRect());
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            openMarkupAt({ kind: 'item', id: item.id }, e.currentTarget.getBoundingClientRect());
+                          }
                         }}
                       >
                         <div className="wb-spec-item-row">
@@ -669,11 +685,19 @@ export function BuildBlueprintStudio({
                   {secItems.map((item) => (
                     <div
                       key={item.id}
+                      role="button"
+                      tabIndex={0}
                       className="wb-spec-item"
                       data-struck={item.struck ? 'true' : undefined}
                       onClick={(e) => {
                         e.stopPropagation();
                         openMarkupAt({ kind: 'item', id: item.id }, e.currentTarget.getBoundingClientRect());
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          openMarkupAt({ kind: 'item', id: item.id }, e.currentTarget.getBoundingClientRect());
+                        }
                       }}
                     >
                       <div className="wb-spec-item-row">

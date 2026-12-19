@@ -11,6 +11,7 @@ import type { ComposerModelRow } from './composerControls.js';
 import type { ComposerPermissionControl } from './composerControls.js';
 import { PermissionRow } from './PermissionRow.js';
 import { modelMarkIcon } from '../icons/glyphs.js';
+import '../workbench/workbench.css';
 
 const POPOUT_ITEM_STYLE = { minWidth: 110 } as const;
 
@@ -19,6 +20,19 @@ export interface ComposerAgentAction {
   ready: boolean;
   isDisabled: boolean;
   onClick: () => void;
+}
+
+export interface ComposerEngineOption {
+  harness: HarnessId;
+  label: string;
+  isSelected: boolean;
+  isDisabled: boolean;
+  onSelect: () => void;
+}
+
+export interface ComposerEnginePicker {
+  needsInitialPick: boolean;
+  options: readonly ComposerEngineOption[];
 }
 
 export function ModelEffortMenu({
@@ -31,6 +45,7 @@ export function ModelEffortMenu({
   buttonStyle,
   permission,
   agentAction,
+  enginePicker,
 }: {
   icon: IconType;
   label: string;
@@ -41,6 +56,7 @@ export function ModelEffortMenu({
   buttonStyle?: ButtonProps['style'];
   permission?: ComposerPermissionControl;
   agentAction?: ComposerAgentAction;
+  enginePicker?: ComposerEnginePicker;
 }): React.JSX.Element {
   const buttonRef = useRef<HTMLButtonElement | null>(null);
 
@@ -61,8 +77,13 @@ export function ModelEffortMenu({
         className="wb-composer-icon-btn"
         title={label}
         aria-label={label}
-        disabled={isDisabled && (permission === undefined || permission.rows.length === 0) && agentAction === undefined}
-        style={buttonStyle}
+        disabled={
+          isDisabled &&
+          (permission === undefined || permission.rows.length === 0) &&
+          agentAction === undefined &&
+          enginePicker === undefined
+        }
+        style={{ position: 'relative', ...buttonStyle }}
         aria-haspopup="menu"
         aria-expanded={menu.isOpen}
         data-active={menu.isOpen ? 'true' : undefined}
@@ -78,6 +99,13 @@ export function ModelEffortMenu({
       >
         {/* `inherit` rides the button's ink, so the glyph brightens on hover. */}
         <Icon icon={icon} color="inherit" style={{ width: size, height: size, flexShrink: 0 }} />
+        {enginePicker?.needsInitialPick && (
+          <span
+            className="wb-breathe-dot"
+            aria-hidden="true"
+            style={{ position: 'absolute', top: 3, right: 3, width: 6, height: 6 }}
+          />
+        )}
       </button>
       {menu.render(
         <div
@@ -129,7 +157,39 @@ export function ModelEffortMenu({
               </Submenu>
             );
           })}
-          {agentAction === undefined ? null : (
+          {enginePicker !== undefined ? (
+            <div
+              role="group"
+              style={
+                modelRows.length > 0
+                  ? {
+                      borderBlockStart: 'var(--border-width) solid var(--color-border)',
+                      marginBlockStart: 'var(--spacing-1)',
+                      paddingBlockStart: 'var(--spacing-1)',
+                    }
+                  : undefined
+              }
+            >
+              <MenuHeading label="AI Engine" />
+              {enginePicker.options.map((opt) => (
+                <MenuRow
+                  key={opt.harness}
+                  label={opt.label}
+                  icon={modelMarkIcon(opt.harness)}
+                  style={{ ...MENU_ITEM_STYLE, cursor: opt.isDisabled ? 'default' : 'pointer' }}
+                  isSelected={opt.isSelected}
+                  isDisabled={opt.isDisabled}
+                  testId={`chat-engine-${opt.harness}`}
+                  value={opt.harness}
+                  onClick={() => {
+                    if (opt.isDisabled) return;
+                    closeAll();
+                    opt.onSelect();
+                  }}
+                />
+              ))}
+            </div>
+          ) : agentAction === undefined ? null : (
             <div role="group" style={modelRows.length > 0 ? { borderBlockStart: 'var(--border-width) solid var(--color-border)', marginBlockStart: 'var(--spacing-1)', paddingBlockStart: 'var(--spacing-1)' } : undefined}>
               <MenuRow
                 label={t(agentAction.ready ? 'chat.error.useOther' : 'chat.error.setUpOther', { other: t(agentAction.harness === 'codex' ? 'agent.name.codex' : 'agent.name.claude') })}

@@ -28,7 +28,7 @@ const appDir = join(repoRoot, 'apps/studio');
 const releaseDir = join(repoRoot, 'release');
 const appManifest = JSON.parse(readFileSync(join(appDir, 'package.json'), 'utf8')) as { productName: string; version: string };
 const officialBuild = process.env['STUDIO_CLOUD_BUILD'] === '1';
-const productName = officialBuild ? appManifest.productName : 'Onlook Source';
+const productName = officialBuild ? appManifest.productName : 'SeaOtter';
 
 function step(label: string): void {
   console.log(`\n${bold(`▸ ${label}`)}`);
@@ -39,7 +39,7 @@ function run(cmd: string, args: string[], cwd: string, env?: NodeJS.ProcessEnv):
   const result = spawnSync(cmd, args, {
     cwd,
     stdio: 'inherit',
-    env: { ...process.env, ...env, STUDIO_CLOUD_BUILD: officialBuild ? '1' : '0' },
+    env: { ...process.env, ...env, STUDIO_CLOUD_BUILD: officialBuild ? '1' : '0', ...(officialBuild ? {} : { STUDIO_TELEMETRY: '0' }) },
   });
   if (result.status !== 0) {
     throw new Error(`${cmd} exited ${result.status ?? 'by signal ' + result.signal}`);
@@ -51,7 +51,7 @@ function tryRun(cmd: string, args: string[], cwd: string, env?: NodeJS.ProcessEn
   const result = spawnSync(cmd, args, {
     cwd,
     stdio: 'inherit',
-    env: { ...process.env, ...env, STUDIO_CLOUD_BUILD: officialBuild ? '1' : '0' },
+    env: { ...process.env, ...env, STUDIO_CLOUD_BUILD: officialBuild ? '1' : '0', ...(officialBuild ? {} : { STUDIO_TELEMETRY: '0' }) },
   });
   return result.status ?? 1;
 }
@@ -592,7 +592,7 @@ const tierColor = { notarized: green, 'signed-unnotarized': yellow, unsigned: of
 if (TIER_RANK[observedTier] < TIER_RANK[minimumObservedTier]) minimumObservedTier = observedTier;
 
 const verdict: string[] = [
-  officialBuild ? `${bold('SIGNING TIER:')} ${tierColor(bold(observedTier.toUpperCase()))}` : `${bold('Onlook Source built:')} ${bold(arch)} · ${stampedVersion ?? appManifest.version}`,
+  officialBuild ? `${bold('SIGNING TIER:')} ${tierColor(bold(observedTier.toUpperCase()))}` : `${bold('SeaOtter built:')} ${bold(arch)} · ${stampedVersion ?? appManifest.version}`,
   '',
   ...signingGuidance(observedTier, officialBuild).split('\n'),
 ];

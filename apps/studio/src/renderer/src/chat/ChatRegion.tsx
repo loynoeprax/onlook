@@ -39,10 +39,9 @@ import { AttachmentChips } from './AttachmentChips.js';
 import { ElementChips } from './ElementChips.js';
 import { FrameChips } from './FrameChips.js';
 import type { ArtifactAttachment, MessageAction, MessageActionRole, PromptAttachment, PromptRecallNextAction } from '@studio/events';
-import { ComposerMoreMenu } from '../workbench/ComposerMoreMenu.js';
 import { parseChatCreateRepoCommand } from '../workbench/chatRepoCommand.js';
 import { syncSessionToProductionStore } from '../workbench/productionStore.js';
-import { ChatTipsDrawer } from '../workbench/ChatTipsDrawer.js';
+import { useWorkbenchStore } from '../workbench/store.js';
 import { refreshProjects } from '../projects/store.js';
 import { openCreated } from '../workspace/session.js';
 import { ChatPanelFrame } from './ChatPanelFrame.js';
@@ -155,7 +154,13 @@ function canvasNameOf(id: string): string | undefined {
   return useArtifactListing.getState().records?.find((artifact) => artifact.id === id)?.title || undefined;
 }
 
-export function ChatRegion(): React.JSX.Element {
+export function ChatRegion({
+  moreMenu,
+  overlay,
+}: {
+  moreMenu?: ReactNode;
+  overlay?: ReactNode;
+} = {}): React.JSX.Element {
   const workspace = useWorkspaceStore((state) => state.workspace);
   const session = useAgentSession(workspace?.workspacePath);
   const transcriptStructure = transcriptStructureOf(session.state.items);
@@ -496,8 +501,15 @@ export function ChatRegion(): React.JSX.Element {
     model.reportSilence(notice, { sessionId: noticeSessionId, harnessId: noticeHarnessId, turnStartedAt: noticeTurnStartedAt, silentSince }, telemetryProjectFields);
   }, [model, notice, noticeSessionId, noticeHarnessId, noticeTurnStartedAt, silentSince]);
 
-  // The session's harness wins; the panel mounts before a session and `undefined` reads as Claude (ONL-2108).
-  const harnessId = session.state.harnessId ?? session.connection.harness;
+  const hasChosenHarness = useSettingsStore((s) => s.hasChosenHarness);
+  const configuredHarness = useSettingsStore((s) => s.harness);
+  const setGlobalHarness = useSettingsStore((s) => s.setHarness);
+  const hasWorkbenchProfile = useWorkbenchStore((s) => s.profile !== null);
+  const harnessId =
+    session.state.harnessId ??
+    session.connection.harness ??
+    (hasChosenHarness ? configuredHarness : undefined);
+  const needsEnginePick = !hasChosenHarness && session.state.harnessId === undefined;
   const setupClaude = useAgentSetupStore((state) => state.claude);
   const setupCodex = useAgentSetupStore((state) => state.codex);
   const connection = connectionForChat(session.connection, setupCodex);
@@ -521,10 +533,10 @@ export function ChatRegion(): React.JSX.Element {
       workspacePath,
       openSetup: setSetupOpen,
       refused: () => showToast({ body: t('chat.agentSwitch.refused'), type: 'info' }),
-      onlyClaudeHere: isInPlace,
+      onlyClaudeHere: isInPlace && !hasWorkbenchProfile,
       refusedHere: () => showToast({ body: t('chat.agentSwitch.inPlace'), type: 'info' }),
     });
-  }, [model, commandSwitch, announcedSessionId, workspacePath, manualDraft, switchFacts, showToast, isInPlace]);
+  }, [model, commandSwitch, announcedSessionId, workspacePath, manualDraft, switchFacts, showToast, isInPlace, hasWorkbenchProfile]);
   useEffect(() => {
     if (switchPhase !== 'request') return;
     const update = (): void => model.followDraft(switchPhase, manualDraft.current);
@@ -710,13 +722,51 @@ export function ChatRegion(): React.JSX.Element {
     void studio().agentCommand({ type: 'connectors.act', id }).catch(() => { log('chat').warn('connector command could not be sent'); });
   }, [session.state.connectors]);
 
+  const handleSelectEngine = useCallback(
+    (picked: HarnessId): void => {
+      setRepoCommandStatus(undefined);
+      void setGlobalHarness(picked);
+      if (workspacePath && session.state.harnessId !== undefined && session.state.harnessId !== picked) {
+        const ready =
+          picked === 'antigravity'
+            ? true
+            : picked === 'codex'
+              ? isCodexConnected(setupCodex)
+              : isClaudeConnected(setupClaude);
+        onSwitchAgent(picked, ready, undefined, true);
+      }
+    },
+    [setGlobalHarness, workspacePath, session.state.harnessId, setupCodex, setupClaude, onSwitchAgent],
+  );
+
+  const enginePicker = useMemo(
+    () => ({
+      needsInitialPick: needsEnginePick,
+      options: (['antigravity', 'codex', 'claude'] as const).map((candidate) => ({
+        harness: candidate,
+        label:
+          candidate === 'antigravity'
+            ? t('agent.name.antigravity')
+            : candidate === 'codex'
+              ? t('agent.name.codex')
+              : t('agent.name.claude'),
+        isSelected: !needsEnginePick && harnessId === candidate,
+        isDisabled: isAgentSwitchBusy || isAgentSwitching,
+        onSelect: () => handleSelectEngine(candidate),
+      })),
+    }),
+    [needsEnginePick, harnessId, isAgentSwitchBusy, isAgentSwitching, handleSelectEngine],
+  );
+
   const composerSlots = useMemo<ComposerSlots>(
     () => ({
       footer: modelMenuFooter({
         harness: harnessId,
-        controls,
+        controls: needsEnginePick
+          ? { ...controls, combinedLabel: 'Select AI Engine (Antigravity · Codex · Claude)' }
+          : controls,
         permission: hasConnectors ? permissionControl : undefined,
-        agentAction: { harness: otherHarness, ready: otherReady, isDisabled: isAgentSwitchBusy || isAgentSwitching, onClick: () => onSwitchAgent(otherHarness, otherReady, undefined, true) },
+        enginePicker,
       }),
       actions: (
         <HStack gap={0.5} vAlign="center" style={COMPOSER_ACTIONS_ANCHOR}>
@@ -793,7 +843,7 @@ export function ChatRegion(): React.JSX.Element {
             <ConnectorsMenu key={connectorsMenuGeneration} agent={harnessId ?? 'claude'} inventory={session.state.connectors} recentIds={recentConnectorIds} {...(connectorsMenuMaxHeight === undefined ? {} : { maxHeight: connectorsMenuMaxHeight })} onAdd={addConnector} onAct={actOnConnector} onDismiss={dismissConnectors} />,
             CONNECTORS_MENU_SEAT,
           )}
-          <ComposerMoreMenu />
+          {moreMenu}
         </HStack>
       ),
       sendIcon: <Icon icon={SendArrowIcon} />,
@@ -846,11 +896,9 @@ export function ChatRegion(): React.JSX.Element {
     // Every value the slot renders is listed; a short list is a second gate on the pickers (ONL-1866).
     [
       controls,
-      otherHarness,
-      otherReady,
-      isAgentSwitchBusy,
-      isAgentSwitching,
-      onSwitchAgent,
+      needsEnginePick,
+      enginePicker,
+      moreMenu,
       hasConnectors,
       permissionControl,
       connectorsMenu,
@@ -1262,7 +1310,7 @@ export function ChatRegion(): React.JSX.Element {
         setNewChatOpen(true);
       }}
       newChatRefusal={newChatRefusal}
-      overlay={<ChatTipsDrawer />}
+      overlay={overlay}
     >
       <NewChatDialog
         isOpen={isNewChatOpen}
@@ -1331,6 +1379,14 @@ export function ChatRegion(): React.JSX.Element {
                 setRepoCommandStatus({ type: 'error', message: msg });
                 showToast({ body: msg, type: 'error' });
               }
+              return;
+            }
+            if (needsEnginePick) {
+              setRepoCommandStatus({
+                type: 'warning',
+                message: 'Select an AI engine (Antigravity, Codex, or Claude) from the bottom-left icon first.',
+              });
+              document.querySelector<HTMLButtonElement>('[data-testid="chat-model-effort"]')?.click();
               return;
             }
             setRepoCommandStatus(undefined);

@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import { getSessionInfo } from '@anthropic-ai/claude-agent-sdk';
 import type { HarnessId } from '@studio/events';
 import { canonicalPath } from '../lib/canonical-path.js';
+import { activeTaskScopeFor } from '../workbench/store.js';
 import { wslProject } from '../env/wsl.js';
 import { wslClaudeSessionExists } from './wsl.js';
 import { pinClaudeConfigDirForHost } from '../claude/config-dir.js';
@@ -65,8 +66,12 @@ const domain = defineDomain<SessionsState>({
   },
 });
 
-export function harnessKey(path: string, harness: SessionHarness): string {
-  return `${canonicalPath(path)}::${harness}`;
+export function harnessKey(path: string, harness: SessionHarness, taskScope?: string): string {
+  const base = canonicalPath(path);
+  const resolvedScope = taskScope !== undefined ? taskScope : activeTaskScopeFor(path);
+  return resolvedScope && resolvedScope !== 'task-default'
+    ? `${base}#task:${resolvedScope}::${harness}`
+    : `${base}::${harness}`;
 }
 
 const removedProjects = new Set<string>();

@@ -1,5 +1,5 @@
-/** Wider than `RAPID_WINDOW_MS` in the `tab-rails-first` adapter, so a second `+` inside the same second misses; any shorter and that path goes unexercised (ONL-2318). */
-export const SPARE_IDLE_MS = 1_500;
+/** Wider than `RAPID_WINDOW_MS` in the `tab-rails-first` adapter, and deferred past boot peak so background WebContents prewarm never contends with first paint. */
+export const SPARE_IDLE_MS = 12_000;
 
 export type SpareState = 'held' | 'pending' | 'none';
 

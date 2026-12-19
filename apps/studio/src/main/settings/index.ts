@@ -9,7 +9,7 @@ import {
   type SettingsDefaults,
   type SettingsState,
 } from '@studio/events';
-import { noteHarnessDefaultChanged } from '../agent-host/index.js';
+import { activateChosenHarness } from '../agent-host/index.js';
 import { rememberDefault } from '../agent-host/preferences.js';
 import { storedHarness } from '../agent-host/sessions.js';
 import { broadcastSettingsChanged, settingsDefaults, settingsState } from './changed.js';
@@ -35,7 +35,7 @@ function field<T extends string>(channel: string, name: string, value: unknown):
   throw new Error(`${channel}: ${name} must be a string, null or absent.`);
 }
 
-export function registerSettingsHandlers(): void {
+export function registerSettingsHandlers(options: { onHarnessChanged?: (harness: HarnessId) => void } = {}): void {
   registerNotificationHandlers();
   handle(IPC_INVOKE.settingsState, (): SettingsState => settingsState());
 
@@ -79,7 +79,8 @@ export function registerSettingsHandlers(): void {
     // Not awaited: the probe waits on its pass condition and the pane's answer must not.
     if (moved) {
       recordAgentDefaultChanged({ harness, setting: 'harness' });
-      void noteHarnessDefaultChanged().catch((err: unknown) => {
+      options.onHarnessChanged?.(harness);
+      void activateChosenHarness(harness).catch((err: unknown) => {
         logger.error('re-probe after a default change failed', { error: err });
       });
     }

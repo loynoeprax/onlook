@@ -1,8 +1,8 @@
 import { exec, execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { basename, join, resolve, sep } from 'node:path';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
 import type {
   BranchSwitchRequest,
@@ -25,7 +25,7 @@ import type {
   WorkbenchCommitResult,
   WorkspaceCreated,
 } from '@studio/events';
-import { userEnvSync } from '../env/shell-env.js';
+import { runtimeEnvSync } from '../env/shell-env.js';
 import {
   addWorktree,
   branchExists,
@@ -36,7 +36,6 @@ import {
 import { generateWorkspaceName, repoIdentityFromRemoteUrl, repoNameFromRemoteUrl } from '../workspace/naming.js';
 import { nameUnnamedWorkspace, registeredProject, rememberProject, workspacePathFor } from '../workspace/store.js';
 import { broadcastWorkspacesChanged } from '../workspace/workspaces-changed.js';
-import { tabHost } from '../tabs/host.js';
 import {
   defaultProfileFor,
   findCheckpoint,
@@ -67,21 +66,32 @@ function isProtectedPath(filePath: string): boolean {
   return PROTECTED_PATTERNS.some((pattern) => pattern.test(normalized));
 }
 
-async function runGit(cwd: string, args: string[], timeoutMs = 20_000): Promise<{ ok: boolean; stdout: string; stderr: string }> {
+async function runGit(
+  cwd: string,
+  args: string[],
+  timeoutMs = 20_000,
+  extraEnv?: Record<string, string>,
+): Promise<{ ok: boolean; stdout: string; stderr: string; rawStdout: string }> {
   try {
     const { stdout, stderr } = await execFileAsync('git', args, {
       cwd,
-      env: userEnvSync() ?? process.env,
+      env: {
+        ...runtimeEnvSync(),
+        GIT_TERMINAL_PROMPT: '0',
+        GCM_INTERACTIVE: 'never',
+        ...extraEnv,
+      },
       timeout: timeoutMs,
       maxBuffer: 8 * 1024 * 1024,
     });
-    return { ok: true, stdout: stdout.trim(), stderr: stderr.trim() };
+    return { ok: true, stdout: stdout.trim(), stderr: stderr.trim(), rawStdout: stdout };
   } catch (error) {
     const err = error as { stdout?: string; stderr?: string; message?: string };
     return {
       ok: false,
       stdout: (err.stdout ?? '').trim(),
       stderr: (err.stderr ?? err.message ?? 'Git command failed').trim(),
+      rawStdout: err.stdout ?? '',
     };
   }
 }
@@ -92,8 +102,10 @@ function detectPackageCommands(dir: string): { devCommand: string; verifyCommand
     ? 'bun'
     : existsSync(join(dir, 'pnpm-lock.yaml'))
       ? 'pnpm'
-      : 'npm';
-  const runPrefix = pm === 'npm' ? 'npm run' : `${pm} run`;
+      : existsSync(join(dir, 'yarn.lock'))
+        ? 'yarn'
+        : 'npm';
+  const runPrefix = `${pm} run`;
 
   if (!existsSync(pkgPath)) {
     return { devCommand: '', verifyCommand: '' };
@@ -400,23 +412,59 @@ export async function switchBranchInRepo(request: BranchSwitchRequest): Promise<
   return { ok: false, error: `Branch not found: ${target}` };
 }
 
+function safeRepoRelPath(root: string, candidate: string): string | null {
+  const cleaned = candidate.trim().replace(/\\/g, '/').replace(/^\/+/, '');
+  if (!cleaned || isAbsolute(cleaned) || cleaned.includes('..')) return null;
+  const resolvedRoot = resolve(root);
+  const resolvedFile = resolve(resolvedRoot, cleaned);
+  if (!resolvedFile.startsWith(`${resolvedRoot}${sep}`)) return null;
+  return relative(resolvedRoot, resolvedFile).replace(/\\/g, '/');
+}
+
 export async function createTurnCheckpoint(workspacePath: string, label: string): Promise<CheckpointCreateResult> {
   const root = await repoRoot(workspacePath);
   if (!root) {
     return { ok: false, error: 'Git is not initialized in this project; cannot create a snapshot.' };
   }
-  const status = await runGit(root, ['status', '--porcelain']);
+  const head = await runGit(root, ['rev-parse', '--verify', 'HEAD']);
+  if (!head.ok || !head.stdout) {
+    return { ok: false, error: 'No commits exist in this repository yet; cannot create a snapshot.' };
+  }
+
+  const status = await runGit(root, ['status', '--porcelain', '-uall']);
   const dirtyFiles = status.ok && status.stdout ? status.stdout.split('\n').filter(Boolean).length : 0;
 
-  // `git stash create` creates a commit-like tree object without mutating HEAD, index, working tree, or stash list.
-  const stash = await runGit(root, ['stash', 'create', `studio-checkpoint:${label}`]);
-  let ref = stash.ok && stash.stdout ? stash.stdout : '';
-  if (!ref) {
-    const head = await runGit(root, ['rev-parse', 'HEAD']);
-    if (!head.ok || !head.stdout) {
-      return { ok: false, error: 'No commits exist in this repository yet; cannot create a snapshot.' };
+  // Snapshot the full working tree (including untracked non-ignored files) via an isolated temporary GIT_INDEX_FILE.
+  const tmpDir = mkdtempSync(join(tmpdir(), 'seaotter-cp-'));
+  const tempIndex = join(tmpDir, 'index');
+  let ref = '';
+  try {
+    const readTree = await runGit(root, ['read-tree', 'HEAD'], 20_000, { GIT_INDEX_FILE: tempIndex });
+    if (!readTree.ok) {
+      return { ok: false, error: `Failed to initialize checkpoint index: ${readTree.stderr}` };
     }
-    ref = head.stdout;
+    const stageAll = await runGit(root, ['add', '-A'], 30_000, { GIT_INDEX_FILE: tempIndex });
+    if (!stageAll.ok) {
+      return { ok: false, error: `Failed to stage working tree for checkpoint: ${stageAll.stderr}` };
+    }
+    const writeTree = await runGit(root, ['write-tree'], 20_000, { GIT_INDEX_FILE: tempIndex });
+    if (!writeTree.ok || !writeTree.stdout) {
+      return { ok: false, error: `Failed to write checkpoint tree: ${writeTree.stderr}` };
+    }
+    const commitTree = await runGit(root, [
+      'commit-tree',
+      writeTree.stdout,
+      '-p',
+      head.stdout,
+      '-m',
+      `seaotter-checkpoint:${label.trim() || 'auto'}`,
+    ]);
+    if (!commitTree.ok || !commitTree.stdout) {
+      return { ok: false, error: `Failed to create checkpoint commit: ${commitTree.stderr}` };
+    }
+    ref = commitTree.stdout;
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
   }
 
   const checkpoint: TurnCheckpoint = {
@@ -438,14 +486,52 @@ export async function revertTurnCheckpoint(request: CheckpointRevertRequest): Pr
   const checkpoint = findCheckpoint(request.workspacePath, request.checkpointId);
   if (!checkpoint) return { ok: false, error: 'Checkpoint not found.' };
 
-  const args = request.filePath
-    ? ['checkout', checkpoint.ref, '--', request.filePath]
-    : ['checkout', checkpoint.ref, '--', '.'];
-  const res = await runGit(root, args);
-  if (!res.ok) {
-    return { ok: false, error: `Failed to restore checkpoint: ${res.stderr}` };
+  if (request.filePath) {
+    const rel = safeRepoRelPath(root, request.filePath);
+    if (!rel) return { ok: false, error: `Invalid file path: ${request.filePath}` };
+    const inSnapshot = await runGit(root, ['cat-file', '-e', `${checkpoint.ref}:${rel}`]);
+    if (inSnapshot.ok) {
+      const res = await runGit(root, ['checkout', checkpoint.ref, '--', rel]);
+      if (!res.ok) return { ok: false, error: `Failed to restore ${rel}: ${res.stderr}` };
+      await runGit(root, ['reset', 'HEAD', '--', rel]);
+      return { ok: true, restored: rel };
+    }
+    // File did not exist at checkpoint time (newly created by AI) — remove it safely.
+    rmSync(join(root, rel), { force: true });
+    await runGit(root, ['rm', '--cached', '-f', '--ignore-unmatch', '--', rel]);
+    return { ok: true, restored: `Removed newly added file ${rel}` };
   }
-  return { ok: true, restored: request.filePath ?? 'All tracked files' };
+
+  const lsTree = await runGit(root, ['ls-tree', '-r', '-z', '--name-only', checkpoint.ref]);
+  if (!lsTree.ok) {
+    return { ok: false, error: `Failed to read checkpoint tree: ${lsTree.stderr}` };
+  }
+  const snapshotFiles = new Set(lsTree.rawStdout.split('\0').filter(Boolean));
+
+  // Restore all files present in the checkpoint tree, then reset real index back to HEAD.
+  if (snapshotFiles.size > 0) {
+    const checkoutRes = await runGit(root, ['checkout', checkpoint.ref, '--', '.']);
+    if (!checkoutRes.ok) {
+      return { ok: false, error: `Failed to restore checkpoint: ${checkoutRes.stderr}` };
+    }
+  }
+  await runGit(root, ['reset', 'HEAD']);
+
+  // Remove any tracked or untracked non-ignored files added after the checkpoint was taken.
+  const currentTracked = await runGit(root, ['ls-files', '-z']);
+  const currentUntracked = await runGit(root, ['ls-files', '--others', '--exclude-standard', '-z']);
+  const currentAll = [
+    ...currentTracked.rawStdout.split('\0').filter(Boolean),
+    ...currentUntracked.rawStdout.split('\0').filter(Boolean),
+  ];
+  for (const rel of currentAll) {
+    if (!snapshotFiles.has(rel)) {
+      const safeRel = safeRepoRelPath(root, rel);
+      if (safeRel) rmSync(join(root, safeRel), { force: true });
+    }
+  }
+
+  return { ok: true, restored: 'Full working tree (including untracked files)' };
 }
 
 export async function analyzeWorkspaceDiff(workspacePath: string): Promise<DiffGuardReport> {
@@ -596,7 +682,7 @@ export async function runWorkspaceVerify(request: VerifyRunRequest): Promise<Ver
   try {
     const { stdout, stderr } = await execAsync(command, {
       cwd: request.workspacePath,
-      env: userEnvSync() ?? process.env,
+      env: runtimeEnvSync(),
       timeout: 90_000,
       maxBuffer: 8 * 1024 * 1024,
     });
@@ -628,8 +714,20 @@ export async function commitWorkspaceChanges(request: WorkbenchCommitRequest): P
   const message = request.message.trim();
   if (!message) return { ok: false, error: 'Please enter a commit message.' };
 
-  const addRes = await runGit(root, ['add', '-A']);
-  if (!addRes.ok) return { ok: false, error: `Failed to stage changes: ${addRes.stderr}` };
+  if (Array.isArray(request.files)) {
+    const safeFiles = request.files
+      .map((f) => safeRepoRelPath(root, f))
+      .filter((f): f is string => f !== null);
+    if (safeFiles.length === 0) {
+      return { ok: false, error: 'Select at least one changed file to commit.' };
+    }
+    await runGit(root, ['reset', 'HEAD']);
+    const addRes = await runGit(root, ['add', '-A', '--', ...safeFiles]);
+    if (!addRes.ok) return { ok: false, error: `Failed to stage selected files: ${addRes.stderr}` };
+  } else {
+    const addRes = await runGit(root, ['add', '-A']);
+    if (!addRes.ok) return { ok: false, error: `Failed to stage changes: ${addRes.stderr}` };
+  }
 
   const commitRes = await runGit(root, ['commit', '-m', message]);
   if (!commitRes.ok) {
@@ -762,7 +860,7 @@ async function runGh(args: string[], cwd: string, timeoutMs = 60_000): Promise<{
   try {
     const { stdout, stderr } = await execFileAsync('gh', args, {
       cwd,
-      env: userEnvSync() ?? process.env,
+      env: runtimeEnvSync(),
       timeout: timeoutMs,
       maxBuffer: 8 * 1024 * 1024,
     });
@@ -777,7 +875,10 @@ async function runGh(args: string[], cwd: string, timeoutMs = 60_000): Promise<{
   }
 }
 
-export async function createGithubRepository(request: CreateGithubRepoRequest): Promise<CreateGithubRepoResult> {
+export async function createGithubRepository(
+  request: CreateGithubRepoRequest,
+  options?: { revealWorkspace?: (workspacePath: string) => void },
+): Promise<CreateGithubRepoResult> {
   const validated = validateGithubRepoName(request.name);
   if (!validated.ok) return { ok: false, error: validated.error };
   const repoName = validated.name;
@@ -888,7 +989,7 @@ export async function createGithubRepository(request: CreateGithubRepoRequest): 
   }
 
   if (request.openInStudio !== false) {
-    tabHost()?.revealWorkspace(imported.workspace.workspacePath);
+    options?.revealWorkspace?.(imported.workspace.workspacePath);
   }
 
   return {

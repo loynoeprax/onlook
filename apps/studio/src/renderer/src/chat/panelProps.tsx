@@ -7,7 +7,7 @@ import { t, type StringKey } from '@studio/i18n';
 import { CloseSmallIcon, CopyIcon, EditIcon, FileGlyph, ForwardIcon, modelMarkIcon, PlaygroundGlyph, ReloadIcon, TextGlyph, TrashIcon } from '../icons/glyphs.js';
 import { usageMeter, type ComposerControls, type ComposerPermissionControl } from './composerControls.js';
 import { COMPOSER_TRIGGER_STYLE } from '../menu/composerMenuRow.js';
-import { ModelEffortMenu, type ComposerAgentAction } from './ModelEffortMenu.js';
+import { ModelEffortMenu, type ComposerAgentAction, type ComposerEnginePicker } from './ModelEffortMenu.js';
 import { PermissionModeMenu } from './PermissionModeMenu.js';
 import type { SkillComposerHandle } from './useSkillComposer.js';
 import './chat.css';
@@ -123,6 +123,7 @@ export function modelMenuFooter({ harness, controls, ...menu }: {
   controls: Pick<ComposerControls, 'combinedLabel' | 'modelRows' | 'isDisabled'>;
   permission?: ComposerPermissionControl | undefined;
   agentAction?: ComposerAgentAction;
+  enginePicker?: ComposerEnginePicker;
 }): ReactNode {
   return (
     // `styles.css` finds the Astryx slot wrapper by this class; its `min-width: auto` pushed the send button out (ONL-1872).

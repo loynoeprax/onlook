@@ -1,4 +1,5 @@
 import type { TabLinkTarget, WindowRecord, WorkspaceCreated } from '@studio/events';
+import { OFFICIAL_BUILD } from '../build-kind.js';
 import { readOnboardingState } from '../onboarding/state.js';
 import { capture, resolveWorkspaceTelemetryProperties } from '../telemetry/index.js';
 import { projectCreations, type ProjectCreateRequest } from '../workspace/create-project.js';
@@ -147,8 +148,8 @@ export class TabOpener {
     }
     // Nothing written back: an entry dropped here may be transiently missing, like an unmounted drive (ONL-2208).
     const active = plan.activate === undefined ? undefined : this.book.tabForWorkspace(plan.activate);
-    // Not onboarded: the flow owns the window, and a restored tab would activate in front of it.
-    if (active !== undefined && readOnboardingState().hasOnboarded) this.port.activate(active, 'click');
+    // Not onboarded: the flow owns the window in official cloud builds, while SeaOtter direct-workbench builds restore immediately.
+    if (active !== undefined && (!OFFICIAL_BUILD || readOnboardingState().hasOnboarded)) this.port.activate(active, 'click');
     this.port.tabsChanged();
   }
 }

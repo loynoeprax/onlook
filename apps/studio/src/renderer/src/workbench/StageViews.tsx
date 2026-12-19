@@ -2,6 +2,9 @@ import { Tooltip } from '@astryxdesign/core/Tooltip';
 import { useState } from 'react';
 import type { WorkbenchStage } from '@studio/events';
 import {
+  GlyphBranch,
+  GlyphFolder,
+  GlyphPlus,
   GlyphReload,
   GlyphSnapshot,
   GlyphStageBuild,
@@ -10,6 +13,7 @@ import {
   GlyphStageTest,
   GlyphUndo,
 } from '../icons/glyphs.js';
+import { OnlookMark } from '../icons/OnlookMark.js';
 import { CodePanelSurface } from '../code/CodePanelSurface.js';
 import { useCodeStore } from '../code/store.js';
 import { LivingSpecStudio } from './LivingSpecStudio.js';
@@ -19,6 +23,7 @@ import { TestWorkbenchStudio } from './TestWorkbenchStudio.js';
 import { ReleaseWorkbenchStudio } from './ReleaseWorkbenchStudio.js';
 import { RailActivityGlyph, RailBlueprintGlyph } from './RailGlyphs.js';
 import { useProductionStore } from './productionStore.js';
+import { askProjectSetup } from '../project-setup/store.js';
 import { useCanvasStore } from '../canvas/store.js';
 import { useServerStore } from '../server/store.js';
 import { useWorkbenchStore } from './store.js';
@@ -258,21 +263,73 @@ function PreviewStageView(): React.JSX.Element {
     .filter((node) => node.kind === 'browser' && typeof node.content.homeUrl === 'string' && node.content.homeUrl.length > 0)
     .map((node) => (node.kind === 'browser' ? node.content.homeUrl : ''));
   const serverUrls = servers
-    .filter((entry) => typeof entry.port === 'number' && entry.port > 0)
-    .map((entry) => `http://127.0.0.1:${String(entry.port)}`);
-  const previewUrl = frameUrls[0] ?? serverUrls[0] ?? '';
+    .flatMap((entry) =>
+      entry.ports
+        .filter((p) => p.measured === 'live' && p.port > 0)
+        .map((p) => `http://127.0.0.1:${String(p.port)}`),
+    );
+  const basePreviewUrl = frameUrls[0] ?? serverUrls[0] ?? '';
+
+  const [routeInput, setRouteInput] = useState('/');
+  const [appliedRoute, setAppliedRoute] = useState('/');
+  const [reloadNonce, setReloadNonce] = useState(0);
+
+  const effectiveUrl = (() => {
+    if (!basePreviewUrl) return '';
+    try {
+      const parsed = new URL(basePreviewUrl);
+      const cleanRoute = appliedRoute.trim() || '/';
+      if (/^https?:\/\//i.test(cleanRoute)) return cleanRoute;
+      return `${parsed.origin}${cleanRoute.startsWith('/') ? cleanRoute : `/${cleanRoute}`}`;
+    } catch {
+      return basePreviewUrl;
+    }
+  })();
 
   return (
     <div className="wb-stage-scroll">
       <div style={{ maxWidth: 1240, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 14 }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
           <div>
             <div style={{ fontSize: 16, fontWeight: 650 }}>Live Preview</div>
             <div style={{ color: 'var(--color-text-secondary)', marginTop: 2 }}>
-              Compare desktop and mobile viewports live.
+              Compare desktop (1440×900) and mobile (390×844) viewports live.
             </div>
           </div>
-          <div style={{ display: 'flex', gap: 6 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+            {basePreviewUrl && (
+              <>
+                <input
+                  className="wb-input wb-mono"
+                  aria-label="Preview route path"
+                  style={{ width: 180, height: 30, fontSize: 11.5 }}
+                  value={routeInput}
+                  placeholder="/route"
+                  onChange={(e) => setRouteInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') setAppliedRoute(routeInput);
+                  }}
+                />
+                <button
+                  type="button"
+                  className="wb-btn-secondary"
+                  style={{ height: 30 }}
+                  onClick={() => setAppliedRoute(routeInput)}
+                >
+                  Go
+                </button>
+                <Tooltip content="Reload Preview Frames" placement="below">
+                  <button
+                    type="button"
+                    className="wb-stage-icon-btn"
+                    aria-label="Reload Preview Frames"
+                    onClick={() => setReloadNonce((n) => n + 1)}
+                  >
+                    <GlyphReload mode="raw" size={15} color="inherit" />
+                  </button>
+                </Tooltip>
+              </>
+            )}
             <Tooltip content="Back to Design Canvas" placement="below">
               <button
                 type="button"
@@ -297,11 +354,27 @@ function PreviewStageView(): React.JSX.Element {
           </div>
         </div>
 
-        {!previewUrl ? (
-          <div className="wb-card" style={{ alignItems: 'center', padding: 36, textAlign: 'center' }}>
+        {!effectiveUrl ? (
+          <div className="wb-card" style={{ alignItems: 'center', padding: 36, textAlign: 'center', gap: 12 }}>
             <div style={{ fontWeight: 600 }}>No Local Preview Server Running</div>
             <div style={{ color: 'var(--color-text-secondary)' }}>
-              Switch to the Design canvas to start the dev server from the bottom toolbar, or ask Project Chat to start it.
+              Start the project dev server directly below, or switch to the Design canvas.
+            </div>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button
+                type="button"
+                className="wb-btn-primary"
+                onClick={() => void askProjectSetup()}
+              >
+                Start Dev Server
+              </button>
+              <button
+                type="button"
+                className="wb-btn-secondary"
+                onClick={() => void setStage('design')}
+              >
+                Open Design Canvas
+              </button>
             </div>
           </div>
         ) : (
@@ -310,12 +383,12 @@ function PreviewStageView(): React.JSX.Element {
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <span style={{ fontWeight: 600 }}>Desktop Viewport (1440×900)</span>
                 <span className="wb-mono" style={{ fontSize: 11, color: 'var(--color-text-secondary)' }}>
-                  {previewUrl}
+                  {effectiveUrl}
                 </span>
               </div>
               <webview
-                key={`desktop-${previewUrl}`}
-                src={previewUrl}
+                key={`desktop-${effectiveUrl}-${String(reloadNonce)}`}
+                src={effectiveUrl}
                 partition="persist:studio-frames"
                 style={{
                   display: 'inline-flex',
@@ -328,24 +401,36 @@ function PreviewStageView(): React.JSX.Element {
               />
             </div>
 
-            <div className="wb-card" style={{ width: 412, flex: '0 0 auto', padding: 10 }}>
+            <div className="wb-card" style={{ width: 344, flex: '0 0 auto', padding: 10 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <span style={{ fontWeight: 600 }}>Mobile Viewport (390×844)</span>
-                <span className="wb-badge wb-badge-info">390px</span>
+                <span className="wb-badge wb-badge-info">390×844 (82%)</span>
               </div>
-              <webview
-                key={`mobile-${previewUrl}`}
-                src={previewUrl}
-                partition="persist:studio-frames"
+              <div
                 style={{
-                  display: 'inline-flex',
-                  width: 390,
-                  height: 540,
-                  border: '1px solid var(--color-border, #e4e4e7)',
+                  width: 320,
+                  height: 692,
+                  overflow: 'hidden',
                   borderRadius: 12,
+                  border: '1px solid var(--color-border, #e4e4e7)',
                   background: '#ffffff',
                 }}
-              />
+              >
+                <webview
+                  key={`mobile-${effectiveUrl}-${String(reloadNonce)}`}
+                  src={effectiveUrl}
+                  partition="persist:studio-frames"
+                  style={{
+                    display: 'inline-flex',
+                    width: 390,
+                    height: 844,
+                    transform: 'scale(0.82)',
+                    transformOrigin: 'top left',
+                    border: 'none',
+                    background: '#ffffff',
+                  }}
+                />
+              </div>
             </div>
           </div>
         )}
@@ -360,6 +445,115 @@ function TestStageView(): React.JSX.Element {
 
 function ReleaseStageView(): React.JSX.Element {
   return <ReleaseWorkbenchStudio diffBanner={<DiffGuardBanner />} />;
+}
+
+export function EmptyWorkbenchHero(): React.JSX.Element {
+  const openImportModal = useWorkbenchStore((s) => s.openImportModal);
+
+  return (
+    <div
+      className="wb-stage-surface"
+      data-testid="empty-workbench-hero"
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        padding: 28,
+      }}
+    >
+      <div
+        style={{
+          width: '100%',
+          maxWidth: 560,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 18,
+        }}
+      >
+        <div>
+          <OnlookMark width={44} height={44} aria-hidden="true" style={{ marginBottom: 6 }} />
+          <div style={{ fontSize: 18, fontWeight: 650, letterSpacing: '-0.015em' }}>
+            SeaOtter Workbench
+          </div>
+          <div style={{ color: 'var(--color-text-secondary)', marginTop: 4, lineHeight: 1.5 }}>
+            Align living specs, design interactively, verify tests, and ship directly on your Git repository.
+          </div>
+        </div>
+
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(168px, 1fr))', gap: 10 }}>
+          <button
+            type="button"
+            className="wb-card"
+            data-testid="empty-wb-new-github"
+            onClick={() => openImportModal('new-github')}
+            style={{
+              textAlign: 'left',
+              cursor: 'pointer',
+              padding: 14,
+              gap: 8,
+              alignItems: 'flex-start',
+            }}
+          >
+            <span className="wb-stage-icon-btn" data-tone="primary" aria-hidden="true" style={{ pointerEvents: 'none' }}>
+              <GlyphPlus mode="raw" size={15} color="inherit" />
+            </span>
+            <div style={{ fontWeight: 600 }}>New GitHub Repository</div>
+            <div style={{ fontSize: 11.5, color: 'var(--color-text-secondary)', lineHeight: 1.45 }}>
+              Create a repository via GitHub CLI and open directly on main.
+            </div>
+          </button>
+
+          <button
+            type="button"
+            className="wb-card"
+            data-testid="empty-wb-open-local"
+            onClick={() => openImportModal('local')}
+            style={{
+              textAlign: 'left',
+              cursor: 'pointer',
+              padding: 14,
+              gap: 8,
+              alignItems: 'flex-start',
+            }}
+          >
+            <span className="wb-stage-icon-btn" aria-hidden="true" style={{ pointerEvents: 'none' }}>
+              <GlyphFolder mode="raw" size={15} color="inherit" />
+            </span>
+            <div style={{ fontWeight: 600 }}>Open Local Folder</div>
+            <div style={{ fontSize: 11.5, color: 'var(--color-text-secondary)', lineHeight: 1.45 }}>
+              Mount an existing local codebase in-place with Diff Guard protection.
+            </div>
+          </button>
+
+          <button
+            type="button"
+            className="wb-card"
+            data-testid="empty-wb-clone-git"
+            onClick={() => openImportModal('git-url')}
+            style={{
+              textAlign: 'left',
+              cursor: 'pointer',
+              padding: 14,
+              gap: 8,
+              alignItems: 'flex-start',
+            }}
+          >
+            <span className="wb-stage-icon-btn" aria-hidden="true" style={{ pointerEvents: 'none' }}>
+              <GlyphBranch mode="raw" size={15} color="inherit" />
+            </span>
+            <div style={{ fontWeight: 600 }}>Clone Remote Git</div>
+            <div style={{ fontSize: 11.5, color: 'var(--color-text-secondary)', lineHeight: 1.45 }}>
+              Clone an HTTPS or SSH repository and bind its default branch.
+            </div>
+          </button>
+        </div>
+
+        <div style={{ fontSize: 11.5, color: 'var(--color-text-secondary)', lineHeight: 1.5 }}>
+          Select your AI engine (<span className="wb-mono">Antigravity</span>, <span className="wb-mono">Codex</span>, or <span className="wb-mono">Claude</span>) from the bottom-right composer icon, or run <span className="wb-mono">/new-repo my-app</span> in Project Chat.
+        </div>
+      </div>
+    </div>
+  );
 }
 
 export function WorkbenchStageOverlay({ stage }: { stage: WorkbenchStage }): React.JSX.Element | null {

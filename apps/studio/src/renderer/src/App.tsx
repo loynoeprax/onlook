@@ -42,12 +42,16 @@ import { LAYER } from './overlay/layers.js';
 import { useFlag } from './flags/store.js';
 import { projectChatOff, useWorkspaceStore } from './workspace/store.js';
 import { selectStartHold, useProjectSetupStore } from './project-setup/store.js';
+import { ChatTipsDrawer } from './workbench/ChatTipsDrawer.js';
+import { ComposerMoreMenu } from './workbench/ComposerMoreMenu.js';
 import { ProjectsDrawerPanel, UnifiedActivityRail } from './workbench/ProjectSwitcherRail.js';
-import { WorkbenchStageOverlay } from './workbench/StageViews.js';
+import { EmptyWorkbenchHero, WorkbenchStageOverlay } from './workbench/StageViews.js';
 import { useWorkbenchStore } from './workbench/store.js';
 
 const CanvasSurface = memo(Canvas);
 const ChatSurface = memo(ChatRegion);
+const CHAT_MORE_MENU = <ComposerMoreMenu />;
+const CHAT_OVERLAY = <ChatTipsDrawer />;
 const SidebarSurface = memo(Sidebar);
 const ArtifactsSurface = memo(ArtifactSidebar);
 const CodeSurface = memo(CodePanelSurface);
@@ -192,7 +196,7 @@ export function App({
             </RegionErrorBoundary>
           </Stack>
 
-          {activeStage !== 'design' && (
+          {!workspacePath && !creating ? (
             <div
               style={{
                 position: 'absolute',
@@ -204,8 +208,24 @@ export function App({
                 display: 'flex',
               }}
             >
-              <WorkbenchStageOverlay stage={activeStage} />
+              <EmptyWorkbenchHero />
             </div>
+          ) : (
+            activeStage !== 'design' && (
+              <div
+                style={{
+                  position: 'absolute',
+                  top: 0,
+                  bottom: 0,
+                  left: isLeftDrawerVisible ? left.size : 0,
+                  right: rightHidden ? 0 : chat.size,
+                  zIndex: LAYER.raised,
+                  display: 'flex',
+                }}
+              >
+                <WorkbenchStageOverlay stage={activeStage} />
+              </div>
+            )
           )}
 
           <TipsToast />
@@ -266,7 +286,7 @@ export function App({
               <div style={{ position: 'relative', display: 'flex', flex: '1 1 auto', minWidth: 0, minHeight: 0 }}>
                 {/* Hidden, not unmounted: the export panel is translucent (ONL-2593). */}
                 <div style={{ display: 'flex', flex: '1 1 auto', minWidth: 0, minHeight: 0, ...(isExportOpen ? { visibility: 'hidden' } : {}) }}>
-                  {isChatOff ? null : <ChatSurface />}
+                  {isChatOff ? null : <ChatSurface moreMenu={CHAT_MORE_MENU} overlay={CHAT_OVERLAY} />}
                 </div>
                 <ExportPanel submitShareFix={async (nodeId, text) => {
                   const doc = useCanvasStore.getState().doc;

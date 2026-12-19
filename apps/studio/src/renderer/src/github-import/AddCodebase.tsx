@@ -16,6 +16,7 @@ import { MENU_PANEL } from '../menu/surface.js';
 import { SIDEBAR_ROW_HEIGHT } from '../projects/SidebarRow.js';
 import { FLOW_BOX, GITHUB_FLOW_HEIGHT, GITHUB_FLOW_WIDTH, GithubImportFlow } from './GithubImport.js';
 import { cloningNow, dismissGithub, prepareGithub, useGithubImport } from './store.js';
+import '../workbench/light-theme.css';
 
 export interface AddCodebaseProps {
   entryPoint: GithubEntryPoint;

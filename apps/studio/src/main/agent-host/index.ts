@@ -118,13 +118,14 @@ import { observeTabClosed } from '../tabs/closed.js';
 import { observeSessionResumable } from '../tabs/resumable.js';
 import { noteTabStatus, noteTabWorking } from '../tabs/signals.js';
 import { agentTabStatus } from '../tabs/status.js';
-import { registerView, views } from '../tabs/views.js';
+import { openWorkspaces, registerView, views } from '../tabs/views.js';
 import type { HeldPromptOutcome } from '../telemetry/events.js';
 import { capture, resolveWorkspaceTelemetryProperties, workspaceTelemetryProperties, recordAgentCost } from '../telemetry/index.js';
 import { connectorInventoryProperties, connectorMenuProperties, connectorToolProperties } from './connector-telemetry.js';
 import { knownProject, noteWorkspaceOpened } from '../workspace/index.js';
 import { createTurnCheckpoint } from '../workbench/git-ops.js';
-import { getWorkbenchProfile } from '../workbench/store.js';
+import { formatSpecContextForTurn } from '../workbench/spec-store.js';
+import { activeTaskScopeFor, getWorkbenchProfile } from '../workbench/store.js';
 import { renameProjectByAgent } from '../workspace/rename.js';
 import { createProjectTabByAgent } from '../workspace/agent-tab.js';
 import { startHolds } from '../project-setup/start-holds.js';
@@ -234,6 +235,8 @@ import { createAcpSession, probeAcpConnection } from './acp/index.js';
 import { bindProjectHarness, onlyClaudeRuns, prefetchProjectHarness, projectHarness } from './project-harness.js';
 import { hasAgentAnswer } from './transcript-protocol.js';
 import { hasUserMessage } from './user-message.js';
+import { OFFICIAL_BUILD } from '../build-kind.js';
+import { resolvedHarness } from '../settings/resolve.js';
 import { devSwitches } from '../env/dev-switches.js';
 
 const logger = log('agent-host');
@@ -344,6 +347,7 @@ export class AgentHost {
   /** Workspaces with a verdict pass already scheduled on this falling edge (ONL-2519). */
   private readonly unreported = new Set<string>();
   private readonly restorations = new WeakMap<AgentBackend, StudioEvent[]>();
+  private readonly backendTaskScopes = new WeakMap<AgentBackend, string | undefined>();
 
   constructor(
     private readonly isDev: boolean,
@@ -359,6 +363,7 @@ export class AgentHost {
     private readonly onClaudeUnauthenticated: (cause: 'signed-out' | 'rejected') => void = () => undefined,
     private readonly checkClaudeConnection: (signal: AbortSignal) => Promise<AgentConnection> = (signal) => probeConnection(2_500, signal),
     idleMs = 10 * 60_000,
+    private readonly requireExplicitHarness = false,
   ) {
     this.idleProcesses = new IdleProcesses<AgentBackend>(
       (session) => this.lifecycle.run(projectKey(session.cwd), async () => {
@@ -490,7 +495,9 @@ export class AgentHost {
     }
     // Not on a streamed chunk: only a completed block is durable, so a per-chunk save writes nothing (ONL-3441).
     const streamedChunk = event.type === 'text.delta' || event.type === 'thinking.delta';
-    if (own !== undefined && !own.isRestoringTranscript && !streamedChunk) writeTranscript(own.cwd, own.harness, own.events, own.storedRows);
+    if (own !== undefined && !own.isRestoringTranscript && !streamedChunk) {
+      writeTranscript(own.cwd, own.harness, own.events, own.storedRows, this.backendTaskScopes.get(own) ?? '');
+    }
     if (own !== undefined && hasAgentAnswer([event])) bindProjectHarness(own.cwd, own.harness);
     // An empty report means "told us nothing", not "no models" (ONL-2115).
     if (own !== undefined && event.type === 'session.settings' && event.models?.length) {
@@ -519,7 +526,7 @@ export class AgentHost {
     }
     this.restorations.delete(own);
     views.routeTo(own.cwd, IPC_EMIT.agentEvents, events);
-    writeTranscript(own.cwd, own.harness, own.events, own.storedRows);
+    writeTranscript(own.cwd, own.harness, own.events, own.storedRows, this.backendTaskScopes.get(own) ?? '');
     scheduleGc();
   }
 
@@ -959,6 +966,9 @@ export class AgentHost {
   async probe(req: AgentProbeRequest = {}, cwd?: string): Promise<AgentConnection> {
     if (this.probeRun.phase === 'stopped') return this.machine;
     if (!probeIsInvited()) return this.machine;
+    if (this.requireExplicitHarness && resolvedHarness() === undefined && (cwd === undefined || knownProject(cwd)?.harness === undefined)) {
+      return this.machine;
+    }
     if (cwd !== undefined && wslProject(cwd) !== undefined) {
       await prefetchProjectHarness(cwd);
       const harness = projectHarness(cwd);
@@ -1051,6 +1061,37 @@ export class AgentHost {
     this.machine = { status: 'unknown' };
     this.stopProbe('idle');
     await this.probe();
+  }
+
+  async switchTaskSession(cwd: string): Promise<void> {
+    if (!knownProject(cwd) || !existsSync(cwd)) return;
+    const { key } = this.intend(cwd, true);
+    await this.lifecycle.run(key, async () => {
+      const current = this.sessions.get(cwd);
+      const nextScope = activeTaskScopeFor(cwd);
+      if (current !== undefined) {
+        const currentScope = this.backendTaskScopes.get(current);
+        if (currentScope === nextScope) return;
+        writeTranscript(current.cwd, current.harness, current.events, current.storedRows, currentScope ?? '');
+        this.superseded.add(current);
+        await this.stopSession(cwd, 'replaced');
+      }
+      if (this.isWanted(cwd)) {
+        await this.startSession(cwd);
+      }
+    });
+  }
+
+  async activateChosenHarness(harness: HarnessId): Promise<void> {
+    await this.noteHarnessDefaultChanged();
+    for (const cwd of openWorkspaces()) {
+      const existing = this.sessions.get(cwd);
+      if (existing === undefined) {
+        await this.requestStart(cwd);
+      } else if (existing.harness !== storedHarness(harness) && !existing.isStreaming) {
+        await this.switchHarness(cwd, harness, 'menu');
+      }
+    }
   }
 
   private stopProbe(phase: 'idle' | 'stopped'): void {
@@ -1300,7 +1341,13 @@ export class AgentHost {
           const specRule = wbProfile.designSpecPath
             ? `Active Design System Spec: ${wbProfile.designSpecPath} (follow its visual tokens and typography).`
             : '';
-          workbenchContext = `[Workbench Stage: ${wbProfile.stage}] ${policyRule} ${specRule}`.trim();
+          const livingSpecContext = formatSpecContextForTurn(target.cwd, wbProfile.activeTaskId ?? 'task-default');
+          workbenchContext = [
+            `[Workbench Stage: ${wbProfile.stage}] ${policyRule} ${specRule}`.trim(),
+            livingSpecContext,
+          ]
+            .filter(Boolean)
+            .join('\n');
           if (!answersQuestion) {
             void createTurnCheckpoint(target.cwd, command.text.slice(0, 60)).catch(() => {});
           }
@@ -1497,6 +1544,11 @@ export class AgentHost {
       return;
     }
 
+    if (this.requireExplicitHarness && resolvedHarness() === undefined && workspace.harness === undefined) {
+      logger.info('deferring agent session start until the user selects an AI engine');
+      return;
+    }
+
     this.stale.delete(projectKey(cwd));
 
     // Here, not in `projects:open`: two entries skip that channel (ONL-1913).
@@ -1546,12 +1598,12 @@ export class AgentHost {
     const held = usableAllowRules(preference.allowRules);
     const allowRules = held.length === 0 ? {} : { allowRules: held };
 
-    // A transcript beside a fresh session shows a conversation the agent has no memory of (ONL-1913).
-    const restored = plan.kind === 'resume' ? await restoredTranscript(cwd, 'claude') : [];
+    const taskScope = activeTaskScopeFor(cwd);
+    const restored = plan.kind === 'resume' ? await restoredTranscript(cwd, 'claude', taskScope ?? '') : [];
     // The read left this thread, so the Tab may have closed while it ran (ONL-2264).
     if (!this.isWanted(cwd)) return;
     if (plan.kind === 'fresh') {
-      clearTranscript(cwd, 'claude');
+      clearTranscript(cwd, 'claude', undefined, taskScope ?? '');
       // GC, not a workspace-wide delete: the other runtime's drawer may reference blobs here (ONL-2124).
       scheduleGc();
     }
@@ -1846,6 +1898,7 @@ export class AgentHost {
     const emitConnection = this.makeEmitConnection(cwd, harness);
 
     const adopt = (backend: AgentBackend): void => {
+      this.backendTaskScopes.set(backend, taskScope);
       own.current = backend;
       this.sessions.set(backend);
       this.idleProcesses.adopt(projectKey(cwd), backend);
@@ -1862,7 +1915,7 @@ export class AgentHost {
 
     // No transcript clear: only `thread/resume` knows whether the stored rows are honest (ONL-2124).
     if (plan.kind === 'appserver') {
-      const restoredAppServer = await restoredTranscript(cwd, 'appserver');
+      const restoredAppServer = await restoredTranscript(cwd, 'appserver', taskScope ?? '');
       if (!this.isWanted(cwd)) return;
 
       const appserver = createAppServerSession({
@@ -1912,7 +1965,7 @@ export class AgentHost {
     }
 
     if (plan.kind === 'acp') {
-      const restoredAcp = await restoredTranscript(cwd, 'acp');
+      const restoredAcp = await restoredTranscript(cwd, 'acp', taskScope ?? '');
       if (!this.isWanted(cwd)) return;
 
       const acp = createAcpSession({
@@ -2009,6 +2062,7 @@ export class AgentHost {
       },
       ...studioSinks,
     });
+    this.backendTaskScopes.set(session, taskScope);
     own.current = session;
     this.sessions.set(session);
     this.idleProcesses.adopt(projectKey(cwd), session);
@@ -2093,7 +2147,8 @@ export class AgentHost {
       await session.close();
     } finally {
       this.superseded.add(session);
-      void releaseTranscript(session.cwd, session.harness, session.events).catch((error: unknown) => {
+      const pinnedScope = this.backendTaskScopes.get(session) ?? '';
+      void releaseTranscript(session.cwd, session.harness, session.events, pinnedScope).catch((error: unknown) => {
         logger.error('transcript release failed', { error: error instanceof Error ? error.message : 'transcript drain failed' });
       });
     }
@@ -2141,7 +2196,8 @@ function streamQuery(): Pick<AgentSessionOptions, 'query'> {
 }
 
 export function registerAgentHost(options: { isDev: boolean; onClaudeUnauthenticated?: (cause: 'signed-out' | 'rejected') => void; stopProjectSetup?: (cwd: string) => Promise<void> }): AgentHost {
-  const agent = new AgentHost(options.isDev, undefined, undefined, options.onClaudeUnauthenticated);
+  const requireExplicit = !OFFICIAL_BUILD && devSwitches.harness === undefined && devSwitches.agentProbe === undefined;
+  const agent = new AgentHost(options.isDev, undefined, undefined, options.onClaudeUnauthenticated, undefined, undefined, requireExplicit);
   host = agent;
   installLandingProofHook();
 
@@ -2231,6 +2287,14 @@ export function noteClaudeSetupChanged(state: ClaudeSetupState, meta: { afterLog
 
 export function noteHarnessDefaultChanged(): Promise<void> {
   return host?.noteHarnessDefaultChanged() ?? Promise.resolve();
+}
+
+export function activateChosenHarness(harness: HarnessId): Promise<void> {
+  return host?.activateChosenHarness(harness) ?? Promise.resolve();
+}
+
+export function switchAgentTaskSession(cwd: string): Promise<void> {
+  return host?.switchTaskSession(cwd) ?? Promise.resolve();
 }
 
 export function disposeAgentHost(): Promise<void> {

@@ -79,7 +79,7 @@ function renderFacetIcon(id: SpecFacetId | 'all', size = 15): React.JSX.Element 
 }
 
 function sanitizeTaskSlug(taskId: string): string {
-  return taskId.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || 'main-task';
+  return taskId.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || 'task-default';
 }
 
 function getTargetState(spec: LivingSpec, target: TargetRef): { locked: boolean; struck: boolean; mark?: string; pin?: number; aiAnswer?: string; facet: SpecFacetId } | null {
@@ -148,11 +148,12 @@ function maxPin(spec: LivingSpec): number {
 
 export function LivingSpecStudio(): React.JSX.Element {
   const profile = useWorkbenchStore((s) => s.profile);
+  const saveProfile = useWorkbenchStore((s) => s.saveProfile);
   const setStage = useWorkbenchStore((s) => s.setStage);
 
   const activeTask = profile?.tasks?.find((item) => item.id === profile.activeTaskId) ?? profile?.tasks?.[0];
   const workspacePath = profile?.workspacePath ?? '';
-  const taskId = activeTask?.id ?? 'main-task';
+  const taskId = activeTask?.id ?? 'task-default';
   const taskTitle = activeTask?.title ?? 'Main Task';
 
   const [spec, setSpec] = useState<LivingSpec | null>(null);
@@ -236,11 +237,15 @@ export function LivingSpecStudio(): React.JSX.Element {
       try {
         const saved = await studio().workbenchSaveSpec({ workspacePath, spec: next });
         setSpec(saved);
+        const summary = saved.thesis.text.trim();
+        if (summary && summary !== (useWorkbenchStore.getState().profile?.requirementSummary ?? '').trim()) {
+          void saveProfile({ requirementSummary: summary });
+        }
       } catch {
         flashToast('Failed to save spec slice.');
       }
     },
-    [workspacePath, flashToast],
+    [workspacePath, flashToast, saveProfile],
   );
 
   const openMarkupAt = useCallback(
@@ -588,12 +593,20 @@ export function LivingSpecStudio(): React.JSX.Element {
       return (
         <div
           key={block.id}
+          role="button"
+          tabIndex={0}
           className="wb-spec-prose"
           data-struck={block.struck ? 'true' : undefined}
           data-revised={block.revised && showDiff ? 'true' : undefined}
           onClick={(e) => {
             e.stopPropagation();
             openMarkupAt({ kind: 'block', id: block.id }, e.currentTarget.getBoundingClientRect());
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              openMarkupAt({ kind: 'block', id: block.id }, e.currentTarget.getBoundingClientRect());
+            }
           }}
         >
           {block.title && (
@@ -635,12 +648,20 @@ export function LivingSpecStudio(): React.JSX.Element {
       return (
         <div
           key={block.id}
+          role="button"
+          tabIndex={0}
           className="wb-spec-callout"
           data-tone={block.tone ?? 'info'}
           data-struck={block.struck ? 'true' : undefined}
           onClick={(e) => {
             e.stopPropagation();
             openMarkupAt({ kind: 'block', id: block.id }, e.currentTarget.getBoundingClientRect());
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              openMarkupAt({ kind: 'block', id: block.id }, e.currentTarget.getBoundingClientRect());
+            }
           }}
         >
           <div className="wb-spec-callout-head">
@@ -821,17 +842,25 @@ export function LivingSpecStudio(): React.JSX.Element {
 
           <main className="wb-spec-doc">
             <div className="wb-spec-thesis-wrap">
-              <p
+              <div
+                role="button"
+                tabIndex={0}
                 className="wb-spec-thesis"
                 onClick={(e) => {
                   e.stopPropagation();
                   openMarkupAt({ kind: 'thesis', id: 'thesis' }, e.currentTarget.getBoundingClientRect());
                 }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    openMarkupAt({ kind: 'thesis', id: 'thesis' }, e.currentTarget.getBoundingClientRect());
+                  }
+                }}
               >
                 {spec.thesis.locked && <span className="wb-breathe-dot" style={{ width: 6, height: 6, marginRight: 8, verticalAlign: 1, display: 'inline-block' }} />}
                 {spec.thesis.text}
                 {spec.thesis.pin && spec.thesis.mark && <span className="wb-spec-pin" style={{ marginLeft: 8 }}>#{spec.thesis.pin}</span>}
-              </p>
+              </div>
               <div className="wb-spec-hint">
                 Speak in Project Chat to evolve this spec · Hover spine icons for facets · Click any line, node, or field to Mark, Strike, or Lock.
               </div>

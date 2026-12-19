@@ -14,8 +14,6 @@
   "sidebar.section.hide": "Hide objects",
   "sidebar.empty.title": "Your designs will appear here",
   "sidebar.projectTitle.untitled": "Untitled project",
-  "sidebar.projectTitle.blankDetail": "Started from scratch. Your edits are saved on this branch.",
-  "sidebar.projectTitle.copyDetail": "A copy of {codebase}. Your folder stays as it is. Edits are saved on this branch, based on {base}.",
   "sidebar.pages": "Pages",
   "sidebar.pages.add": "New page",
   "sidebar.pages.newName": "Page {n}",

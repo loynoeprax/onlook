@@ -168,6 +168,8 @@ export const RENDERER_LAYERS: Readonly<Record<string, Layer>> = {
   theme: 'kit',
   'tooltipWarmth.ts': 'kit',
   'useLatestRef.ts': 'kit',
+  'workbench/chatRepoCommand.ts': 'kit',
+  'workbench/theme.ts': 'kit',
 
   'ParkedScreen.tsx': 'shell',
   activation: 'shell',
@@ -189,6 +191,8 @@ export const RENDERER_LAYERS: Readonly<Record<string, Layer>> = {
   'tips/moment.ts': 'shell',
   'tips/onScreen.ts': 'shell',
   topbar: 'shell',
+  'workbench/productionStore.ts': 'shell',
+  'workbench/store.ts': 'shell',
   workspace: 'shell',
 
   'agent-setup': 'features',
@@ -221,6 +225,7 @@ export const RENDERER_LAYERS: Readonly<Record<string, Layer>> = {
   'main.tsx': 'entries',
   'task-manager/entry.tsx': 'entries',
   testing: 'entries',
+  workbench: 'entries',
 };
 
 /** Keyed by a repo path outside `renderer/src`. */

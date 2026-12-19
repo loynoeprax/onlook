@@ -13,7 +13,7 @@ claude mcp add --transport http --scope user onlook http://127.0.0.1:47820/mcp
 codex mcp add onlook --url http://127.0.0.1:47820/mcp
 ```
 
-For a client that can't sign in, Onlook writes the server's address and token to `mcp.json` in its data folder, `~/Library/Application Support/Onlook Studio/mcp.json` (a build from source uses `Onlook Studio Source`, and a launch with `STUDIO_STATE_ROOT` uses that folder). Its `tokenUrl` carries the token in the path, so it is the one value such a client needs:
+For a client that can't sign in, Onlook writes the server's address and token to `mcp.json` in its data folder, `~/Library/Application Support/Onlook Studio/mcp.json` (a build from source uses `SeaOtter Studio`, and a launch with `STUDIO_STATE_ROOT` uses that folder). Its `tokenUrl` carries the token in the path, so it is the one value such a client needs:
 
 ```sh
 jq -r .tokenUrl ~/Library/Application\ Support/Onlook\ Studio/mcp.json

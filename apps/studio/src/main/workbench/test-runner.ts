@@ -11,7 +11,7 @@ import type {
   TestStreamEvent,
   VerifyRunResult,
 } from '@studio/events';
-import { userEnvSync } from '../env/shell-env.js';
+import { runtimeEnvSync } from '../env/shell-env.js';
 import { getWorkbenchProfile, saveWorkbenchProfile } from './store.js';
 
 type TestStreamListener = (event: TestStreamEvent) => void;
@@ -43,30 +43,39 @@ function detectProjectRunner(workspacePath: string): { runner: TestFrameworkKind
       dependencies?: Record<string, string>;
       devDependencies?: Record<string, string>;
     };
+    const pm = existsSync(join(workspacePath, 'bun.lock')) || existsSync(join(workspacePath, 'bun.lockb'))
+      ? 'bun'
+      : existsSync(join(workspacePath, 'pnpm-lock.yaml'))
+        ? 'pnpm'
+        : existsSync(join(workspacePath, 'yarn.lock'))
+          ? 'yarn'
+          : 'npm';
+    const testCmd = pm === 'npm' ? 'npm test' : `${pm} test`;
+    const runTypecheckCmd = `${pm} run typecheck`;
     const scripts = raw.scripts ?? {};
     const deps = { ...raw.dependencies, ...raw.devDependencies };
     const testScript = scripts.test ?? '';
     const hasRealTestScript = Boolean(testScript.trim()) && !/no test specified/i.test(testScript);
     if ('@playwright/test' in deps || 'playwright' in deps || /\bplaywright\b/i.test(testScript)) {
-      return { runner: 'playwright', ...(hasRealTestScript ? { typecheckOrTestScript: 'npm test' } : {}) };
+      return { runner: 'playwright', ...(hasRealTestScript ? { typecheckOrTestScript: testCmd } : {}) };
     }
     if ('vitest' in deps || /\bvitest\b/i.test(testScript)) {
-      return { runner: 'vitest', ...(hasRealTestScript ? { typecheckOrTestScript: 'npm test' } : {}) };
+      return { runner: 'vitest', ...(hasRealTestScript ? { typecheckOrTestScript: testCmd } : {}) };
     }
-    if (/\bbun\s+test\b/i.test(testScript) || existsSync(join(workspacePath, 'bun.lock')) || existsSync(join(workspacePath, 'bun.lockb'))) {
+    if (/\bbun\s+test\b/i.test(testScript) || pm === 'bun') {
       return { runner: 'bun', ...(hasRealTestScript ? { typecheckOrTestScript: testScript } : {}) };
     }
     if ('jest' in deps || /\bjest\b/i.test(testScript)) {
-      return { runner: 'jest', ...(hasRealTestScript ? { typecheckOrTestScript: 'npm test' } : {}) };
+      return { runner: 'jest', ...(hasRealTestScript ? { typecheckOrTestScript: testCmd } : {}) };
     }
     if (/node\s+--test/.test(testScript)) {
-      return { runner: 'node-test', typecheckOrTestScript: 'npm test' };
+      return { runner: 'node-test', typecheckOrTestScript: testCmd };
     }
     if (hasRealTestScript) {
-      return { runner: 'node-script', typecheckOrTestScript: 'npm test' };
+      return { runner: 'node-script', typecheckOrTestScript: testCmd };
     }
     if (scripts.typecheck && scripts.typecheck.trim() !== 'node --check server.mjs') {
-      return { runner: 'node-script', typecheckOrTestScript: 'npm run typecheck' };
+      return { runner: 'node-script', typecheckOrTestScript: runTypecheckCmd };
     }
     return { runner: 'node-script' };
   } catch {
@@ -517,7 +526,7 @@ export async function runWorkspaceTestStream(request: TestRunRequest): Promise<V
 
     const child = spawn(command, {
       cwd: workspacePath,
-      env: userEnvSync() ?? process.env,
+      env: runtimeEnvSync(),
       shell: true,
       detached: process.platform !== 'win32',
       stdio: ['ignore', 'pipe', 'pipe'],

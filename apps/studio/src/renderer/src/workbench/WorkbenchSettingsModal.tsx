@@ -16,6 +16,7 @@ export function WorkbenchSettingsModal(): React.JSX.Element {
   const checkpoints = useWorkbenchStore((s) => s.checkpoints);
   const createCheckpoint = useWorkbenchStore((s) => s.createCheckpoint);
   const revertCheckpoint = useWorkbenchStore((s) => s.revertCheckpoint);
+  const refreshDiff = useWorkbenchStore((s) => s.refreshDiff);
   const workspace = useWorkspaceStore((s) => s.workspace);
 
   const [branchInfo, setBranchInfo] = useState<GitBranchInfo | null>(null);
@@ -67,7 +68,10 @@ export function WorkbenchSettingsModal(): React.JSX.Element {
         setSelectedBranch(res.branch);
         setNewBranchName('');
         setStatusMessage(`Switched to branch ${res.branch}`);
-        const refreshed = await studio().workbenchInspectRepo({ pathOrUrl: workspace.workspacePath });
+        const [refreshed] = await Promise.all([
+          studio().workbenchInspectRepo({ pathOrUrl: workspace.workspacePath }),
+          refreshDiff(workspace.workspacePath),
+        ]);
         if (refreshed.ok) setBranchInfo(refreshed.branches);
       }
     } finally {
@@ -215,8 +219,9 @@ export function WorkbenchSettingsModal(): React.JSX.Element {
                 <div className="wb-card">
                   <div style={{ fontWeight: 600 }}>Code Protection Policy & Commands</div>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                    <label style={{ fontWeight: 500 }}>Design-Stage Write Policy</label>
+                    <label htmlFor="wb-set-policy" style={{ fontWeight: 500 }}>Design-Stage Write Policy</label>
                     <select
+                      id="wb-set-policy"
                       className="wb-select"
                       value={policy}
                       onChange={(e) => setPolicy(e.target.value as DesignWritePolicy)}
@@ -227,8 +232,9 @@ export function WorkbenchSettingsModal(): React.JSX.Element {
                     </select>
                   </div>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                    <label style={{ fontWeight: 500 }}>Design System Spec Path (DESIGN.md)</label>
+                    <label htmlFor="wb-set-design-spec" style={{ fontWeight: 500 }}>Design System Spec Path (DESIGN.md)</label>
                     <input
+                      id="wb-set-design-spec"
                       className="wb-input wb-mono"
                       value={designSpecPath}
                       onChange={(e) => setDesignSpecPath(e.target.value)}
@@ -236,16 +242,18 @@ export function WorkbenchSettingsModal(): React.JSX.Element {
                   </div>
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                      <label style={{ fontWeight: 500 }}>Dev Server Command</label>
+                      <label htmlFor="wb-set-dev-cmd" style={{ fontWeight: 500 }}>Dev Server Command</label>
                       <input
+                        id="wb-set-dev-cmd"
                         className="wb-input wb-mono"
                         value={devCommand}
                         onChange={(e) => setDevCommand(e.target.value)}
                       />
                     </div>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                      <label style={{ fontWeight: 500 }}>Verification Command</label>
+                      <label htmlFor="wb-set-verify-cmd" style={{ fontWeight: 500 }}>Verification Command</label>
                       <input
+                        id="wb-set-verify-cmd"
                         className="wb-input wb-mono"
                         value={verifyCommand}
                         onChange={(e) => setVerifyCommand(e.target.value)}
@@ -253,8 +261,9 @@ export function WorkbenchSettingsModal(): React.JSX.Element {
                     </div>
                   </div>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                    <label style={{ fontWeight: 500 }}>Deploy Command (Optional)</label>
+                    <label htmlFor="wb-set-deploy-cmd" style={{ fontWeight: 500 }}>Deploy Command (Optional)</label>
                     <input
+                      id="wb-set-deploy-cmd"
                       className="wb-input wb-mono"
                       value={deployCommand}
                       onChange={(e) => setDeployCommand(e.target.value)}

@@ -1,7 +1,9 @@
 import { app } from 'electron';
 import { IPC_EMIT, IPC_INVOKE } from '@studio/events';
+import { switchAgentTaskSession } from '../agent-host/index.js';
 import { handle } from '../ipc/bridge.js';
 import { broadcastToRenderers } from '../tabs/broadcast.js';
+import { tabHost } from '../tabs/host.js';
 import {
   analyzeWorkspaceDiff,
   commitWorkspaceChanges,
@@ -58,9 +60,14 @@ export function registerWorkbenchHandlers(): void {
   handle(IPC_INVOKE.workbenchGetProfile, (_event, request) =>
     getWorkbenchProfile(request.workspacePath),
   );
-  handle(IPC_INVOKE.workbenchSaveProfile, (_event, profile) =>
-    saveWorkbenchProfile(profile),
-  );
+  handle(IPC_INVOKE.workbenchSaveProfile, (_event, profile) => {
+    const prev = getWorkbenchProfile(profile.workspacePath);
+    const saved = saveWorkbenchProfile(profile);
+    if (prev.activeTaskId !== saved.activeTaskId) {
+      void switchAgentTaskSession(saved.workspacePath);
+    }
+    return saved;
+  });
   handle(IPC_INVOKE.workbenchInspectRepo, (_event, request) =>
     inspectRepository(request.pathOrUrl),
   );
@@ -95,7 +102,11 @@ export function registerWorkbenchHandlers(): void {
     saveLivingSpec(request.workspacePath, request.spec),
   );
   handle(IPC_INVOKE.workbenchCreateGithubRepo, (_event, request) =>
-    createGithubRepository(request),
+    createGithubRepository(request, {
+      revealWorkspace: (cwd) => {
+        tabHost()?.revealWorkspace(cwd);
+      },
+    }),
   );
   handle(IPC_INVOKE.workbenchDiscoverTests, (_event, request) =>
     discoverWorkspaceTests(request.workspacePath),

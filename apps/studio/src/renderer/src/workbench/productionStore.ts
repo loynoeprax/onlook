@@ -61,21 +61,24 @@ export function syncSessionToProductionStore(
   const chosenModel = pickedModel ? state.models.find((m) => m.value === pickedModel) : undefined;
   const modelLabel = chosenModel?.displayName ?? pickedModel;
 
-  useProductionStore.setState({
-    ...(workspacePath !== undefined ? { workspacePath } : {}),
-    ...(state.harnessId !== undefined ? { harnessId: state.harnessId } : {}),
-    ...(modelLabel !== undefined ? { modelLabel } : {}),
-    isStreaming: state.isStreaming,
-    ...(state.turnStartedAt !== undefined ? { turnStartedAt: state.turnStartedAt } : {}),
-    ...(state.turnProgress?.phase !== undefined ? { turnPhase: state.turnProgress.phase } : {}),
-    awaitingApproval: state.awaitingApproval,
-    toolCalls,
-    touchedFiles: state.touchedFiles,
-    ...(latestThinking !== undefined ? { latestThinking } : {}),
-    ...(latestDurationMs !== undefined ? { latestDurationMs } : {}),
-    ...(latestTokens !== undefined ? { latestTokens } : {}),
-    ...(lastError !== undefined || state.error?.message !== undefined
-      ? { lastError: state.error?.message ?? lastError }
-      : {}),
-  });
+  useProductionStore.setState(
+    {
+      ...(workspacePath !== undefined ? { workspacePath } : {}),
+      ...(state.harnessId !== undefined ? { harnessId: state.harnessId } : {}),
+      ...(modelLabel !== undefined ? { modelLabel } : {}),
+      isStreaming: state.isStreaming,
+      ...(state.turnStartedAt !== undefined ? { turnStartedAt: state.turnStartedAt } : {}),
+      ...(state.turnProgress?.phase !== undefined ? { turnPhase: state.turnProgress.phase } : {}),
+      awaitingApproval: state.awaitingApproval,
+      toolCalls,
+      touchedFiles: state.touchedFiles,
+      ...(latestThinking !== undefined ? { latestThinking } : {}),
+      ...(latestDurationMs !== undefined ? { latestDurationMs } : {}),
+      ...(latestTokens !== undefined ? { latestTokens } : {}),
+      ...(lastError !== undefined || state.error?.message !== undefined
+        ? { lastError: state.error?.message ?? lastError }
+        : {}),
+    },
+    true,
+  );
 }

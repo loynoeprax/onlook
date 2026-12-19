@@ -1,5 +1,7 @@
 import type { ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { log } from '../log/index.js';
 import { envWithout, leadsOwnGroup, startChild } from './child.js';
 import { type DeadlineClock, systemClock } from './deadline.js';
@@ -299,6 +301,25 @@ export function refreshUserEnv(): Promise<Env> {
 /** For the agent host, which builds `query()` options synchronously; registering a project already awaited `userEnv()`. */
 export function userEnvSync(): Env | undefined {
   return settled;
+}
+
+/** Immediate POSIX PATH fallback for macOS/Linux GUI launches before `zsh -i -l` finishes settling. */
+export function runtimeEnvSync(): Env {
+  if (settled !== undefined) return settled;
+  const base = mergeEnv(process.env);
+  if (!isWindows()) {
+    const home = homedir();
+    const extra = [
+      '/opt/homebrew/bin',
+      '/opt/homebrew/sbin',
+      '/usr/local/bin',
+      join(home, '.local', 'bin'),
+      join(home, '.bun', 'bin'),
+    ];
+    const existing = (base['PATH'] ?? '').split(':').filter(Boolean);
+    base['PATH'] = [...new Set([...existing, ...extra])].join(':');
+  }
+  return base;
 }
 
 /** Not awaited: `userEnv()` orders the spawns, and a shell probe blocking startup is the worse bug. */

@@ -14,8 +14,6 @@
   "sidebar.section.hide": "オブジェクトを非表示",
   "sidebar.empty.title": "ここにデザインが表示されます",
   "sidebar.projectTitle.untitled": "無題のプロジェクト",
-  "sidebar.projectTitle.blankDetail": "ゼロから作成しました。編集内容はこのブランチに保存されます。",
-  "sidebar.projectTitle.copyDetail": "{codebase} のコピーです。元のフォルダーはそのまま残ります。編集内容は {base} をもとにしたこのブランチに保存されます。",
   "sidebar.pages": "ページ",
   "sidebar.pages.add": "新規ページ",
   "sidebar.pages.newName": "ページ {n}",

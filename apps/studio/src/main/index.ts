@@ -56,6 +56,8 @@ import { registerCodeHandlers } from './code/index.js';
 import { flushComposerDrafts, registerDraftsHandlers } from './drafts/index.js';
 import { registerSettingsHandlers } from './settings/index.js';
 import { stampTipsBaseline } from './settings/state.js';
+import { resolvedHarness } from './settings/resolve.js';
+import { hasReachedProduct } from './onboarding/reached.js';
 import { projectCount, refreshWorkspaceAvailability } from './workspace/store.js';
 import { broadcastWorkspacesChanged } from './workspace/workspaces-changed.js';
 import { installFramePolicies, registerFrameHandlers } from './frames/index.js';
@@ -182,8 +184,8 @@ registerThumbnailScheme((schemes) =>
   protocol.registerSchemesAsPrivileged([...schemes, ...sampleSchemeRegistrations()]),
 );
 
-// A backstop, not a budget: 3000 put the flash back on slower hardware (ONL-1948).
-const SHOW_WITHOUT_REPORT_MS = 4_000;
+// Tightened backstop so macOS cold launches never sit hidden for 4s waiting on late secondary reports.
+const SHOW_WITHOUT_REPORT_MS = 1_800;
 
 // Every source, not the first: showing on whichever painted first is the half-filled window (ONL-2206).
 function showWhenFilled(sources: readonly Electron.WebContents[], window: Electron.BaseWindow, show: () => void, activeSource: () => Electron.WebContents | undefined): void {
@@ -340,6 +342,7 @@ function createWindow(): BrowserWindow {
     show: false,
     autoHideMenuBar: true,
     titleBarStyle: isMac() ? 'hiddenInset' : 'default',
+    ...(isMac() ? {} : { icon: join(import.meta.dirname, '../../build/icon.png') }),
     backgroundColor: '#0a0a0a',
     webPreferences: appViewPreferences(join(import.meta.dirname, '../preload/index.cjs'), {
       webviewTag: true,
@@ -486,7 +489,13 @@ void app.whenReady().then(() => {
   registerSidebarLayoutHandlers();
   registerCodeHandlers();
   stampTipsBaseline(projectCount);
-  registerSettingsHandlers();
+  registerSettingsHandlers({
+    onHarnessChanged: (harness) => {
+      noteLaunchChecks();
+      if (harness === 'claude') void checkClaudeSetup({ fresh: true, cause: 'boot' });
+      else if (harness === 'codex') void checkCodexSetup();
+    },
+  });
   registerReportHandlers();
   // Before the agent host, whose tools write through the canvas host (ONL-1993).
   registerCanvasHandlers();
@@ -555,12 +564,15 @@ void app.whenReady().then(() => {
   app.on('did-resign-active', () => gitStatusCadence()?.blurred());
   const agentHost = registerAgentHost({ isDev: is.dev, onClaudeUnauthenticated: recheckClaudeAfterUnauthenticated });
   registerDraftsHandlers((cwd) => agentHost.prepareSession(cwd));
-  // The launch's own checks, and nothing agent-related before the person is signed in with an agent chosen (ONL-3438).
+  // Only probe the actively chosen AI engine; on a fresh SeaOtter launch with no harness chosen yet, spawn zero CLI probes at boot.
   launchAgentChecks = agentLaunchChecks({
     probe: () => agentHost.probe(),
-    checkClaude: () => checkClaudeSetup({ fresh: true, cause: 'boot' }),
-    checkCodex: () => checkCodexSetup(),
-  }, { onQueued: (queue) => broadcastToRenderers(IPC_EMIT.launchChecksState, queue) });
+    checkClaude: () => (!OFFICIAL_BUILD && resolvedHarness() !== 'claude' ? Promise.resolve() : checkClaudeSetup({ fresh: true, cause: 'boot' })),
+    checkCodex: () => (!OFFICIAL_BUILD && resolvedHarness() !== 'codex' ? Promise.resolve() : checkCodexSetup()),
+  }, {
+    reached: () => hasReachedProduct() && (OFFICIAL_BUILD || resolvedHarness() !== undefined),
+    onQueued: (queue) => broadcastToRenderers(IPC_EMIT.launchChecksState, queue),
+  });
   handle(IPC_INVOKE.launchChecksStatus, () => launchAgentChecks?.queued() ?? NO_LAUNCH_CHECK_QUEUED);
   noteLaunchChecks = (): void => {
     void launchAgentChecks?.note();

@@ -1,4 +1,4 @@
-name: Build Onlook macOS
+name: Build SeaOtter macOS
 
 on:
   workflow_dispatch:
@@ -23,6 +23,7 @@ jobs:
       contents: write
     env:
       STUDIO_CLOUD_BUILD: '0'
+      STUDIO_TELEMETRY: '0'
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -47,7 +48,7 @@ jobs:
       - name: Upload macOS artifacts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: onlook-macos-dmg
+          name: seaotter-macos-dmg
           path: |
             release/*.dmg
             release/*-mac.zip
@@ -61,21 +62,21 @@ jobs:
         run: |
           set -euo pipefail
           SHORT_SHA="$(git rev-parse --short HEAD)"
-          NOTES="Ad-hoc signed macOS preview build from \`main\` (\`${SHORT_SHA}\`).
+          NOTES="Ad-hoc signed SeaOtter macOS preview build from \`main\` (\`${SHORT_SHA}\`).
 
-          - **Apple Silicon (M1–M4)**: \`Onlook Source-*-arm64.dmg\`
-          - **Intel Mac**: \`Onlook Source-*-x64.dmg\`
+          - **Apple Silicon (M1–M4)**: \`SeaOtter-*-arm64.dmg\`
+          - **Intel Mac**: \`SeaOtter-*-x64.dmg\`
 
           On macOS Sequoia/Tahoe, clear quarantine after dragging to Applications:
           \`\`\`bash
-          xattr -cr \"/Applications/Onlook Source.app\"
+          xattr -cr \"/Applications/SeaOtter.app\"
           \`\`\`"
 
           if gh release view mac-latest -R "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
             gh release edit mac-latest -R "${GITHUB_REPOSITORY}" \
               --target main \
               --prerelease \
-              --title "Onlook Source macOS (${SHORT_SHA})" \
+              --title "SeaOtter macOS (${SHORT_SHA})" \
               --notes "${NOTES}"
             gh release upload mac-latest -R "${GITHUB_REPOSITORY}" \
               release/*.dmg release/*-mac.zip --clobber
@@ -84,6 +85,6 @@ jobs:
               release/*.dmg release/*-mac.zip \
               --target main \
               --prerelease \
-              --title "Onlook Source macOS (${SHORT_SHA})" \
+              --title "SeaOtter macOS (${SHORT_SHA})" \
               --notes "${NOTES}"
           fi

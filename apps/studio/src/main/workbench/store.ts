@@ -94,6 +94,20 @@ export function defaultProfileFor(
   return normalizeProfile(base);
 }
 
+export function hasWorkbenchProfile(workspacePath: string): boolean {
+  const doc = readDoc();
+  return doc.profiles[workspacePath] !== undefined;
+}
+
+export function activeTaskScopeFor(workspacePath: string): string | undefined {
+  const doc = readDoc();
+  const existing = doc.profiles[workspacePath];
+  if (existing === undefined) return undefined;
+  const normalized = normalizeProfile(existing);
+  const taskId = normalized.activeTaskId;
+  return taskId && taskId !== 'task-default' ? taskId : undefined;
+}
+
 export function getWorkbenchProfile(workspacePath: string): ProjectWorkbenchProfile {
   const doc = readDoc();
   const existing = doc.profiles[workspacePath];

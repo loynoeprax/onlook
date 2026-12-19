@@ -24,20 +24,20 @@ const NPM_SCRIPT_SHIM = [
 
 describe('cross-platform Codex CLI discovery', () => {
   it('lists Windows and macOS install locations', () => {
-    const winEnv = { LOCALAPPDATA: 'C:\\Users\\dev\\AppData\\Local', APPDATA: 'C:\\Users\\dev\\AppData\\Roaming' };
-    const win = codexCandidates('win32', 'C:\\Users\\dev', winEnv);
-    expect(win).toContain('C:\\Users\\dev\\AppData\\Local\\Programs\\OpenAI\\Codex\\bin\\codex.exe');
-    expect(win).toContain('C:\\Users\\dev\\.codex\\packages\\standalone\\current\\bin\\codex.exe');
-    expect(win).toContain('C:\\Users\\dev\\AppData\\Roaming\\npm\\codex.cmd');
+    const winEnv = { LOCALAPPDATA: 'C:\\test-home\\AppData\\Local', APPDATA: 'C:\\test-home\\AppData\\Roaming' };
+    const win = codexCandidates('win32', 'C:\\test-home', winEnv);
+    expect(win).toContain('C:\\test-home\\AppData\\Local\\Programs\\OpenAI\\Codex\\bin\\codex.exe');
+    expect(win).toContain('C:\\test-home\\.codex\\packages\\standalone\\current\\bin\\codex.exe');
+    expect(win).toContain('C:\\test-home\\AppData\\Roaming\\npm\\codex.cmd');
 
-    const mac = codexCandidates('darwin', '/Users/dev', {});
+    const mac = codexCandidates('darwin', '/test-home', {});
     expect(mac).toContain('/opt/homebrew/bin/codex');
     expect(mac).toContain('/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex');
   });
 
   it('unwraps a Windows npm .cmd shim to its healthy vendor directory', () => {
-    const shimPath = 'C:\\Users\\dev\\AppData\\Roaming\\npm\\codex.cmd';
-    const vendorDir = 'C:\\Users\\dev\\AppData\\Roaming\\npm\\node_modules\\@openai\\codex-win32-x64\\vendor\\x86_64-pc-windows-msvc\\bin';
+    const shimPath = 'C:\\test-home\\AppData\\Roaming\\npm\\codex.cmd';
+    const vendorDir = 'C:\\test-home\\AppData\\Roaming\\npm\\node_modules\\@openai\\codex-win32-x64\\vendor\\x86_64-pc-windows-msvc\\bin';
     const found = resolveHealthyCodexDir(shimPath, 'win32', 'x64', {
       exists: (path) => path === shimPath || path === vendorDir,
       readText: () => NPM_SCRIPT_SHIM,

@@ -1,4 +1,4 @@
-name: Build Onlook Source
+name: Build SeaOtter Source
 
 on:
   push:
@@ -21,6 +21,7 @@ jobs:
       contents: read
     env:
       STUDIO_CLOUD_BUILD: '0'
+      STUDIO_TELEMETRY: '0'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:

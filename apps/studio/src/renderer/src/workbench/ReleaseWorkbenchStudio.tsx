@@ -95,6 +95,8 @@ export function ReleaseWorkbenchStudio({
   const [commitMessage, setCommitMessage] = useState('');
   const [committing, setCommitting] = useState(false);
   const [shipNotice, setShipNotice] = useState<{ tone: 'info' | 'ok' | 'danger'; text: string } | null>(null);
+  const [uncheckedFiles, setUncheckedFiles] = useState<Record<string, boolean>>({});
+  const [confirmGatePush, setConfirmGatePush] = useState<boolean | null>(null);
   const [tagName, setTagName] = useState('');
   const [tagMessage, setTagMessage] = useState('');
   const [tagging, setTagging] = useState(false);
@@ -251,19 +253,38 @@ export function ReleaseWorkbenchStudio({
     void setStage('develop');
   };
 
-  const handleCommit = async (push: boolean): Promise<void> => {
+  const allChangedPaths = useMemo(() => (diffReport?.files ?? []).map((f) => f.path), [diffReport]);
+  const selectedChangedPaths = useMemo(
+    () => allChangedPaths.filter((p) => !uncheckedFiles[p]),
+    [allChangedPaths, uncheckedFiles],
+  );
+  const hasReleaseRisk = Boolean(diffReport?.hasRisk) || failedCriteria > 0;
+
+  const handleCommit = async (push: boolean, bypassGate = false): Promise<void> => {
     if (!workspacePath) return;
+    if (allChangedPaths.length > 0 && selectedChangedPaths.length === 0) {
+      setShipNotice({ tone: 'danger', text: 'Select at least one changed file below to commit.' });
+      return;
+    }
+    if (hasReleaseRisk && !bypassGate) {
+      setConfirmGatePush(push);
+      return;
+    }
+    setConfirmGatePush(null);
     setCommitting(true);
     setShipNotice(null);
     try {
+      const selective = selectedChangedPaths.length < allChangedPaths.length;
       const res = await studio().workbenchCommit({
         workspacePath,
         message: commitMessage.trim() || `feat: update ${workspace?.workspaceName ?? 'project'}`,
         push,
+        ...(selective ? { files: selectedChangedPaths } : {}),
       });
       if (res.ok) {
         setShipNotice({ tone: 'ok', text: res.message ?? 'Committed successfully.' });
         setCommitMessage('');
+        setUncheckedFiles({});
         await Promise.all([refreshDiff(), loadOverview()]);
         if (push && repoSlug) {
           setLens('deployments');
@@ -643,12 +664,75 @@ export function ReleaseWorkbenchStudio({
                     </button>
                   )}
                 </div>
+                {confirmGatePush !== null && (
+                  <div
+                    className="wb-guard-banner"
+                    style={{
+                      padding: '10px 12px',
+                      borderRadius: 8,
+                      border: '1px solid rgba(190, 18, 60, 0.28)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 10,
+                      flexWrap: 'wrap',
+                    }}
+                  >
+                    <span style={{ fontSize: 12, fontWeight: 500 }}>
+                      Pre-flight warning:{' '}
+                      {[
+                        diffReport?.hasRisk ? 'Diff Guard flagged protected deletions' : '',
+                        failedCriteria > 0 ? `${failedCriteria} verification check(s) marked failed` : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' & ')}
+                      . Proceed anyway?
+                    </span>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <button
+                        type="button"
+                        className="wb-btn-danger"
+                        disabled={committing}
+                        onClick={() => void handleCommit(confirmGatePush, true)}
+                      >
+                        Confirm &amp; Proceed
+                      </button>
+                      <button
+                        type="button"
+                        className="wb-btn-secondary"
+                        onClick={() => setConfirmGatePush(null)}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="wb-card">
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                  <span style={{ fontWeight: 650 }}>Changed Files ({changedCount})</span>
-                  <span className="wb-badge wb-badge-neutral wb-mono">{branchLabel}</span>
+                  <span style={{ fontWeight: 650 }}>
+                    Changed Files ({selectedChangedPaths.length}/{changedCount} staged)
+                  </span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    {changedCount > 0 && (
+                      <button
+                        type="button"
+                        className="wb-btn-secondary"
+                        style={{ height: 22, padding: '0 7px', fontSize: 10.5 }}
+                        onClick={() =>
+                          setUncheckedFiles(
+                            selectedChangedPaths.length === changedCount
+                              ? Object.fromEntries(allChangedPaths.map((p) => [p, true]))
+                              : {},
+                          )
+                        }
+                      >
+                        {selectedChangedPaths.length === changedCount ? 'Uncheck All' : 'Select All'}
+                      </button>
+                    )}
+                    <span className="wb-badge wb-badge-neutral wb-mono">{branchLabel}</span>
+                  </div>
                 </div>
                 {changedCount === 0 ? (
                   <div style={{ color: 'var(--color-text-secondary)', fontSize: 12 }}>
@@ -656,25 +740,40 @@ export function ReleaseWorkbenchStudio({
                   </div>
                 ) : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                    {(diffReport?.files ?? []).map((file) => (
-                      <div key={file.path} className="wb-test-case-row" style={{ border: '1px solid var(--color-border, #e4e4e7)', borderRadius: 7 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                          <span className="wb-mono" style={{ fontSize: 11.5 }}>{file.path}</span>
-                          {file.isProtected && <span className="wb-badge wb-badge-warn" style={{ fontSize: 10 }}>Protected</span>}
+                    {(diffReport?.files ?? []).map((file) => {
+                      const isChecked = !uncheckedFiles[file.path];
+                      return (
+                        <div key={file.path} className="wb-test-case-row" style={{ border: '1px solid var(--color-border, #e4e4e7)', borderRadius: 7 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              aria-label={`Stage ${file.path}`}
+                              onChange={() =>
+                                setUncheckedFiles((prev) => ({
+                                  ...prev,
+                                  [file.path]: !prev[file.path],
+                                }))
+                              }
+                            />
+                            <span className="wb-mono" style={{ fontSize: 11.5, opacity: isChecked ? 1 : 0.55 }}>{file.path}</span>
+                            {file.isProtected && <span className="wb-badge wb-badge-warn" style={{ fontSize: 10 }}>Protected</span>}
+                          </div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                            <span className="wb-mono" style={{ fontSize: 11, color: '#047857' }}>+{file.added}</span>
+                            <span className="wb-mono" style={{ fontSize: 11, color: '#be123c' }}>-{file.deleted}</span>
+                            <button
+                              type="button"
+                              className="wb-test-inline-btn"
+                              aria-label={`Open ${file.path}`}
+                              onClick={() => handleOpenCode(file.path)}
+                            >
+                              <GlyphCode mode="raw" size={12} color="inherit" />
+                            </button>
+                          </div>
                         </div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
-                          <span className="wb-mono" style={{ fontSize: 11, color: '#047857' }}>+{file.added}</span>
-                          <span className="wb-mono" style={{ fontSize: 11, color: '#be123c' }}>-{file.deleted}</span>
-                          <button
-                            type="button"
-                            className="wb-test-inline-btn"
-                            onClick={() => handleOpenCode(file.path)}
-                          >
-                            <GlyphCode mode="raw" size={12} color="inherit" />
-                          </button>
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>

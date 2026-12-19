@@ -23,12 +23,13 @@ import { OnboardingFlow } from './onboarding/OnboardingFlow.js';
 import { primePanels } from './panels/store.js';
 import { ignoreRefusal } from './refusal.js';
 import { ProjectsScreen } from './projects/ProjectsScreen.js';
-import { primeProjects } from './projects/store.js';
+import { primeProjects, useProjectsStore } from './projects/store.js';
 import { primeArtifactListing } from './canvas/sample/listing.js';
 import { ReportDialog } from './report/ReportDialog.js';
 import { SettingsDialog } from './settings/SettingsDialog.js';
 import { RepoImportModal } from './workbench/RepoImportModal.js';
 import { WorkbenchSettingsModal } from './workbench/WorkbenchSettingsModal.js';
+import { useWorkbenchStore } from './workbench/store.js';
 import { openSettings, useSettingsDialogStore } from './settings/settingsDialogStore.js';
 import { primeSettings, useSettingsStore } from './settings/store.js';
 import { ConsentGate } from './telemetry/Consent.js';
@@ -64,6 +65,7 @@ import { useShortcut } from './shortcuts/index.js';
 installProjectSession({ ...canvasSessionSurface, clearCode });
 
 const AccessBoundary = capable('account') ? lazy(() => import('./cloud/AccessBoundary.js')) : null;
+const isDirectWorkbench = import.meta.env.RENDERER_VITE_ONLOOK_CLOUD === 'false';
 
 export function Root(): React.JSX.Element {
   useTabNotices();
@@ -94,6 +96,10 @@ export function Root(): React.JSX.Element {
 
   /** Stable, or the editor's memoized bar slots re-fill on every render (`topbar/slots.ts`). */
   const exitToProjects = useCallback(() => {
+    if (isDirectWorkbench) {
+      useWorkbenchStore.setState({ leftNavTab: 'projects', projectsRailOpen: true });
+      return;
+    }
     /* One-shot, not subscribed: `Root` must not re-render when a project opens. */
     const open = useWorkspaceStore.getState().workspace;
     leaveProject();
@@ -204,10 +210,16 @@ export function Root(): React.JSX.Element {
         await settingsReady;
         if (!isActive) return;
         if (!onboardingState.hasOnboarded) {
-          const next = await onboardingScreen({ ...('resumeAt' in onboardingState ? { resumeAt: onboardingState.resumeAt } : {}), ...('harness' in onboardingState ? { harness: onboardingState.harness } : {}) }, flagsReady);
-          if (!isActive) return;
-          commitFirst(next);
-          return;
+          if (isDirectWorkbench) {
+            void studio()
+              .onboardingComplete('harness' in onboardingState && onboardingState.harness ? { harness: onboardingState.harness } : {})
+              .catch(ignoreRefusal('onboarding', 'complete'));
+          } else {
+            const next = await onboardingScreen({ ...('resumeAt' in onboardingState ? { resumeAt: onboardingState.resumeAt } : {}), ...('harness' in onboardingState ? { harness: onboardingState.harness } : {}) }, flagsReady);
+            if (!isActive) return;
+            commitFirst(next);
+            return;
+          }
         }
 
         /* Before the projects prime: a tab making a project does not wait on the list (ONL-2244). */
@@ -222,7 +234,9 @@ export function Root(): React.JSX.Element {
           return;
         }
 
-        await Promise.all([projectsReady, gitStatusReady, settingsReady, flagsReady]);
+        // Do not block first paint on `gitStatusReady`; git status populates asynchronously once shown.
+        void gitStatusReady;
+        await Promise.all([projectsReady, panelsReady, settingsReady, flagsReady]);
         if (!isActive) return;
         /* A reloaded tab keeps the project main still holds for it; landing on Projects would report it gone and empty the saved tabs (ONL-2593). */
         const held = BIRTH_PURPOSE === 'parked'
@@ -236,6 +250,26 @@ export function Root(): React.JSX.Element {
             commitFirst(reopened);
             return;
           }
+        }
+        if (isDirectWorkbench) {
+          const candidates = useProjectsStore
+            .getState()
+            .workspaces.filter((ws) => !ws.archived)
+            .flatMap((ws) => ws.projects)
+            .filter((p) => !p.archived && !p.missing);
+          const latest = [...candidates].sort((a, b) =>
+            (b.lastOpenedAt ?? b.createdAt ?? '').localeCompare(a.lastOpenedAt ?? a.createdAt ?? ''),
+          )[0];
+          if (latest) {
+            const reopened = await prepareAssigned(latest.workspacePath);
+            if (!isActive) return;
+            if (reopened !== 'failed' && reopened !== 'stale') {
+              commitFirst(reopened);
+              return;
+            }
+          }
+          commitFirst({ kind: 'editor' });
+          return;
         }
         commitFirst(launch);
       },
@@ -257,7 +291,7 @@ export function Root(): React.JSX.Element {
       if (assignment.tabId !== TAB_ID) return;
       noteGitStatusAssignment(assignment);
       if (assignment.purpose === 'projects') {
-        setScreen((current) => (current.kind === 'parked' ? { kind: 'projects' } : current));
+        setScreen((current) => (current.kind === 'parked' ? (isDirectWorkbench ? { kind: 'editor' } : { kind: 'projects' }) : current));
         return;
       }
       void openAssigned(assignment.workspacePath, assignment.restoring === true);

@@ -126,7 +126,7 @@ export function TestWorkbenchStudio({
 
   const activeTask = profile?.tasks?.find((item) => item.id === profile.activeTaskId) ?? profile?.tasks?.[0];
   const workspacePath = profile?.workspacePath ?? '';
-  const taskId = activeTask?.id ?? 'main-task';
+  const taskId = activeTask?.id ?? 'task-default';
   const taskTitle = activeTask?.title ?? 'Main Task';
   const savedCriteria = profile?.acceptanceCriteria ?? [];
 
@@ -322,6 +322,20 @@ export function TestWorkbenchStudio({
       setStreamLog((prev) => (prev.trim() ? prev : result.output));
       if (filePath) {
         setFileResults((prev) => ({ ...prev, [filePath]: result.ok ? 'passed' : 'failed' }));
+      } else if (result.ok) {
+        // Full suite passed: auto-mark covered verification criteria as passed.
+        let nextCriteria = savedCriteria;
+        let changed = false;
+        for (const item of checklist) {
+          const isCovered = (coverage.byCriterionId[item.id]?.length ?? 0) > 0;
+          if (isCovered && item.status !== 'passed') {
+            nextCriteria = applyVerificationStatusUpdate(nextCriteria, item, 'passed');
+            changed = true;
+          }
+        }
+        if (changed) {
+          void saveProfile({ acceptanceCriteria: nextCriteria });
+        }
       }
     } catch (error) {
       setIsRunning(false);
@@ -388,6 +402,20 @@ export function TestWorkbenchStudio({
     void saveProfile({
       acceptanceCriteria: applyVerificationStatusUpdate(savedCriteria, item, nextStatus),
     });
+  };
+
+  const handleSignOffManualItems = (): void => {
+    let nextCriteria = savedCriteria;
+    let changed = false;
+    for (const item of checklist) {
+      if (item.status === 'pending') {
+        nextCriteria = applyVerificationStatusUpdate(nextCriteria, item, 'passed');
+        changed = true;
+      }
+    }
+    if (changed) {
+      void saveProfile({ acceptanceCriteria: nextCriteria });
+    }
   };
 
   const liveServerCount = servers.filter((s) => s.status === 'running' || s.ports.some((p) => p.measured === 'live')).length;
@@ -698,6 +726,17 @@ export function TestWorkbenchStudio({
                     </span>
                     {failedItems.length > 0 && (
                       <span className="wb-badge wb-badge-danger">{failedItems.length} failed</span>
+                    )}
+                    {checklist.some((item) => item.status === 'pending') && (
+                      <button
+                        type="button"
+                        className="wb-btn-secondary"
+                        style={{ height: 24, padding: '0 8px', fontSize: 11 }}
+                        data-testid="test-signoff-manual-btn"
+                        onClick={handleSignOffManualItems}
+                      >
+                        Sign Off Pending
+                      </button>
                     )}
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -1152,13 +1191,24 @@ export function TestWorkbenchStudio({
           role="dialog"
           aria-modal="true"
           aria-label="Capture preview"
-          onClick={() => setLightboxUrl(null)}
         >
+          <button
+            type="button"
+            aria-label="Close capture preview"
+            onClick={() => setLightboxUrl(null)}
+            style={{
+              position: 'absolute',
+              inset: 0,
+              background: 'transparent',
+              border: 'none',
+              cursor: 'zoom-out',
+            }}
+          />
           <img
             src={lightboxUrl}
             alt="Full verification capture"
             className="wb-test-lightbox-img"
-            onClick={(e) => e.stopPropagation()}
+            style={{ position: 'relative', zIndex: 1 }}
           />
         </div>
       )}

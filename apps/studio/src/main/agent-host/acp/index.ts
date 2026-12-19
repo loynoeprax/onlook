@@ -5,7 +5,7 @@ import type { AgentConnection } from '@studio/events';
 import { devSwitches } from '../../env/dev-switches.js';
 import { pathExecutable } from '../../env/executable.js';
 import { executableName, hostPlatform, isMac, isWindows } from '../../env/platform.js';
-import { mergeEnv, userEnv, userEnvSync, type Env } from '../../env/shell-env.js';
+import { mergeEnv, runtimeEnvSync, userEnv, type Env } from '../../env/shell-env.js';
 import { withCurrentWindowsPath } from '../../env/windows-path.js';
 import { log } from '../../log/index.js';
 import type { AgentBackend } from '../backend.js';
@@ -90,7 +90,7 @@ export function resolveAgyBin(options: ResolveAgyOptions = {}): string | undefin
   const override = options.override ?? devSwitches.agyBin;
   if (override !== undefined) return override === '' ? undefined : override;
   const platform = options.platform ?? hostPlatform();
-  const env = mergeEnv(options.env ?? userEnvSync() ?? process.env);
+  const env = mergeEnv(options.env ?? runtimeEnvSync());
   const home = options.home ?? homedir();
   const findOnPath = options.findOnPath ?? pathExecutable;
   const onPath = findOnPath('agy', env, platform);
@@ -100,7 +100,7 @@ export function resolveAgyBin(options: ResolveAgyOptions = {}): string | undefin
 }
 
 export function agyBin(env?: Env): string | undefined {
-  return resolveAgyBin({ env: mergeEnv(env ?? userEnvSync() ?? process.env) });
+  return resolveAgyBin({ env: mergeEnv(env ?? runtimeEnvSync()) });
 }
 
 export async function probeAcpConnection(timeoutMs = 15_000): Promise<AgentConnection> {

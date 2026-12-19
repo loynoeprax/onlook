@@ -27,6 +27,7 @@ interface SettingsStore {
   notificationSound: NotificationSoundPreference;
   setNotificationSound: (preference: NotificationSoundPreference) => Promise<void>;
   harness: HarnessId;
+  hasChosenHarness: boolean;
   defaults: SettingsDefaults;
   /** False until a payload from main has landed, so a false `discoverCtaResolved` is not read as an answer (ONL-2443). */
   isPrimed: boolean;
@@ -109,6 +110,7 @@ const useSettingsStore = create<SettingsStore>()((set) => ({
   },
   notificationSound: { ...DEFAULT_NOTIFICATION_SOUND },
   harness: DISPLAY_DEFAULT_HARNESS,
+  hasChosenHarness: false,
   defaults: NO_DEFAULTS,
   isPrimed: false,
   discoverCtaResolved: false,
@@ -129,6 +131,7 @@ const useSettingsStore = create<SettingsStore>()((set) => ({
       notifications: notificationPreference(state.notifications),
       isPrimed: true,
       harness: state.harness ?? DISPLAY_DEFAULT_HARNESS,
+      hasChosenHarness: state.harness !== undefined,
       discoverCtaResolved: state.discoverCtaResolved === true,
       agentSetupCardResolved: state.agentSetupCardResolved === true,
       tipsPillDismissed: state.tipsPillDismissed === true,

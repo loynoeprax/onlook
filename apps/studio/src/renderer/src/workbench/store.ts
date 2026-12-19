@@ -12,6 +12,7 @@ import { studio } from '../bridge.js';
 export type WorkbenchSettingsTab = 'ai' | 'project';
 export type WorkbenchLeftTab = 'projects' | 'files' | 'samples';
 export type WorkbenchBuildView = 'blueprint' | 'production' | 'code';
+export type WorkbenchImportTab = 'local' | 'git-url' | 'new-github' | 'blank';
 
 interface WorkbenchStoreState {
   profile: ProjectWorkbenchProfile | null;
@@ -19,6 +20,7 @@ interface WorkbenchStoreState {
   leftNavTab: WorkbenchLeftTab;
   buildView: WorkbenchBuildView;
   importModalOpen: boolean;
+  importModalInitialTab: WorkbenchImportTab;
   settingsModalTab: WorkbenchSettingsTab | null;
   checkpoints: TurnCheckpoint[];
   diffReport: DiffGuardReport | null;
@@ -31,13 +33,14 @@ interface WorkbenchStoreState {
   setStage: (stage: WorkbenchStage) => Promise<void>;
   selectTask: (taskId: string) => Promise<void>;
   createTask: (title: string) => Promise<void>;
+  renameTask: (taskId: string, title: string) => Promise<void>;
   deleteTask: (taskId: string) => Promise<void>;
   saveProfile: (patch: Partial<ProjectWorkbenchProfile>) => Promise<void>;
   toggleProjectsRail: () => void;
   setProjectsRailOpen: (open: boolean) => void;
   selectLeftNavTab: (tab: WorkbenchLeftTab) => void;
   setBuildView: (view: WorkbenchBuildView) => void;
-  openImportModal: () => void;
+  openImportModal: (tab?: WorkbenchImportTab) => void;
   closeImportModal: () => void;
   openSettingsModal: (tab?: WorkbenchSettingsTab) => void;
   closeSettingsModal: () => void;
@@ -57,6 +60,7 @@ export const useWorkbenchStore = create<WorkbenchStoreState>()((set, get) => ({
   leftNavTab: 'projects',
   buildView: 'blueprint',
   importModalOpen: false,
+  importModalInitialTab: 'local',
   settingsModalTab: null,
   checkpoints: [],
   diffReport: null,
@@ -158,6 +162,24 @@ export const useWorkbenchStore = create<WorkbenchStoreState>()((set, get) => ({
     }
   },
 
+  renameTask: async (taskId, title) => {
+    const current = get().profile;
+    const trimmed = title.trim();
+    if (!current || !trimmed) return;
+    const now = new Date().toISOString();
+    const nextTasks = (current.tasks ?? []).map((task) =>
+      task.id === taskId ? { ...task, title: trimmed, updatedAt: now } : task,
+    );
+    const optimistic: ProjectWorkbenchProfile = { ...current, tasks: nextTasks };
+    set({ profile: optimistic });
+    try {
+      const saved = await studio().workbenchSaveProfile(optimistic);
+      set({ profile: saved });
+    } catch (error) {
+      set({ lastError: error instanceof Error ? error.message : 'Failed to rename task' });
+    }
+  },
+
   deleteTask: async (taskId) => {
     const current = get().profile;
     if (!current) return;
@@ -217,7 +239,7 @@ export const useWorkbenchStore = create<WorkbenchStoreState>()((set, get) => ({
       return { leftNavTab: tab, projectsRailOpen: true };
     }),
   setBuildView: (buildView) => set({ buildView }),
-  openImportModal: () => set({ importModalOpen: true }),
+  openImportModal: (tab = 'local') => set({ importModalOpen: true, importModalInitialTab: tab }),
   closeImportModal: () => set({ importModalOpen: false }),
   openSettingsModal: (tab = 'ai') => set({ settingsModalTab: tab }),
   closeSettingsModal: () => set({ settingsModalTab: null }),

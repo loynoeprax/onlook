@@ -1,9 +1,11 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, test } from 'bun:test';
 import { analyzeWorkspaceDiff, createTurnCheckpoint, revertTurnCheckpoint, validateGitBranchName } from './git-ops.js';
+import { formatSpecContextForTurn, getLivingSpec } from './spec-store.js';
+import { stopAllSpecWatchers } from './spec-watcher.js';
 
 function makeTempGitRepo(): string {
   const dir = mkdtempSync(join(tmpdir(), 'onlook-wb-guard-'));
@@ -66,5 +68,47 @@ describe('workbench code protection guard', () => {
     expect(validateGitBranchName('feat..bad').ok).toBe(false);
     expect(validateGitBranchName('bad branch').ok).toBe(false);
     expect(validateGitBranchName('refs.lock').ok).toBe(false);
+  });
+
+  test('snapshots untracked files and removes newly created post-checkpoint untracked files on undo', async () => {
+    const dir = makeTempGitRepo();
+    try {
+      writeFileSync(join(dir, 'pre-existing-untracked.ts'), 'export const kept = 1;\n');
+      const cp = await createTurnCheckpoint(dir, 'with-untracked');
+      expect(cp.ok).toBe(true);
+      if (!cp.ok) return;
+
+      writeFileSync(join(dir, 'pre-existing-untracked.ts'), 'export const kept = 999;\n');
+      writeFileSync(join(dir, 'ai-added-later.ts'), 'export const unwanted = true;\n');
+
+      const reverted = await revertTurnCheckpoint({ workspacePath: dir, checkpointId: cp.checkpoint.id });
+      expect(reverted.ok).toBe(true);
+      expect(readFileSync(join(dir, 'pre-existing-untracked.ts'), 'utf8')).toBe('export const kept = 1;\n');
+      expect(existsSync(join(dir, 'ai-added-later.ts'))).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('backs up corrupt spec.json without silent data loss and formats locked spec context for AI turns', () => {
+    const dir = makeTempGitRepo();
+    try {
+      const specDir = join(dir, '.onlook', 'specs', 'task-default');
+      mkdirSync(specDir, { recursive: true });
+      writeFileSync(join(specDir, 'spec.json'), '{ broken json !!!');
+
+      const recovered = getLivingSpec({ workspacePath: dir, taskId: 'task-default', taskTitle: 'Main Task' });
+      const backups = readdirSync(specDir).filter((f) => f.startsWith('spec.corrupt-'));
+      expect(backups.length).toBe(1);
+      expect(recovered.thesis.mark).toContain('Recovered malformed spec.json');
+
+      const turnContext = formatSpecContextForTurn(dir, 'task-default');
+      expect(turnContext).toContain('[Active Living Spec — Main Task');
+      expect(turnContext).toContain('Locked Invariants');
+      expect(turnContext).toContain('Locked Blueprint Decisions');
+    } finally {
+      stopAllSpecWatchers();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

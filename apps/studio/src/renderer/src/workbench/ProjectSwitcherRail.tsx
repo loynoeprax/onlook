@@ -2,6 +2,8 @@ import { Tooltip } from '@astryxdesign/core/Tooltip';
 import { useEffect, useMemo, useState } from 'react';
 import type { WorkbenchStage } from '@studio/events';
 import {
+  CloseSmallIcon,
+  EditIcon,
   GlyphFolder,
   GlyphPlus,
   GlyphStageBuild,
@@ -152,7 +154,7 @@ export function UnifiedActivityRail(): React.JSX.Element {
             type="button"
             className="wb-activity-icon-btn"
             data-testid="wb-rail-import-btn"
-            onClick={openImportModal}
+            onClick={() => openImportModal()}
             aria-label="Import Repository or New Project"
           >
             <RailNewGlyph size={18} />
@@ -198,12 +200,16 @@ export function ProjectsDrawerPanel(): React.JSX.Element {
   const profile = useWorkbenchStore((s) => s.profile);
   const selectTask = useWorkbenchStore((s) => s.selectTask);
   const createTask = useWorkbenchStore((s) => s.createTask);
+  const renameTask = useWorkbenchStore((s) => s.renameTask);
+  const deleteTask = useWorkbenchStore((s) => s.deleteTask);
 
   const workspaces = useProjectsStore((s) => s.workspaces);
   const currentWorkspace = useWorkspaceStore((s) => s.workspace);
 
   const [addingTask, setAddingTask] = useState(false);
   const [newTaskTitle, setNewTaskTitle] = useState('');
+  const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
+  const [editingTitle, setEditingTitle] = useState('');
 
   const activePath = currentWorkspace?.workspacePath;
   const tasks = profile?.tasks ?? [];
@@ -247,7 +253,7 @@ export function ProjectsDrawerPanel(): React.JSX.Element {
             type="button"
             className="wb-icon-btn"
             data-testid="wb-open-import-btn"
-            onClick={openImportModal}
+            onClick={() => openImportModal()}
             aria-label="Import Repository or New Project"
           >
             <GlyphPlus mode="raw" size={15} color="inherit" />
@@ -343,26 +349,89 @@ export function ProjectsDrawerPanel(): React.JSX.Element {
                           const isCurrentTask = task.id === activeTaskId;
                           const stageInfo = STAGE_META[task.stage];
                           const StageGlyph = stageInfo.Glyph;
+                          if (editingTaskId === task.id) {
+                            return (
+                              <div key={task.id} style={{ display: 'flex', gap: 4, padding: '2px 0' }}>
+                                <input
+                                  className="wb-input"
+                                  style={{ height: 24, fontSize: 11.5, padding: '0 7px' }}
+                                  value={editingTitle}
+                                  aria-label="Rename task"
+                                  onChange={(e) => setEditingTitle(e.target.value)}
+                                  onBlur={() => {
+                                    const trimmed = editingTitle.trim();
+                                    if (trimmed && trimmed !== task.title) void renameTask(task.id, trimmed);
+                                    setEditingTaskId(null);
+                                  }}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                      const trimmed = editingTitle.trim();
+                                      if (trimmed && trimmed !== task.title) void renameTask(task.id, trimmed);
+                                      setEditingTaskId(null);
+                                    } else if (e.key === 'Escape') {
+                                      setEditingTaskId(null);
+                                    }
+                                  }}
+                                />
+                              </div>
+                            );
+                          }
                           return (
-                            <button
+                            <div
                               key={task.id}
-                              type="button"
-                              className="wb-task-item"
-                              data-active={isCurrentTask ? 'true' : undefined}
-                              onClick={() => void selectTask(task.id)}
+                              style={{ display: 'flex', alignItems: 'center', gap: 2, minWidth: 0 }}
                             >
-                              {isCurrentTask ? (
-                                <span className="wb-breathe-dot" style={{ width: 5.5, height: 5.5 }} aria-hidden="true" />
-                              ) : (
-                                <span className="wb-stage-dot" style={{ width: 5, height: 5, background: '#a1a1aa' }} />
-                              )}
-                              <span className="wb-task-title">{task.title}</span>
-                              <Tooltip content={`Stage: ${stageInfo.label}`} placement="end">
-                                <span className="wb-task-stage-icon" aria-label={`Stage: ${stageInfo.label}`}>
-                                  <StageGlyph mode="raw" size={13} color="inherit" />
-                                </span>
+                              <button
+                                type="button"
+                                className="wb-task-item"
+                                style={{ flex: '1 1 auto', minWidth: 0 }}
+                                data-active={isCurrentTask ? 'true' : undefined}
+                                onClick={() => void selectTask(task.id)}
+                                onDoubleClick={() => {
+                                  setEditingTaskId(task.id);
+                                  setEditingTitle(task.title);
+                                }}
+                              >
+                                {isCurrentTask ? (
+                                  <span className="wb-breathe-dot" style={{ width: 5.5, height: 5.5 }} aria-hidden="true" />
+                                ) : (
+                                  <span className="wb-stage-dot" style={{ width: 5, height: 5, background: '#a1a1aa' }} />
+                                )}
+                                <span className="wb-task-title">{task.title}</span>
+                                <Tooltip content={`Stage: ${stageInfo.label}`} placement="end">
+                                  <span className="wb-task-stage-icon" aria-label={`Stage: ${stageInfo.label}`}>
+                                    <StageGlyph mode="raw" size={13} color="inherit" />
+                                  </span>
+                                </Tooltip>
+                              </button>
+                              <Tooltip content="Rename Task" placement="above">
+                                <button
+                                  type="button"
+                                  className="wb-icon-btn"
+                                  style={{ width: 20, height: 20, padding: 0, flexShrink: 0 }}
+                                  aria-label={`Rename ${task.title}`}
+                                  onClick={() => {
+                                    setEditingTaskId(task.id);
+                                    setEditingTitle(task.title);
+                                  }}
+                                >
+                                  <EditIcon width={11} height={11} />
+                                </button>
                               </Tooltip>
-                            </button>
+                              {tasks.length > 1 && (
+                                <Tooltip content="Remove Task" placement="above">
+                                  <button
+                                    type="button"
+                                    className="wb-icon-btn"
+                                    style={{ width: 20, height: 20, padding: 0, flexShrink: 0 }}
+                                    aria-label={`Remove ${task.title}`}
+                                    onClick={() => void deleteTask(task.id)}
+                                  >
+                                    <CloseSmallIcon width={11} height={11} />
+                                  </button>
+                                </Tooltip>
+                              )}
+                            </div>
                           );
                         })}
                       </div>

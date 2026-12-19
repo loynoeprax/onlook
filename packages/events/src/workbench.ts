@@ -156,6 +156,7 @@ export interface WorkbenchCommitRequest {
   workspacePath: string;
   message: string;
   push?: boolean;
+  files?: string[];
 }
 
 export interface WorkbenchCommitResult {

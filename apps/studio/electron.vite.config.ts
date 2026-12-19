@@ -103,7 +103,7 @@ export default createStudioConfig();
 function studioConfig(options: StudioConfigOptions, env: Record<string, string | undefined>): UserConfig {
   const flagDefaults = bakedFlagDefaults(env);
   const cloud = options.edition === 'cloud';
-  const telemetry = env['STUDIO_TELEMETRY'] !== '0';
+  const telemetry = cloud ? env['STUDIO_TELEMETRY'] !== '0' : env['STUDIO_TELEMETRY'] === '1';
   return {
   main: {
     envDir,

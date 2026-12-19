@@ -17,6 +17,7 @@ import { HAIRLINE, SURFACE } from '../panels/rowGeometry.js';
 import { LEFT_PANEL_HEADER } from '../panels/headerGeometry.js';
 import { useWorkbenchStore } from '../workbench/store.js';
 import { studio } from '../bridge.js';
+import '../workbench/workbench.css';
 
 /**
  * The left panel — the project title, the Pages section and the Designs list.

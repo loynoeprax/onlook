@@ -125,7 +125,7 @@ const specDocBlockSchema = z.object({
   aiAnswer: z.string().optional(),
 });
 
-const livingSpecSchema = z.object({
+export const livingSpecSchema = z.object({
   schemaVersion: z.literal(1),
   taskId: z.string().min(1),
   title: z.string().min(1),
@@ -149,7 +149,7 @@ const livingSpecSchema = z.object({
 
 function sanitizeTaskId(taskId: string): string {
   const cleaned = taskId.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '');
-  return cleaned || 'main-task';
+  return cleaned || 'task-default';
 }
 
 function specDirFor(workspacePath: string, taskId: string): string {
@@ -681,6 +681,7 @@ export function getLivingSpec(req: SpecLoadRequest): LivingSpec {
   ensureSpecWatcher(req.workspacePath);
   const dir = specDirFor(req.workspacePath, req.taskId);
   const specFile = join(dir, 'spec.json');
+  let corruptBackupName: string | undefined;
   if (existsSync(specFile)) {
     try {
       const raw = JSON.parse(readFileSync(specFile, 'utf8'));
@@ -688,15 +689,103 @@ export function getLivingSpec(req: SpecLoadRequest): LivingSpec {
       if (parsed.success) {
         return parsed.data as LivingSpec;
       }
+      corruptBackupName = `spec.corrupt-${Date.now()}.json`;
+      renameSync(specFile, join(dir, corruptBackupName));
     } catch {
-      // Fall through to re-seed cleanly if corrupt.
+      try {
+        corruptBackupName = `spec.corrupt-${Date.now()}.json`;
+        renameSync(specFile, join(dir, corruptBackupName));
+      } catch {
+        // Best-effort backup before recovery seed.
+      }
     }
   }
   const seeded = buildStarterSpec(req);
+  if (corruptBackupName) {
+    seeded.thesis = {
+      ...seeded.thesis,
+      mark: `Recovered malformed spec.json; original backed up to ${corruptBackupName}.`,
+      pin: 1,
+    };
+  }
   if (req.createIfMissing === false) {
     return seeded;
   }
   return saveLivingSpec(req.workspacePath, seeded);
+}
+
+export function formatSpecContextForTurn(workspacePath: string, taskId: string): string | undefined {
+  const dir = specDirFor(workspacePath, taskId);
+  const specFile = join(dir, 'spec.json');
+  if (!existsSync(specFile)) return undefined;
+  let spec: LivingSpec;
+  try {
+    const parsed = livingSpecSchema.safeParse(JSON.parse(readFileSync(specFile, 'utf8')));
+    if (!parsed.success) return undefined;
+    spec = parsed.data as LivingSpec;
+  } catch {
+    return undefined;
+  }
+
+  const lines: string[] = [`[Active Living Spec — ${spec.title} (v1.${spec.version}, task=${spec.taskId})]`];
+  if (spec.thesis.locked && !spec.thesis.struck) {
+    lines.push(`Locked Thesis: ${spec.thesis.text}`);
+  }
+
+  const lockedRules: string[] = [];
+  for (const item of spec.items) {
+    if (item.locked && !item.struck) {
+      lockedRules.push(`${item.label ? `${item.label}: ` : ''}${item.text}`);
+    }
+  }
+  for (const block of spec.blocks ?? []) {
+    if (block.locked && !block.struck && block.title) {
+      lockedRules.push(`Section "${block.title}" is LOCKED`);
+    }
+  }
+  for (const ent of spec.entities) {
+    const lockedFields = ent.fields.filter((f) => f.locked && !f.struck).map((f) => `${f.name}:${f.type}`);
+    if (lockedFields.length > 0) {
+      lockedRules.push(`Entity ${ent.name} locked fields: ${lockedFields.join(', ')}`);
+    }
+  }
+  if (lockedRules.length > 0) {
+    lines.push(`Locked Invariants (MUST preserve): ${lockedRules.slice(0, 12).join(' | ')}`);
+  }
+
+  const lockedDecisions = (spec.techDecisions ?? [])
+    .filter((d) => d.locked && !d.struck)
+    .map((d) => {
+      const chosen = d.options.find((o) => o.id === d.selectedOptionId);
+      return `${d.topic} => ${chosen ? `${chosen.label} (${chosen.summary})` : 'Locked'}`;
+    });
+  if (lockedDecisions.length > 0) {
+    lines.push(`Locked Blueprint Decisions: ${lockedDecisions.join(' | ')}`);
+  }
+
+  const struckTexts = [
+    ...spec.excluded,
+    ...spec.items.filter((i) => i.struck).map((i) => i.text),
+  ];
+  if (struckTexts.length > 0) {
+    lines.push(`Excluded Non-Goals (DO NOT implement): ${struckTexts.slice(0, 8).join(' | ')}`);
+  }
+
+  const redlines: string[] = [];
+  const collectMark = (label: string, obj: { mark?: string; pin?: number }) => {
+    if (obj.mark) redlines.push(`Mark #${obj.pin ?? 0} (${label}): ${obj.mark}`);
+  };
+  collectMark('Thesis', spec.thesis);
+  spec.items.forEach((i) => collectMark(i.label ?? i.id, i));
+  (spec.techDecisions ?? []).forEach((d) => collectMark(d.topic, d));
+  spec.flowNodes.forEach((n) => collectMark(n.title, n));
+  spec.archNodes.forEach((n) => collectMark(n.title, n));
+  (spec.crossAppNodes ?? []).forEach((n) => collectMark(n.title, n));
+  if (redlines.length > 0) {
+    lines.push(`User Redline Annotations: ${redlines.slice(0, 8).join(' | ')}`);
+  }
+
+  return lines.join('\n');
 }
 
 export function saveLivingSpec(workspacePath: string, spec: LivingSpec): LivingSpec {

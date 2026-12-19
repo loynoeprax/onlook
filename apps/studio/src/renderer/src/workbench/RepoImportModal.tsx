@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { DesignWritePolicy, RepoInspectResultOk, WorkspaceCreated } from '@studio/events';
 import { Dialog } from '../overlay/Dialog.js';
 import { studio } from '../bridge.js';
@@ -16,9 +16,17 @@ export function RepoImportModal({
   onImported?: (workspace: WorkspaceCreated) => void;
 }): React.JSX.Element {
   const isOpen = useWorkbenchStore((s) => s.importModalOpen);
+  const initialTab = useWorkbenchStore((s) => s.importModalInitialTab);
   const closeImportModal = useWorkbenchStore((s) => s.closeImportModal);
 
-  const [tab, setTab] = useState<ImportSourceTab>('local');
+  const [tab, setTab] = useState<ImportSourceTab>(initialTab);
+
+  useEffect(() => {
+    if (isOpen) {
+      setTab(initialTab);
+      setInspectError(null);
+    }
+  }, [isOpen, initialTab]);
   const [pathOrUrl, setPathOrUrl] = useState('');
   const [cloneDir, setCloneDir] = useState('~/Projects');
   const [inspecting, setInspecting] = useState(false);
@@ -236,8 +244,9 @@ export function RepoImportModal({
             <>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 160px', gap: 12 }}>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                  <label style={{ fontWeight: 600 }}>Repository Name</label>
+                  <label htmlFor="wb-imp-repo-name" style={{ fontWeight: 600 }}>Repository Name</label>
                   <input
+                    id="wb-imp-repo-name"
                     className="wb-input wb-mono"
                     value={newRepoName}
                     onChange={(e) => setNewRepoName(e.target.value)}
@@ -245,8 +254,9 @@ export function RepoImportModal({
                   />
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                  <label style={{ fontWeight: 600 }}>Visibility</label>
+                  <label htmlFor="wb-imp-repo-vis" style={{ fontWeight: 600 }}>Visibility</label>
                   <select
+                    id="wb-imp-repo-vis"
                     className="wb-select"
                     value={newRepoVisibility}
                     onChange={(e) => setNewRepoVisibility(e.target.value as 'public' | 'private')}
@@ -258,8 +268,9 @@ export function RepoImportModal({
               </div>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                <label style={{ fontWeight: 600 }}>Description (optional)</label>
+                <label htmlFor="wb-imp-repo-desc" style={{ fontWeight: 600 }}>Description (optional)</label>
                 <input
+                  id="wb-imp-repo-desc"
                   className="wb-input"
                   value={newRepoDescription}
                   onChange={(e) => setNewRepoDescription(e.target.value)}
@@ -269,16 +280,18 @@ export function RepoImportModal({
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                  <label style={{ fontWeight: 600 }}>Local Parent Directory</label>
+                  <label htmlFor="wb-imp-parent-dir" style={{ fontWeight: 600 }}>Local Parent Directory</label>
                   <input
+                    id="wb-imp-parent-dir"
                     className="wb-input wb-mono"
                     value={cloneDir}
                     onChange={(e) => setCloneDir(e.target.value)}
                   />
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                  <label style={{ fontWeight: 600 }}>Starter Template</label>
+                  <label htmlFor="wb-imp-scaffold" style={{ fontWeight: 600 }}>Starter Template</label>
                   <select
+                    id="wb-imp-scaffold"
                     className="wb-select"
                     value={newRepoScaffold}
                     onChange={(e) => setNewRepoScaffold(e.target.value as 'web-starter' | 'empty')}
@@ -298,11 +311,12 @@ export function RepoImportModal({
           ) : (
             <>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                <label style={{ fontWeight: 600 }}>
+                <label htmlFor="wb-imp-path-url" style={{ fontWeight: 600 }}>
                   {tab === 'local' ? 'Local Repository Path' : 'Git / GitHub Repository URL'}
                 </label>
                 <div style={{ display: 'flex', gap: 8 }}>
                   <input
+                    id="wb-imp-path-url"
                     className="wb-input wb-mono"
                     value={pathOrUrl}
                     onChange={(e) => setPathOrUrl(e.target.value)}
@@ -331,8 +345,9 @@ export function RepoImportModal({
 
               {tab === 'git-url' && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  <label style={{ fontWeight: 600 }}>Clone Target Directory</label>
+                  <label htmlFor="wb-imp-clone-dir" style={{ fontWeight: 600 }}>Clone Target Directory</label>
                   <input
+                    id="wb-imp-clone-dir"
                     className="wb-input wb-mono"
                     value={cloneDir}
                     onChange={(e) => setCloneDir(e.target.value)}
@@ -342,8 +357,8 @@ export function RepoImportModal({
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                  <label style={{ fontWeight: 600 }}>Bound Branch</label>
-                  <select className="wb-select wb-mono" value={branch} onChange={(e) => setBranch(e.target.value)}>
+                  <label htmlFor="wb-imp-branch" style={{ fontWeight: 600 }}>Bound Branch</label>
+                  <select id="wb-imp-branch" className="wb-select wb-mono" value={branch} onChange={(e) => setBranch(e.target.value)}>
                     {branchOptions.map((item) => (
                       <option key={item} value={item}>
                         {item}
@@ -352,8 +367,9 @@ export function RepoImportModal({
                   </select>
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                  <label style={{ fontWeight: 600 }}>Workspace Mode</label>
+                  <label htmlFor="wb-imp-mode" style={{ fontWeight: 600 }}>Workspace Mode</label>
                   <select
+                    id="wb-imp-mode"
                     className="wb-select"
                     value={mode}
                     onChange={(e) => setMode(e.target.value as 'in-place' | 'worktree')}
@@ -366,8 +382,9 @@ export function RepoImportModal({
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                  <label style={{ fontWeight: 600 }}>Code Protection Policy</label>
+                  <label htmlFor="wb-imp-policy" style={{ fontWeight: 600 }}>Code Protection Policy</label>
                   <select
+                    id="wb-imp-policy"
                     className="wb-select"
                     value={policy}
                     onChange={(e) => setPolicy(e.target.value as DesignWritePolicy)}
@@ -378,8 +395,9 @@ export function RepoImportModal({
                   </select>
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                  <label style={{ fontWeight: 600 }}>Project Display Name</label>
+                  <label htmlFor="wb-imp-display-name" style={{ fontWeight: 600 }}>Project Display Name</label>
                   <input
+                    id="wb-imp-display-name"
                     className="wb-input"
                     value={displayName}
                     onChange={(e) => setDisplayName(e.target.value)}
@@ -390,8 +408,9 @@ export function RepoImportModal({
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                  <label style={{ fontWeight: 600 }}>Dev Server Command</label>
+                  <label htmlFor="wb-imp-dev-cmd" style={{ fontWeight: 600 }}>Dev Server Command</label>
                   <input
+                    id="wb-imp-dev-cmd"
                     className="wb-input wb-mono"
                     value={devCommand}
                     onChange={(e) => setDevCommand(e.target.value)}
@@ -399,8 +418,9 @@ export function RepoImportModal({
                   />
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                  <label style={{ fontWeight: 600 }}>Verification Command (Test Stage)</label>
+                  <label htmlFor="wb-imp-verify-cmd" style={{ fontWeight: 600 }}>Verification Command (Test Stage)</label>
                   <input
+                    id="wb-imp-verify-cmd"
                     className="wb-input wb-mono"
                     value={verifyCommand}
                     onChange={(e) => setVerifyCommand(e.target.value)}
@@ -410,8 +430,9 @@ export function RepoImportModal({
               </div>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                <label style={{ fontWeight: 600 }}>Design System Spec (auto-injected into AI chat)</label>
+                <label htmlFor="wb-imp-design-spec" style={{ fontWeight: 600 }}>Design System Spec (auto-injected into AI chat)</label>
                 <input
+                  id="wb-imp-design-spec"
                   className="wb-input wb-mono"
                   value={designSpecPath}
                   onChange={(e) => setDesignSpecPath(e.target.value)}

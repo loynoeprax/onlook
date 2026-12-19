@@ -2,6 +2,7 @@ import type { StudioEvent } from '@studio/events';
 import { canonicalProjectPath } from '../lib/canonical-path.js';
 import { log } from '../log/index.js';
 import { stateRoot } from '../state/root.js';
+import { activeTaskScopeFor } from '../workbench/store.js';
 import type { SessionHarness } from './backend.js';
 import { TranscriptClient } from './transcript-client.js';
 import type { ImageSweep } from '../images/gc-worker.js';
@@ -20,21 +21,27 @@ function persistence(): TranscriptClient {
   return client;
 }
 
-/** The tests' reader, and the last synchronous one: a session restores through `restoredTranscript` (ONL-3441). */
-export function readTranscript(cwd: string, harness: SessionHarness): StudioEvent[] {
-  return persistence().read(canonicalProjectPath(cwd), harness);
+function scopedTranscriptPath(cwd: string, taskScope?: string): string {
+  const base = canonicalProjectPath(cwd);
+  const resolved = taskScope !== undefined ? taskScope : activeTaskScopeFor(cwd);
+  return resolved && resolved !== 'task-default' ? `${base}#task:${resolved}` : base;
 }
 
-export function restoredTranscript(cwd: string, harness: SessionHarness): Promise<StudioEvent[]> {
-  return persistence().readRestore(canonicalProjectPath(cwd), harness);
+/** The tests' reader, and the last synchronous one: a session restores through `restoredTranscript` (ONL-3441). */
+export function readTranscript(cwd: string, harness: SessionHarness, taskScope?: string): StudioEvent[] {
+  return persistence().read(scopedTranscriptPath(cwd, taskScope), harness);
+}
+
+export function restoredTranscript(cwd: string, harness: SessionHarness, taskScope?: string): Promise<StudioEvent[]> {
+  return persistence().readRestore(scopedTranscriptPath(cwd, taskScope), harness);
 }
 
 export function answeredTranscripts(cwd: string): Promise<SessionHarness[]> {
   return persistence().answered(canonicalProjectPath(cwd));
 }
 
-export function writeTranscript(cwd: string, harness: SessionHarness, events: readonly StudioEvent[], stored = 0): void {
-  const path = canonicalProjectPath(cwd);
+export function writeTranscript(cwd: string, harness: SessionHarness, events: readonly StudioEvent[], stored = 0, taskScope?: string): void {
+  const path = scopedTranscriptPath(cwd, taskScope);
   const generation = projectGenerations.get(path) ?? 0;
   const owner = writers.get(events);
   if (owner !== undefined && (owner.cwd !== path || owner.generation !== generation)) return;
@@ -42,8 +49,8 @@ export function writeTranscript(cwd: string, harness: SessionHarness, events: re
   persistence().write(path, harness, events, stored);
 }
 
-export function clearTranscript(cwd: string, harness: SessionHarness, continuingSource?: readonly StudioEvent[]): void {
-  persistence().clear(canonicalProjectPath(cwd), harness, continuingSource);
+export function clearTranscript(cwd: string, harness: SessionHarness, continuingSource?: readonly StudioEvent[], taskScope?: string): void {
+  persistence().clear(scopedTranscriptPath(cwd, taskScope), harness, continuingSource);
 }
 
 export function forgetProjectTranscripts(cwd: string): void {
@@ -75,8 +82,8 @@ export function collectImages(request: ImageSweep): Promise<void> {
   return persistence().collectImages(request);
 }
 
-export function releaseTranscript(cwd: string, harness: SessionHarness, source: readonly StudioEvent[]): Promise<void> {
-  return client?.release(canonicalProjectPath(cwd), harness, source) ?? Promise.resolve();
+export function releaseTranscript(cwd: string, harness: SessionHarness, source: readonly StudioEvent[], taskScope?: string): Promise<void> {
+  return client?.release(scopedTranscriptPath(cwd, taskScope), harness, source) ?? Promise.resolve();
 }
 
 export function shutdownTranscripts(): Promise<void> {

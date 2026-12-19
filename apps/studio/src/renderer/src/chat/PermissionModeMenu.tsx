@@ -6,6 +6,7 @@ import { t } from '@studio/i18n';
 import { MENU_PANEL } from '../menu/surface.js';
 import { usePopoverMenu } from '../menu/usePopoverMenu.js';
 import type { ComposerPermissionRow } from './composerControls.js';
+import '../workbench/workbench.css';
 
 export function PermissionModeMenu({
   label,

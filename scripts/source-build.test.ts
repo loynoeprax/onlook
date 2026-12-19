@@ -45,8 +45,8 @@ function macPreflight(values: Record<string, unknown> = {}): string[] {
 }
 
 test('default source packaging has no official identity, protocol or update feed', () => {
-  expect(source.appId).toBe('com.onlook.studio.source');
-  expect(source.productName).toBe('Onlook Source');
+  expect(source.appId).toBe('com.seaotter.studio');
+  expect(source.productName).toBe('SeaOtter');
   expect(source.protocols).toEqual([]);
   expect(source.publish).toBeNull();
   expect(source.generateUpdatesFilesForAllChannels).toBe(false);

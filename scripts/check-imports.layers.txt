@@ -16,7 +16,6 @@ apps/studio/src/renderer/src/canvas/Canvas.tsx → apps/studio/src/renderer/src/
 apps/studio/src/renderer/src/canvas/Canvas.tsx → apps/studio/src/renderer/src/project-setup/store.ts
 apps/studio/src/renderer/src/canvas/Canvas.tsx → apps/studio/src/renderer/src/server/store.ts
 apps/studio/src/renderer/src/canvas/Canvas.tsx → apps/studio/src/renderer/src/sidebar/footSeat.ts
-apps/studio/src/renderer/src/canvas/CanvasCorner.tsx → apps/studio/src/renderer/src/sidebar/footSeat.ts
 apps/studio/src/renderer/src/canvas/CanvasCorner.tsx → apps/studio/src/renderer/src/tips/TipsButton.tsx
 apps/studio/src/renderer/src/canvas/ConnectFlow.tsx → apps/studio/src/renderer/src/onboarding/ImportSourceChooser.tsx
 apps/studio/src/renderer/src/canvas/InlineChipRow.tsx → apps/studio/src/renderer/src/chat/AttachmentChips.tsx

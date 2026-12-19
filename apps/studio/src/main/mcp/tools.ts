@@ -56,6 +56,8 @@ import { createBlankInNewTab } from '../workspace/create-blank.js';
 import { importFolderWithoutGit, importWorktreeAt } from '../workspace/import.js';
 import { renameProjectByUser } from '../workspace/rename.js';
 import { createGithubRepository } from '../workbench/git-ops.js';
+import { getLivingSpec, livingSpecSchema, saveLivingSpec } from '../workbench/spec-store.js';
+import { getWorkbenchProfile } from '../workbench/store.js';
 import { inPlaceProjectsState, knownProject, listWorkspaces, projectRoots, servesPlainFolder, workspaceRoot } from '../workspace/store.js';
 import { blankProjects, refusal, text, type Answer, type BlankProjectDeps, type Opened, type ToolResult, type WhyNot } from './blank-projects.js';
 import { deleteFile, editFile, FILE_LIMIT_BYTES, FIRST_PAGE_ENTRY, FIRST_PAGE_FILE_LIMIT, listFiles, projectFileOnDisk, readFile, writeFile, type FileReach, type FileReply } from './files.js';
@@ -1008,14 +1010,17 @@ function registerGithubRepoTool(server: McpServer, via: Via, hooks: ToolHooks): 
       annotations: outsideAnnotations('create_github_repo', { title: 'Create GitHub repository' }),
     },
     counted('create_github_repo', hooks, async (args) => {
-      const result = await createGithubRepository({
-        name: args['name'] as string,
-        ...(args['visibility'] === 'private' || args['visibility'] === 'public' ? { visibility: args['visibility'] } : {}),
-        ...(typeof args['description'] === 'string' ? { description: args['description'] } : {}),
-        ...(typeof args['parent_dir'] === 'string' ? { parentDir: args['parent_dir'] } : {}),
-        ...(args['scaffold'] === 'empty' || args['scaffold'] === 'web-starter' ? { scaffold: args['scaffold'] } : {}),
-        ...(typeof args['open_in_studio'] === 'boolean' ? { openInStudio: args['open_in_studio'] } : {}),
-      });
+      const result = await createGithubRepository(
+        {
+          name: args['name'] as string,
+          ...(args['visibility'] === 'private' || args['visibility'] === 'public' ? { visibility: args['visibility'] } : {}),
+          ...(typeof args['description'] === 'string' ? { description: args['description'] } : {}),
+          ...(typeof args['parent_dir'] === 'string' ? { parentDir: args['parent_dir'] } : {}),
+          ...(args['scaffold'] === 'empty' || args['scaffold'] === 'web-starter' ? { scaffold: args['scaffold'] } : {}),
+          ...(typeof args['open_in_studio'] === 'boolean' ? { openInStudio: args['open_in_studio'] } : {}),
+        },
+        { revealWorkspace: (cwd) => { tabHost()?.revealWorkspace(cwd); } },
+      );
       if (!result.ok) {
         return refusal(result.error, 'git_failed');
       }
@@ -1031,6 +1036,56 @@ function registerGithubRepoTool(server: McpServer, via: Via, hooks: ToolHooks): 
           2,
         ),
       );
+    }) as never,
+  );
+
+  server.registerTool(
+    'get_living_spec',
+    {
+      description: 'Read the validated Living Spec (Requirements brief, copy matrix, architecture diagrams, data model, and Blueprint technical decisions) for a project task from `.onlook/specs/<taskId>/spec.json`.',
+      inputSchema: {
+        project: z.string().min(1).describe('Absolute workspace path of the open project.'),
+        task_id: z.string().optional().describe('Optional task ID; defaults to the active task of the project.'),
+      },
+      annotations: outsideAnnotations('get_living_spec', { title: 'Read Living Spec' }),
+    },
+    counted('get_living_spec', hooks, async (args) => {
+      const workspacePath = resolveProject(args['project'] as string);
+      if (workspacePath === undefined) return noProject(args['project'] as string);
+      const profile = getWorkbenchProfile(workspacePath);
+      const taskId = typeof args['task_id'] === 'string' && args['task_id'].trim()
+        ? args['task_id'].trim()
+        : (profile.activeTaskId ?? 'task-default');
+      const task = (profile.tasks ?? []).find((item) => item.id === taskId);
+      const spec = getLivingSpec({
+        workspacePath,
+        taskId,
+        ...(task?.title ? { taskTitle: task.title } : {}),
+        createIfMissing: true,
+      });
+      return text(JSON.stringify(spec, null, 2));
+    }) as never,
+  );
+
+  server.registerTool(
+    'save_living_spec',
+    {
+      description: 'Validate and save an updated Living Spec JSON for a project task, automatically regenerating all Markdown slices (`brief.md`, `copy.md`, `arch.md`, `data.md`, `decisions.md`) and notifying the live Workbench UI.',
+      inputSchema: {
+        project: z.string().min(1).describe('Absolute workspace path of the open project.'),
+        spec: livingSpecSchema.describe('Complete LivingSpec object conforming to schemaVersion 1.'),
+      },
+      annotations: outsideAnnotations('save_living_spec', { title: 'Save Living Spec' }),
+    },
+    counted('save_living_spec', hooks, async (args) => {
+      const workspacePath = resolveProject(args['project'] as string);
+      if (workspacePath === undefined) return noProject(args['project'] as string);
+      const parsed = livingSpecSchema.safeParse(args['spec']);
+      if (!parsed.success) {
+        return refusal(`Invalid LivingSpec payload: ${parsed.error.message}`, 'invalid_input');
+      }
+      const saved = saveLivingSpec(workspacePath, parsed.data as never);
+      return text(JSON.stringify({ ok: true, taskId: saved.taskId, version: saved.version, updatedAt: saved.updatedAt }, null, 2));
     }) as never,
   );
 }

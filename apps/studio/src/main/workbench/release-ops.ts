@@ -11,7 +11,7 @@ import type {
   ReleaseTagResult,
   ReleaseWorkflowRun,
 } from '@studio/events';
-import { userEnvSync } from '../env/shell-env.js';
+import { runtimeEnvSync } from '../env/shell-env.js';
 import { repoRoot } from '../workspace/git.js';
 
 const execFileAsync = promisify(execFile);
@@ -119,7 +119,11 @@ async function execBin(
   try {
     const { stdout, stderr } = await execFileAsync(bin, args, {
       cwd,
-      env: userEnvSync() ?? process.env,
+      env: {
+        ...runtimeEnvSync(),
+        GIT_TERMINAL_PROMPT: '0',
+        GCM_INTERACTIVE: 'never',
+      },
       timeout: timeoutMs,
       maxBuffer: 8 * 1024 * 1024,
     });
@@ -464,7 +468,11 @@ export function startDeployLogStream(
     label = `gh run watch ${request.runId}`;
     child = spawn('gh', args, {
       cwd: workspacePath,
-      env: userEnvSync() ?? process.env,
+      env: {
+        ...runtimeEnvSync(),
+        GIT_TERMINAL_PROMPT: '0',
+        GCM_INTERACTIVE: 'never',
+      },
       shell: false,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -476,7 +484,11 @@ export function startDeployLogStream(
     label = `gh run rerun ${request.runId}`;
     child = spawn('gh', args, {
       cwd: workspacePath,
-      env: userEnvSync() ?? process.env,
+      env: {
+        ...runtimeEnvSync(),
+        GIT_TERMINAL_PROMPT: '0',
+        GCM_INTERACTIVE: 'never',
+      },
       shell: false,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -488,7 +500,11 @@ export function startDeployLogStream(
     label = cmd;
     child = spawn(cmd, {
       cwd: workspacePath,
-      env: userEnvSync() ?? process.env,
+      env: {
+        ...runtimeEnvSync(),
+        GIT_TERMINAL_PROMPT: '0',
+        GCM_INTERACTIVE: 'never',
+      },
       shell: true,
       detached: process.platform !== 'win32',
       stdio: ['ignore', 'pipe', 'pipe'],

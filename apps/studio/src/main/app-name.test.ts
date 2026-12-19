@@ -16,7 +16,7 @@ describe('the Safe Storage application name', () => {
   it('keeps user data pinned independently of the Safe Storage namespace', () => {
     expect(startup).toContain("join(app.getPath('appData'), identity.dataFolder)");
     expect(buildIdentity(true).dataFolder).toBe('Onlook Studio');
-    expect(buildIdentity(false).dataFolder).toBe('Onlook Studio Source');
+    expect(buildIdentity(false).dataFolder).toBe('SeaOtter Studio');
     expect(startup).toContain("app.setPath('userData', pinnedUserData)");
   });
 
@@ -43,7 +43,7 @@ describe('the Safe Storage application name', () => {
   it('keeps the About panel named Onlook rather than the encryption namespace', () => {
     expect(startup).toContain("applicationName: t('app.name')");
     expect(buildIdentity(true).productName).toBe('Onlook');
-    expect(buildIdentity(false).productName).toBe('Onlook Source');
+    expect(buildIdentity(false).productName).toBe('SeaOtter');
     expect(startup).not.toContain('app.getName()');
   });
 

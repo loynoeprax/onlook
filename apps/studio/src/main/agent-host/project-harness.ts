@@ -1,6 +1,7 @@
 import { isInPlaceWorkspace, type HarnessId } from '@studio/events';
 import { canonicalPath } from '../lib/canonical-path.js';
 import { pinnedHarness } from '../onboarding/state.js';
+import { hasWorkbenchProfile } from '../workbench/store.js';
 import { knownProject, setProjectHarness } from '../workspace/store.js';
 import { selectedHarness } from './appserver/index.js';
 import { readArchivedChats } from './chat-history.js';
@@ -53,6 +54,7 @@ export function projectHarness(cwd: string): HarnessId {
 
 /** Codex runs every command unasked, so in the person's own folder only Claude, whose destructive commands Onlook stops, runs (ONL-3462). */
 export function onlyClaudeRuns(cwd: string): boolean {
+  if (hasWorkbenchProfile(cwd)) return false;
   const record = knownProject(cwd);
   return record !== undefined && isInPlaceWorkspace(record);
 }

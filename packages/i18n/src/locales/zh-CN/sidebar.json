@@ -14,8 +14,6 @@
   "sidebar.section.hide": "隐藏对象",
   "sidebar.empty.title": "设计会显示在这里",
   "sidebar.projectTitle.untitled": "未命名项目",
-  "sidebar.projectTitle.blankDetail": "从零开始创建。编辑内容保存在此分支上。",
-  "sidebar.projectTitle.copyDetail": "{codebase} 的副本，原文件夹保持不变。编辑内容保存在此分支上，基于 {base}。",
   "sidebar.pages": "页面",
   "sidebar.pages.add": "新建页面",
   "sidebar.pages.newName": "页面 {n}",

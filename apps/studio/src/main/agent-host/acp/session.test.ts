@@ -58,25 +58,25 @@ describe('Antigravity ACP helpers', () => {
   });
 
   it('discovers Antigravity CLI off-PATH on Windows and macOS', () => {
-    const winEnv = { LOCALAPPDATA: 'C:\\Users\\dev\\AppData\\Local', APPDATA: 'C:\\Users\\dev\\AppData\\Roaming' };
-    const winCandidates = agyCandidates('win32', 'C:\\Users\\dev', winEnv);
-    expect(winCandidates).toContain('C:\\Users\\dev\\AppData\\Local\\agy\\bin\\agy.exe');
-    expect(winCandidates).toContain('C:\\Users\\dev\\AppData\\Roaming\\npm\\agy.cmd');
+    const winEnv = { LOCALAPPDATA: 'C:\\test-home\\AppData\\Local', APPDATA: 'C:\\test-home\\AppData\\Roaming' };
+    const winCandidates = agyCandidates('win32', 'C:\\test-home', winEnv);
+    expect(winCandidates).toContain('C:\\test-home\\AppData\\Local\\agy\\bin\\agy.exe');
+    expect(winCandidates).toContain('C:\\test-home\\AppData\\Roaming\\npm\\agy.cmd');
     expect(resolveAgyBin({
       platform: 'win32',
-      home: 'C:\\Users\\dev',
+      home: 'C:\\test-home',
       env: winEnv,
       override: undefined,
       findOnPath: () => undefined,
-      exists: (path) => path === 'C:\\Users\\dev\\AppData\\Roaming\\npm\\agy.cmd',
-    })).toBe('C:\\Users\\dev\\AppData\\Roaming\\npm\\agy.cmd');
+      exists: (path) => path === 'C:\\test-home\\AppData\\Roaming\\npm\\agy.cmd',
+    })).toBe('C:\\test-home\\AppData\\Roaming\\npm\\agy.cmd');
 
-    const macCandidates = agyCandidates('darwin', '/Users/dev', {});
+    const macCandidates = agyCandidates('darwin', '/test-home', {});
     expect(macCandidates).toContain('/opt/homebrew/bin/agy');
     expect(macCandidates).toContain('/Applications/Antigravity.app/Contents/Resources/app/bin/agy');
     expect(resolveAgyBin({
       platform: 'darwin',
-      home: '/Users/dev',
+      home: '/test-home',
       env: {},
       override: undefined,
       findOnPath: () => undefined,
