@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { auditWorkflow, auditWorkflowDirectory, workflowFiles } from './workflow-security';
@@ -22,8 +22,19 @@ jobs:
 
 test('public workflow policy covers every repository workflow', () => {
   const directory = join(import.meta.dirname, '../.github/workflows');
-  expect(workflowFiles(directory)).toEqual(['ci.yml', 'source-build.yml']);
+  expect(workflowFiles(directory)).toEqual(['ci.yml', 'mac-build.yml', 'source-build.yml']);
   expect(auditWorkflowDirectory(directory)).toEqual([]);
+});
+
+test('workflow policy allows contents: write only on workflow_dispatch-only release jobs and rejects it on pull_request workflows', () => {
+  const macWorkflow = readFileSync(join(import.meta.dirname, '../.github/workflows/mac-build.yml'), 'utf8');
+  expect(auditWorkflow(macWorkflow)).toEqual([]);
+
+  const prTriggeredMacWorkflow = macWorkflow.replace('on:\n  workflow_dispatch:', 'on:\n  pull_request:\n  workflow_dispatch:');
+  expect(auditWorkflow(prTriggeredMacWorkflow)).toContain('publish-release: Job permissions must be contents: read only');
+
+  const writeOnBuildJob = macWorkflow.replace('    permissions:\n      contents: read', '    permissions:\n      contents: write');
+  expect(auditWorkflow(writeOnBuildJob)).toContain('build-macos: Job permissions must be contents: read only');
 });
 
 test('workflow policy accepts credential-free fork CI', () => {

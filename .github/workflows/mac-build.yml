@@ -15,15 +15,14 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  mac-dmg:
+  build-macos:
     name: Package macOS (arm64 + x64)
     runs-on: macos-15
     timeout-minutes: 45
     permissions:
-      contents: write
+      contents: read
     env:
       STUDIO_CLOUD_BUILD: '0'
-      STUDIO_TELEMETRY: '0'
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -55,14 +54,30 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
+  publish-release:
+    name: Publish macOS prerelease
+    needs: build-macos
+    if: ${{ inputs.publish_release != false }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download macOS artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: seaotter-macos-dmg
+          path: release
+
       - name: Publish mac-latest prerelease
-        if: ${{ inputs.publish_release != false }}
         env:
           GH_TOKEN: ${{ github.token }}
+          GITHUB_SHA: ${{ github.sha }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          SHORT_SHA="$(git rev-parse --short HEAD)"
-          NOTES="Ad-hoc signed SeaOtter macOS preview build from \`main\` (\`${SHORT_SHA}\`).
+          SHORT_SHA="${GITHUB_SHA:0:7}"
+          NOTES="Ad-hoc signed SeaOtter macOS preview build from \`${GITHUB_REF_NAME}\` (\`${SHORT_SHA}\`).
 
           - **Apple Silicon (M1–M4)**: \`SeaOtter-*-arm64.dmg\`
           - **Intel Mac**: \`SeaOtter-*-x64.dmg\`
@@ -74,7 +89,7 @@ jobs:
 
           if gh release view mac-latest -R "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
             gh release edit mac-latest -R "${GITHUB_REPOSITORY}" \
-              --target main \
+              --target "${GITHUB_SHA}" \
               --prerelease \
               --title "SeaOtter macOS (${SHORT_SHA})" \
               --notes "${NOTES}"
@@ -83,7 +98,7 @@ jobs:
           else
             gh release create mac-latest -R "${GITHUB_REPOSITORY}" \
               release/*.dmg release/*-mac.zip \
-              --target main \
+              --target "${GITHUB_SHA}" \
               --prerelease \
               --title "SeaOtter macOS (${SHORT_SHA})" \
               --notes "${NOTES}"

@@ -19,9 +19,11 @@ describe('what answers a connection (ONL-2187)', () => {
     expect(connectionSurface(signedOut, true, connectionVerdict(signedOut))).toBe('card');
   });
 
-  test('codex signed out keeps the banner — the card drives Claude’s sign-in only', () => {
+  test('codex and antigravity signed out keep the banner — the card drives Claude’s sign-in only', () => {
     expect(isSignInShaped({ status: 'unauthenticated', harness: 'codex' })).toBe(false);
+    expect(isSignInShaped({ status: 'unauthenticated', harness: 'antigravity' })).toBe(false);
     expect(connectionSurface({ status: 'unauthenticated', harness: 'codex' }, true, undefined)).toBe('banner');
+    expect(connectionSurface({ status: 'unauthenticated', harness: 'antigravity' }, true, undefined)).toBe('banner');
   });
 
   test('a held start takes the card for any agent, and gives way once the agent connects (ONL-3732)', () => {

@@ -5,7 +5,7 @@ import { checkHealth, resolveCodex } from '../agent-host/appserver/resolve.js';
 import { devSwitches } from '../env/dev-switches.js';
 import { pathExecutable } from '../env/executable.js';
 import { hostPlatform, isMac, isWindows } from '../env/platform.js';
-import { mergeEnv, userEnvSync, type Env } from '../env/shell-env.js';
+import { mergeEnv, runtimeEnvSync, type Env } from '../env/shell-env.js';
 import { npmShim } from '../env/windows.js';
 import { codexInstallRoot } from './paths.js';
 
@@ -178,10 +178,10 @@ export function resolveHealthyCodexDir(
 }
 
 /** Locate a healthy system-installed Codex binary when no cache override is active. */
-export function systemCodexRoot(env?: Env): string | undefined {
-  if (devSwitches.codexCacheRoot !== undefined) return undefined;
+function systemCodexRoot(env?: Env): string | undefined {
+  if (devSwitches.codexCacheRoot !== undefined || devSwitches.stateRoot !== undefined) return undefined;
   const platform = hostPlatform();
-  const resolvedEnv = mergeEnv(env ?? userEnvSync() ?? process.env);
+  const resolvedEnv = mergeEnv(env ?? runtimeEnvSync());
   const candidates: string[] = [];
   const onPath = pathExecutable('codex', resolvedEnv, platform);
   if (onPath !== undefined) candidates.push(onPath);

@@ -115,7 +115,7 @@ export function localAcpMcpServers(connectionFile: string = join(stateRoot(), 'm
   }
 }
 
-export interface AcpConfigOption {
+interface AcpConfigOption {
   id?: string;
   name?: string;
   category?: string;
@@ -256,9 +256,16 @@ export class AcpSession implements AgentBackend {
       onTurnStarted: options.onTurnStarted,
       onTurnStalled: options.onTurnStalled,
     });
-    if (options.restoredEvents !== undefined && options.restoredEvents.length > 0) {
-      this.log.restore(options.restoredEvents);
+  }
+
+  restoreTranscript(): void {
+    if (this.opts.restoredEvents !== undefined && this.opts.restoredEvents.length > 0) {
+      this.log.restore(this.opts.restoredEvents);
     }
+  }
+
+  get storedRows(): number {
+    return this.log.storedRows;
   }
 
   get events(): readonly StudioEvent[] {
@@ -414,6 +421,7 @@ export class AcpSession implements AgentBackend {
       this.opts.onConnection({ status: 'ok', harness: 'antigravity' });
       this.publishState();
     } catch (error) {
+      if (this.closed) return;
       const message = error instanceof Error ? error.message : String(error);
       const combined = [message, ...stderrLines].join('\n');
       logger.warn('agy acp did not connect', { error: message });
@@ -642,10 +650,12 @@ export class AcpSession implements AgentBackend {
     void this.peer
       ?.request('session/prompt', { sessionId: this.sessionId, prompt: this.promptBlocks(text, attachments, context) }, 0)
       .then((result) => {
+        if (this.closed) return;
         const response = result as { stopReason?: string; usage?: unknown } | null;
         this.finishTurn(response?.stopReason ?? 'end_turn', response?.usage);
       })
       .catch((error: unknown) => {
+        if (this.closed) return;
         const message = error instanceof Error ? error.message : String(error);
         this.log.push({ type: 'session.error', message, code: 'unknown' });
         this.finishTurn('refusal');
@@ -857,8 +867,8 @@ export class AcpSession implements AgentBackend {
       if (tally !== undefined) this.opts.onTurnEnded?.({ ...tally, stopReason: 'interrupted' });
     }
     this.streaming = false;
-    this.peer?.close();
     this.publishState();
     this.opts.onEnded?.({ reason: 'interrupted', durationMs: 0, turnCount: this.log.turnCount });
+    await this.peer?.close();
   }
 }

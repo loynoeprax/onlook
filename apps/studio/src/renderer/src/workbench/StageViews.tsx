@@ -15,8 +15,18 @@ import {
   GlyphUndo,
 } from '../icons/glyphs.js';
 import { OnlookMark } from '../icons/OnlookMark.js';
+import { studio } from '../bridge.js';
 import { CodePanelSurface } from '../code/CodePanelSurface.js';
 import { useCodeStore } from '../code/store.js';
+import { projectRunUrls, reportProjectRunIntent } from '../project-setup/runControl.js';
+import {
+  askProjectSetup,
+  selectProjectSetupSnapshot,
+  useProjectSetupStore,
+} from '../project-setup/store.js';
+import { useCanvasStore } from '../canvas/store.js';
+import { useServerStore } from '../server/store.js';
+import { useWorkspaceStore } from '../workspace/store.js';
 import { LivingSpecStudio } from './LivingSpecStudio.js';
 import { BuildProductionCockpit } from './BuildProductionCockpit.js';
 import { BuildBlueprintStudio } from './BuildBlueprintStudio.js';
@@ -24,11 +34,41 @@ import { TestWorkbenchStudio } from './TestWorkbenchStudio.js';
 import { ReleaseWorkbenchStudio } from './ReleaseWorkbenchStudio.js';
 import { RailActivityGlyph, RailBlueprintGlyph } from './RailGlyphs.js';
 import { useProductionStore } from './productionStore.js';
-import { askProjectSetup } from '../project-setup/store.js';
-import { useCanvasStore } from '../canvas/store.js';
-import { useServerStore } from '../server/store.js';
 import { useWorkbenchStore } from './store.js';
 import './workbench.css';
+
+function isWebviewAttached(el: WebviewTag): boolean {
+  try {
+    el.getWebContentsId();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isExternalHttpsUrl(candidate: string): boolean {
+  if (!candidate) return false;
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    return host !== 'localhost' && host !== '127.0.0.1' && host !== '::1' && host !== '[::1]';
+  } catch {
+    return false;
+  }
+}
+
+function resolveEffectivePreviewUrl(basePreviewUrl: string, appliedRoute: string): string {
+  if (!basePreviewUrl) return '';
+  try {
+    const parsed = new URL(basePreviewUrl);
+    const cleanRoute = appliedRoute.trim() || '/';
+    if (/^https?:\/\//i.test(cleanRoute)) return cleanRoute;
+    return `${parsed.origin}${cleanRoute.startsWith('/') ? cleanRoute : `/${cleanRoute}`}`;
+  } catch {
+    return basePreviewUrl;
+  }
+}
 
 function DiffGuardBanner(): React.JSX.Element | null {
   const diffReport = useWorkbenchStore((s) => s.diffReport);
@@ -95,13 +135,16 @@ function DiffGuardBanner(): React.JSX.Element | null {
 }
 
 function DevelopStageView(): React.JSX.Element {
+  const profile = useWorkbenchStore((s) => s.profile);
   const diffReport = useWorkbenchStore((s) => s.diffReport);
   const checkpoints = useWorkbenchStore((s) => s.checkpoints);
   const refreshDiff = useWorkbenchStore((s) => s.refreshDiff);
   const createCheckpoint = useWorkbenchStore((s) => s.createCheckpoint);
   const revertCheckpoint = useWorkbenchStore((s) => s.revertCheckpoint);
   const setStage = useWorkbenchStore((s) => s.setStage);
-  const isProducing = useProductionStore((s) => s.isStreaming);
+  const prodWorkspacePath = useProductionStore((s) => s.workspacePath);
+  const prodStreaming = useProductionStore((s) => s.isStreaming);
+  const isProducing = Boolean(profile?.workspacePath) && prodWorkspacePath === profile?.workspacePath && prodStreaming;
   const buildView = useWorkbenchStore((s) => s.buildView);
   const setBuildView = useWorkbenchStore((s) => s.setBuildView);
   const latestCp = checkpoints[0];
@@ -258,17 +301,23 @@ function DevelopStageView(): React.JSX.Element {
 function PreviewWebview({
   url,
   reloadNonce,
+  navNonce,
   style,
 }: {
   url: string;
   reloadNonce: number;
+  navNonce: number;
   style: React.CSSProperties;
 }): React.JSX.Element {
   const webviewRef = useRef<WebviewTag | null>(null);
   const readyRef = useRef(false);
   const loadedUrlRef = useRef('');
   const latestUrlRef = useRef(url);
-  latestUrlRef.current = url;
+  const lastNavNonceRef = useRef(navNonce);
+
+  useEffect(() => {
+    latestUrlRef.current = url;
+  }, [url]);
 
   useEffect(() => {
     const el = webviewRef.current;
@@ -285,14 +334,7 @@ function PreviewWebview({
       }
     };
     el.addEventListener('dom-ready', navigateOnceReady);
-    let alreadyReady = false;
-    try {
-      el.getWebContentsId();
-      alreadyReady = true;
-    } catch {
-      // Guest has not emitted dom-ready yet; listener will fire once attached.
-    }
-    if (alreadyReady) {
+    if (isWebviewAttached(el)) {
       navigateOnceReady();
     }
     return () => {
@@ -302,12 +344,14 @@ function PreviewWebview({
 
   useEffect(() => {
     const el = webviewRef.current;
+    const forceNavigate = lastNavNonceRef.current !== navNonce;
+    lastNavNonceRef.current = navNonce;
     if (!el || !readyRef.current || !url) return;
-    if (loadedUrlRef.current !== url) {
+    if (forceNavigate || loadedUrlRef.current !== url) {
       loadedUrlRef.current = url;
       void el.loadURL(url).catch(() => {});
     }
-  }, [url]);
+  }, [url, navNonce]);
 
   return (
     <webview
@@ -323,34 +367,45 @@ function PreviewWebview({
 function PreviewStageView(): React.JSX.Element {
   const doc = useCanvasStore((s) => s.doc);
   const servers = useServerStore((s) => s.entries);
+  const profile = useWorkbenchStore((s) => s.profile);
   const setStage = useWorkbenchStore((s) => s.setStage);
+  const setupSnapshot = useProjectSetupStore(selectProjectSetupSnapshot);
 
   const frameUrls = Object.values(doc?.nodes ?? {})
     .filter((node) => node.kind === 'browser' && typeof node.content.homeUrl === 'string' && node.content.homeUrl.length > 0)
     .map((node) => (node.kind === 'browser' ? node.content.homeUrl : ''));
-  const serverUrls = servers
-    .flatMap((entry) =>
-      entry.ports
-        .filter((p) => p.measured === 'live' && p.port > 0)
-        .map((p) => `http://127.0.0.1:${String(p.port)}`),
-    );
-  const basePreviewUrl = serverUrls[0] ?? frameUrls[0] ?? '';
+  const externalFrameUrl = frameUrls.find(isExternalHttpsUrl);
+  const serverUrls = servers.flatMap((entry) =>
+    entry.ports
+      .filter((p) => p.measured === 'live' && p.port > 0)
+      .map((p) => p.origin || `http://127.0.0.1:${String(p.port)}`),
+  );
+  const basePreviewUrl = serverUrls[0] ?? externalFrameUrl ?? '';
 
   const [routeInput, setRouteInput] = useState('/');
   const [appliedRoute, setAppliedRoute] = useState('/');
   const [reloadNonce, setReloadNonce] = useState(0);
+  const [navNonce, setNavNonce] = useState(0);
 
-  const effectiveUrl = (() => {
-    if (!basePreviewUrl) return '';
-    try {
-      const parsed = new URL(basePreviewUrl);
-      const cleanRoute = appliedRoute.trim() || '/';
-      if (/^https?:\/\//i.test(cleanRoute)) return cleanRoute;
-      return `${parsed.origin}${cleanRoute.startsWith('/') ? cleanRoute : `/${cleanRoute}`}`;
-    } catch {
-      return basePreviewUrl;
+  const effectiveUrl = resolveEffectivePreviewUrl(basePreviewUrl, appliedRoute);
+
+  const handleApplyRoute = (): void => {
+    setAppliedRoute(routeInput);
+    setNavNonce((n) => n + 1);
+  };
+
+  const handleStartDevServer = (): void => {
+    const hasSavedSetup = setupSnapshot?.saved != null;
+    const hasDevCommand = Boolean(profile?.devCommand.trim());
+    const hasStarterEntry = servers.some((entry) => entry.ownership === 'studio-started');
+    if (hasSavedSetup || hasDevCommand) {
+      studio().serverIntent({ press: 'start' });
+    } else if (hasStarterEntry) {
+      reportProjectRunIntent(false, false, servers, projectRunUrls(servers));
+    } else {
+      void askProjectSetup();
     }
-  })();
+  };
 
   return (
     <div className="wb-stage-scroll">
@@ -373,14 +428,14 @@ function PreviewStageView(): React.JSX.Element {
                   placeholder="/route"
                   onChange={(e) => setRouteInput(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter') setAppliedRoute(routeInput);
+                    if (e.key === 'Enter') handleApplyRoute();
                   }}
                 />
                 <button
                   type="button"
                   className="wb-btn-secondary"
                   style={{ height: 30 }}
-                  onClick={() => setAppliedRoute(routeInput)}
+                  onClick={handleApplyRoute}
                 >
                   Go
                 </button>
@@ -430,7 +485,7 @@ function PreviewStageView(): React.JSX.Element {
               <button
                 type="button"
                 className="wb-btn-primary"
-                onClick={() => void askProjectSetup()}
+                onClick={handleStartDevServer}
               >
                 Start Dev Server
               </button>
@@ -466,6 +521,7 @@ function PreviewStageView(): React.JSX.Element {
                 <PreviewWebview
                   url={effectiveUrl}
                   reloadNonce={reloadNonce}
+                  navNonce={navNonce}
                   style={{
                     position: 'absolute',
                     inset: 0,
@@ -497,6 +553,7 @@ function PreviewStageView(): React.JSX.Element {
                 <PreviewWebview
                   url={effectiveUrl}
                   reloadNonce={reloadNonce}
+                  navNonce={navNonce}
                   style={{
                     position: 'absolute',
                     top: 0,
@@ -628,7 +685,7 @@ export function EmptyWorkbenchHero(): React.JSX.Element {
         </div>
 
         <div style={{ fontSize: 11.5, color: 'var(--color-text-secondary)', lineHeight: 1.5 }}>
-          Select your AI engine (<span className="wb-mono">Antigravity</span>, <span className="wb-mono">Codex</span>, or <span className="wb-mono">Claude</span>) from the bottom-right composer icon, or run <span className="wb-mono">/new-repo my-app</span> in Project Chat.
+          Select your AI engine (<span className="wb-mono">Antigravity</span>, <span className="wb-mono">Codex</span>, or <span className="wb-mono">Claude</span>) from the bottom-left composer icon, or run <span className="wb-mono">/new-repo my-app</span> in Project Chat.
         </div>
       </div>
     </div>
@@ -636,15 +693,22 @@ export function EmptyWorkbenchHero(): React.JSX.Element {
 }
 
 export function WorkbenchStageOverlay({ stage }: { stage: WorkbenchStage }): React.JSX.Element | null {
+  const wsPath = useWorkspaceStore((s) => s.workspace?.workspacePath);
+  const profile = useWorkbenchStore((s) => s.profile);
+
   if (stage === 'design') return null;
+
+  const workspacePath = wsPath ?? profile?.workspacePath ?? '';
+  const activeTaskId = profile?.activeTaskId ?? profile?.tasks?.[0]?.id ?? 'task-default';
+  const taskKey = `${workspacePath}:${activeTaskId}`;
 
   return (
     <div className="wb-stage-surface" data-testid={`workbench-stage-${stage}`}>
-      {stage === 'demand' && <LivingSpecStudio />}
-      {stage === 'develop' && <DevelopStageView />}
-      {stage === 'preview' && <PreviewStageView />}
-      {stage === 'test' && <TestStageView />}
-      {stage === 'release' && <ReleaseStageView />}
+      {stage === 'demand' && <LivingSpecStudio key={taskKey} />}
+      {stage === 'develop' && <DevelopStageView key={taskKey} />}
+      {stage === 'preview' && <PreviewStageView key={workspacePath} />}
+      {stage === 'test' && <TestStageView key={taskKey} />}
+      {stage === 'release' && <ReleaseStageView key={workspacePath} />}
     </div>
   );
 }

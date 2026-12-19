@@ -11,8 +11,8 @@ import { studio } from '../bridge.js';
 
 export type WorkbenchSettingsTab = 'ai' | 'project';
 export type WorkbenchLeftTab = 'projects' | 'files' | 'samples';
-export type WorkbenchBuildView = 'blueprint' | 'production' | 'code';
-export type WorkbenchImportTab = 'local' | 'git-url' | 'new-github' | 'blank';
+type WorkbenchBuildView = 'blueprint' | 'production' | 'code';
+type WorkbenchImportTab = 'local' | 'git-url' | 'new-github' | 'blank';
 
 interface WorkbenchStoreState {
   profile: ProjectWorkbenchProfile | null;
@@ -29,6 +29,7 @@ interface WorkbenchStoreState {
   isLoading: boolean;
   lastError: string | null;
 
+  reset: () => void;
   loadForProject: (workspacePath: string) => Promise<void>;
   setStage: (stage: WorkbenchStage) => Promise<void>;
   selectTask: (taskId: string) => Promise<void>;
@@ -54,277 +55,367 @@ interface WorkbenchStoreState {
 
 let loadProjectSeq = 0;
 
-export const useWorkbenchStore = create<WorkbenchStoreState>()((set, get) => ({
-  profile: null,
-  projectsRailOpen: true,
-  leftNavTab: 'projects',
-  buildView: 'blueprint',
-  importModalOpen: false,
-  importModalInitialTab: 'local',
-  settingsModalTab: null,
-  checkpoints: [],
-  diffReport: null,
-  verifyResult: null,
-  isVerifying: false,
-  isLoading: false,
-  lastError: null,
+export const useWorkbenchStore = create<WorkbenchStoreState>()((set, get) => {
+  const isCurrentProject = (seq: number, expectedPath: string): boolean =>
+    seq === loadProjectSeq && get().profile?.workspacePath === expectedPath;
 
-  loadForProject: async (workspacePath) => {
-    const seq = ++loadProjectSeq;
-    set({ isLoading: true, lastError: null });
-    try {
-      const [profile, checkpoints, diffReport] = await Promise.all([
-        studio().workbenchGetProfile({ workspacePath }),
-        studio().workbenchListCheckpoints({ workspacePath }),
-        studio().workbenchAnalyzeDiff({ workspacePath }),
-      ]);
-      if (seq !== loadProjectSeq) return;
-      set({ profile, checkpoints, diffReport, isLoading: false, verifyResult: null });
-    } catch (error) {
-      if (seq !== loadProjectSeq) return;
+  return {
+    profile: null,
+    projectsRailOpen: true,
+    leftNavTab: 'projects',
+    buildView: 'blueprint',
+    importModalOpen: false,
+    importModalInitialTab: 'local',
+    settingsModalTab: null,
+    checkpoints: [],
+    diffReport: null,
+    verifyResult: null,
+    isVerifying: false,
+    isLoading: false,
+    lastError: null,
+
+    reset: () => {
+      ++loadProjectSeq;
       set({
+        profile: null,
+        checkpoints: [],
+        diffReport: null,
+        verifyResult: null,
+        isVerifying: false,
         isLoading: false,
-        lastError: error instanceof Error ? error.message : 'Failed to load workbench profile',
+        lastError: null,
       });
-    }
-  },
+    },
 
-  setStage: async (stage) => {
-    const current = get().profile;
-    if (!current) return;
-    const now = new Date().toISOString();
-    const tasks = (current.tasks ?? []).map((task) =>
-      task.id === current.activeTaskId ? { ...task, stage, updatedAt: now } : task,
-    );
-    const optimistic: ProjectWorkbenchProfile = { ...current, stage, tasks };
-    set(stage === 'preview' ? { profile: optimistic, projectsRailOpen: false } : { profile: optimistic });
-    try {
-      const saved = await studio().workbenchSaveProfile(optimistic);
-      set({ profile: saved });
-      if (stage === 'develop' || stage === 'test' || stage === 'release') {
-        void get().refreshDiff(saved.workspacePath);
-        void get().refreshCheckpoints(saved.workspacePath);
+    loadForProject: async (workspacePath) => {
+      const seq = ++loadProjectSeq;
+      if (get().profile?.workspacePath !== workspacePath) {
+        set({
+          profile: null,
+          checkpoints: [],
+          diffReport: null,
+          verifyResult: null,
+          isVerifying: false,
+          isLoading: true,
+          lastError: null,
+        });
+      } else {
+        set({ isLoading: true, lastError: null });
       }
-    } catch (error) {
-      set({ lastError: error instanceof Error ? error.message : 'Failed to save stage change' });
-    }
-  },
-
-  selectTask: async (taskId) => {
-    const current = get().profile;
-    if (!current) return;
-    const target = (current.tasks ?? []).find((task) => task.id === taskId);
-    if (!target) return;
-    const optimistic: ProjectWorkbenchProfile = {
-      ...current,
-      activeTaskId: target.id,
-      stage: target.stage,
-      requirementSummary: target.requirementSummary,
-      acceptanceCriteria: target.acceptanceCriteria,
-    };
-    set({ profile: optimistic });
-    try {
-      const saved = await studio().workbenchSaveProfile(optimistic);
-      set({ profile: saved });
-    } catch (error) {
-      set({ lastError: error instanceof Error ? error.message : 'Failed to switch task' });
-    }
-  },
-
-  createTask: async (title) => {
-    const current = get().profile;
-    const trimmed = title.trim();
-    if (!current || !trimmed) return;
-    const now = new Date().toISOString();
-    const task: WorkbenchTask = {
-      id: `task-${Date.now().toString(36)}`,
-      title: trimmed,
-      stage: 'demand',
-      requirementSummary: '',
-      acceptanceCriteria: [],
-      updatedAt: now,
-    };
-    const nextTasks = [...(current.tasks ?? []), task];
-    const optimistic: ProjectWorkbenchProfile = {
-      ...current,
-      activeTaskId: task.id,
-      tasks: nextTasks,
-      stage: task.stage,
-      requirementSummary: task.requirementSummary,
-      acceptanceCriteria: task.acceptanceCriteria,
-    };
-    set({ profile: optimistic });
-    try {
-      const saved = await studio().workbenchSaveProfile(optimistic);
-      set({ profile: saved });
-    } catch (error) {
-      set({ lastError: error instanceof Error ? error.message : 'Failed to create task' });
-    }
-  },
-
-  renameTask: async (taskId, title) => {
-    const current = get().profile;
-    const trimmed = title.trim();
-    if (!current || !trimmed) return;
-    const prevTitle = (current.tasks ?? []).find((task) => task.id === taskId)?.title;
-    const now = new Date().toISOString();
-    const nextTasks = (current.tasks ?? []).map((task) =>
-      task.id === taskId ? { ...task, title: trimmed, updatedAt: now } : task,
-    );
-    const optimistic: ProjectWorkbenchProfile = { ...current, tasks: nextTasks };
-    set({ profile: optimistic });
-    try {
-      const saved = await studio().workbenchSaveProfile(optimistic);
-      set({ profile: saved });
-      const spec = await studio().workbenchGetSpec({
-        workspacePath: current.workspacePath,
-        taskId,
-        taskTitle: trimmed,
-      });
-      if (!prevTitle || spec.title === prevTitle || spec.title === 'Main Task') {
-        await studio().workbenchSaveSpec({
-          workspacePath: current.workspacePath,
-          spec: { ...spec, title: trimmed },
+      try {
+        const [profile, checkpoints, diffReport] = await Promise.all([
+          studio().workbenchGetProfile({ workspacePath }),
+          studio().workbenchListCheckpoints({ workspacePath }),
+          studio().workbenchAnalyzeDiff({ workspacePath }),
+        ]);
+        if (seq !== loadProjectSeq) return;
+        set({ profile, checkpoints, diffReport, isLoading: false, verifyResult: null });
+      } catch (error) {
+        if (seq !== loadProjectSeq) return;
+        set({
+          isLoading: false,
+          lastError: error instanceof Error ? error.message : 'Failed to load workbench profile',
         });
       }
-    } catch (error) {
-      set({ lastError: error instanceof Error ? error.message : 'Failed to rename task' });
-    }
-  },
+    },
 
-  deleteTask: async (taskId) => {
-    const current = get().profile;
-    if (!current) return;
-    const remaining = (current.tasks ?? []).filter((task) => task.id !== taskId);
-    if (remaining.length === 0) return;
-    const nextActive = remaining.find((task) => task.id === current.activeTaskId) ?? remaining[0]!;
-    const optimistic: ProjectWorkbenchProfile = {
-      ...current,
-      activeTaskId: nextActive.id,
-      tasks: remaining,
-      stage: nextActive.stage,
-      requirementSummary: nextActive.requirementSummary,
-      acceptanceCriteria: nextActive.acceptanceCriteria,
-    };
-    set({ profile: optimistic });
-    try {
-      const saved = await studio().workbenchSaveProfile(optimistic);
-      set({ profile: saved });
-    } catch (error) {
-      set({ lastError: error instanceof Error ? error.message : 'Failed to remove task' });
-    }
-  },
-
-  saveProfile: async (patch) => {
-    const current = get().profile;
-    if (!current) return;
-    const now = new Date().toISOString();
-    const merged: ProjectWorkbenchProfile = { ...current, ...patch };
-    const tasks = (merged.tasks ?? []).map((task) =>
-      task.id === merged.activeTaskId
-        ? {
-            ...task,
-            stage: patch.stage ?? task.stage,
-            requirementSummary: patch.requirementSummary ?? task.requirementSummary,
-            acceptanceCriteria: patch.acceptanceCriteria ?? task.acceptanceCriteria,
-            updatedAt: now,
-          }
-        : task,
-    );
-    const next: ProjectWorkbenchProfile = { ...merged, tasks };
-    set({ profile: next });
-    try {
-      const saved = await studio().workbenchSaveProfile(next);
-      set({ profile: saved });
-    } catch (error) {
-      set({ lastError: error instanceof Error ? error.message : 'Failed to save project settings' });
-    }
-  },
-
-  toggleProjectsRail: () => set((state) => ({ projectsRailOpen: !state.projectsRailOpen })),
-  setProjectsRailOpen: (open) => set({ projectsRailOpen: open }),
-  selectLeftNavTab: (tab) =>
-    set((state) => {
-      if (state.projectsRailOpen && state.leftNavTab === tab) {
-        return { projectsRailOpen: false };
+    setStage: async (stage) => {
+      const current = get().profile;
+      if (!current) return;
+      const seq = loadProjectSeq;
+      const expectedPath = current.workspacePath;
+      const now = new Date().toISOString();
+      const tasks = (current.tasks ?? []).map((task) =>
+        task.id === current.activeTaskId ? { ...task, stage, updatedAt: now } : task,
+      );
+      const optimistic: ProjectWorkbenchProfile = { ...current, stage, tasks };
+      set(stage === 'preview' ? { profile: optimistic, projectsRailOpen: false } : { profile: optimistic });
+      try {
+        const saved = await studio().workbenchSaveProfile(optimistic);
+        if (!isCurrentProject(seq, expectedPath)) return;
+        set({ profile: saved });
+        if (stage === 'develop' || stage === 'test' || stage === 'release') {
+          void get().refreshDiff(saved.workspacePath);
+          void get().refreshCheckpoints(saved.workspacePath);
+        }
+      } catch (error) {
+        if (!isCurrentProject(seq, expectedPath)) return;
+        set({ lastError: error instanceof Error ? error.message : 'Failed to save stage change' });
       }
-      return { leftNavTab: tab, projectsRailOpen: true };
-    }),
-  setBuildView: (buildView) => set({ buildView }),
-  openImportModal: (tab = 'local') => set({ importModalOpen: true, importModalInitialTab: tab }),
-  closeImportModal: () => set({ importModalOpen: false }),
-  openSettingsModal: (tab = 'ai') => set({ settingsModalTab: tab }),
-  closeSettingsModal: () => set({ settingsModalTab: null }),
+    },
 
-  refreshCheckpoints: async (workspacePath) => {
-    const target = workspacePath ?? get().profile?.workspacePath;
-    if (!target) return;
-    try {
-      const checkpoints = await studio().workbenchListCheckpoints({ workspacePath: target });
-      set({ checkpoints });
-    } catch {
-      // Ignore transient refresh failure
-    }
-  },
+    selectTask: async (taskId) => {
+      const current = get().profile;
+      if (!current) return;
+      const target = (current.tasks ?? []).find((task) => task.id === taskId);
+      if (!target) return;
+      const seq = loadProjectSeq;
+      const expectedPath = current.workspacePath;
+      const optimistic: ProjectWorkbenchProfile = {
+        ...current,
+        activeTaskId: target.id,
+        stage: target.stage,
+        requirementSummary: target.requirementSummary,
+        acceptanceCriteria: target.acceptanceCriteria,
+      };
+      set({ profile: optimistic });
+      try {
+        const saved = await studio().workbenchSaveProfile(optimistic);
+        if (!isCurrentProject(seq, expectedPath)) return;
+        set({ profile: saved });
+      } catch (error) {
+        if (!isCurrentProject(seq, expectedPath)) return;
+        set({ lastError: error instanceof Error ? error.message : 'Failed to switch task' });
+      }
+    },
 
-  refreshDiff: async (workspacePath) => {
-    const target = workspacePath ?? get().profile?.workspacePath;
-    if (!target) return;
-    try {
-      const diffReport = await studio().workbenchAnalyzeDiff({ workspacePath: target });
-      set({ diffReport });
-    } catch {
-      // Ignore transient refresh failure
-    }
-  },
+    createTask: async (title) => {
+      const current = get().profile;
+      const trimmed = title.trim();
+      if (!current || !trimmed) return;
+      const seq = loadProjectSeq;
+      const expectedPath = current.workspacePath;
+      const now = new Date().toISOString();
+      const task: WorkbenchTask = {
+        id: `task-${Date.now().toString(36)}`,
+        title: trimmed,
+        stage: 'demand',
+        requirementSummary: '',
+        acceptanceCriteria: [],
+        updatedAt: now,
+      };
+      const nextTasks = [...(current.tasks ?? []), task];
+      const optimistic: ProjectWorkbenchProfile = {
+        ...current,
+        activeTaskId: task.id,
+        tasks: nextTasks,
+        stage: task.stage,
+        requirementSummary: task.requirementSummary,
+        acceptanceCriteria: task.acceptanceCriteria,
+      };
+      set({ profile: optimistic });
+      try {
+        const saved = await studio().workbenchSaveProfile(optimistic);
+        if (!isCurrentProject(seq, expectedPath)) return;
+        set({ profile: saved });
+      } catch (error) {
+        if (!isCurrentProject(seq, expectedPath)) return;
+        set({ lastError: error instanceof Error ? error.message : 'Failed to create task' });
+      }
+    },
 
-  createCheckpoint: async (label) => {
-    const target = get().profile?.workspacePath;
-    if (!target) return false;
-    const result = await studio().workbenchCreateCheckpoint({ workspacePath: target, label });
-    if (result.ok) {
-      await get().refreshCheckpoints(target);
-      return true;
-    }
-    set({ lastError: result.error });
-    return false;
-  },
+    renameTask: async (taskId, title) => {
+      const current = get().profile;
+      const trimmed = title.trim();
+      if (!current || !trimmed) return;
+      const seq = loadProjectSeq;
+      const expectedPath = current.workspacePath;
+      const prevTitle = (current.tasks ?? []).find((task) => task.id === taskId)?.title;
+      const now = new Date().toISOString();
+      const nextTasks = (current.tasks ?? []).map((task) =>
+        task.id === taskId ? { ...task, title: trimmed, updatedAt: now } : task,
+      );
+      const optimistic: ProjectWorkbenchProfile = { ...current, tasks: nextTasks };
+      set({ profile: optimistic });
+      try {
+        const saved = await studio().workbenchSaveProfile(optimistic);
+        if (!isCurrentProject(seq, expectedPath)) return;
+        set({ profile: saved });
+        const probeTitle = `__unseeded_spec_probe_${Date.now().toString(36)}__`;
+        const spec = await studio().workbenchGetSpec({
+          workspacePath: expectedPath,
+          taskId,
+          taskTitle: probeTitle,
+          createIfMissing: false,
+        });
+        if (!isCurrentProject(seq, expectedPath)) return;
+        const existedOnDisk = spec.title !== probeTitle && Boolean(spec.updatedAt);
+        if (existedOnDisk && (!prevTitle || spec.title === prevTitle || spec.title === 'Main Task')) {
+          await studio().workbenchSaveSpec({
+            workspacePath: expectedPath,
+            spec: { ...spec, title: trimmed },
+          });
+        }
+      } catch (error) {
+        if (!isCurrentProject(seq, expectedPath)) return;
+        set({ lastError: error instanceof Error ? error.message : 'Failed to rename task' });
+      }
+    },
 
-  revertCheckpoint: async (checkpointId, filePath) => {
-    const target = get().profile?.workspacePath;
-    if (!target) return { ok: false, error: 'No active project open' };
-    const result = await studio().workbenchRevertCheckpoint({
-      workspacePath: target,
-      checkpointId,
-      ...(filePath ? { filePath } : {}),
-    });
-    if (result.ok) {
-      await get().refreshDiff(target);
-      return { ok: true };
-    }
-    set({ lastError: result.error });
-    return { ok: false, error: result.error };
-  },
+    deleteTask: async (taskId) => {
+      const current = get().profile;
+      if (!current) return;
+      const remaining = (current.tasks ?? []).filter((task) => task.id !== taskId);
+      if (remaining.length === 0) return;
+      const seq = loadProjectSeq;
+      const expectedPath = current.workspacePath;
+      const nextActive = remaining.find((task) => task.id === current.activeTaskId) ?? remaining[0]!;
+      const optimistic: ProjectWorkbenchProfile = {
+        ...current,
+        activeTaskId: nextActive.id,
+        tasks: remaining,
+        stage: nextActive.stage,
+        requirementSummary: nextActive.requirementSummary,
+        acceptanceCriteria: nextActive.acceptanceCriteria,
+      };
+      set({ profile: optimistic });
+      try {
+        const saved = await studio().workbenchSaveProfile(optimistic);
+        if (!isCurrentProject(seq, expectedPath)) return;
+        set({ profile: saved });
+      } catch (error) {
+        if (!isCurrentProject(seq, expectedPath)) return;
+        set({ lastError: error instanceof Error ? error.message : 'Failed to remove task' });
+      }
+    },
 
-  runVerify: async (command) => {
-    const target = get().profile?.workspacePath;
-    if (!target) return null;
-    set({ isVerifying: true, lastError: null });
-    try {
-      const result = await studio().workbenchRunVerify({
-        workspacePath: target,
-        ...(command ? { command } : {}),
-      });
-      set({ verifyResult: result, isVerifying: false });
-      return result;
-    } catch (error) {
-      set({
-        isVerifying: false,
-        lastError: error instanceof Error ? error.message : 'Verification command failed',
-      });
-      return null;
-    }
-  },
+    saveProfile: async (patch) => {
+      const current = get().profile;
+      if (!current) return;
+      const seq = loadProjectSeq;
+      const expectedPath = current.workspacePath;
+      const now = new Date().toISOString();
+      const merged: ProjectWorkbenchProfile = { ...current, ...patch };
+      const tasks = (merged.tasks ?? []).map((task) =>
+        task.id === merged.activeTaskId
+          ? {
+              ...task,
+              stage: patch.stage ?? task.stage,
+              requirementSummary: patch.requirementSummary ?? task.requirementSummary,
+              acceptanceCriteria: patch.acceptanceCriteria ?? task.acceptanceCriteria,
+              updatedAt: now,
+            }
+          : task,
+      );
+      const next: ProjectWorkbenchProfile = { ...merged, tasks };
+      set({ profile: next });
+      try {
+        const saved = await studio().workbenchSaveProfile(next);
+        if (!isCurrentProject(seq, expectedPath)) return;
+        set({ profile: saved });
+      } catch (error) {
+        if (!isCurrentProject(seq, expectedPath)) return;
+        set({ lastError: error instanceof Error ? error.message : 'Failed to save project settings' });
+      }
+    },
 
-  clearError: () => set({ lastError: null }),
-}));
+    toggleProjectsRail: () => set((state) => ({ projectsRailOpen: !state.projectsRailOpen })),
+    setProjectsRailOpen: (open) => set({ projectsRailOpen: open }),
+    selectLeftNavTab: (tab) =>
+      set((state) => {
+        if (state.projectsRailOpen && state.leftNavTab === tab) {
+          return { projectsRailOpen: false };
+        }
+        return { leftNavTab: tab, projectsRailOpen: true };
+      }),
+    setBuildView: (buildView) => set({ buildView }),
+    openImportModal: (tab = 'local') => set({ importModalOpen: true, importModalInitialTab: tab }),
+    closeImportModal: () => set({ importModalOpen: false }),
+    openSettingsModal: (tab = 'ai') => set({ settingsModalTab: tab }),
+    closeSettingsModal: () => set({ settingsModalTab: null }),
+
+    refreshCheckpoints: async (workspacePath) => {
+      const expectedPath = workspacePath ?? get().profile?.workspacePath;
+      if (!expectedPath) return;
+      const seq = loadProjectSeq;
+      try {
+        const checkpoints = await studio().workbenchListCheckpoints({ workspacePath: expectedPath });
+        if (!isCurrentProject(seq, expectedPath)) return;
+        set({ checkpoints });
+      } catch {
+        // Ignore transient refresh failure
+      }
+    },
+
+    refreshDiff: async (workspacePath) => {
+      const expectedPath = workspacePath ?? get().profile?.workspacePath;
+      if (!expectedPath) return;
+      const seq = loadProjectSeq;
+      try {
+        const diffReport = await studio().workbenchAnalyzeDiff({ workspacePath: expectedPath });
+        if (!isCurrentProject(seq, expectedPath)) return;
+        set({ diffReport });
+      } catch {
+        // Ignore transient refresh failure
+      }
+    },
+
+    createCheckpoint: async (label) => {
+      const expectedPath = get().profile?.workspacePath;
+      if (!expectedPath) return false;
+      const seq = loadProjectSeq;
+      try {
+        const result = await studio().workbenchCreateCheckpoint({ workspacePath: expectedPath, label });
+        if (result.ok) {
+          if (isCurrentProject(seq, expectedPath)) {
+            await get().refreshCheckpoints(expectedPath);
+          }
+          return true;
+        }
+        if (isCurrentProject(seq, expectedPath)) {
+          set({ lastError: result.error });
+        }
+        return false;
+      } catch (error) {
+        if (isCurrentProject(seq, expectedPath)) {
+          set({ lastError: error instanceof Error ? error.message : 'Failed to create checkpoint' });
+        }
+        return false;
+      }
+    },
+
+    revertCheckpoint: async (checkpointId, filePath) => {
+      const expectedPath = get().profile?.workspacePath;
+      if (!expectedPath) return { ok: false, error: 'No active project open' };
+      const seq = loadProjectSeq;
+      try {
+        const result = await studio().workbenchRevertCheckpoint({
+          workspacePath: expectedPath,
+          checkpointId,
+          ...(filePath ? { filePath } : {}),
+        });
+        if (result.ok) {
+          if (isCurrentProject(seq, expectedPath)) {
+            await get().refreshDiff(expectedPath);
+          }
+          return { ok: true };
+        }
+        if (isCurrentProject(seq, expectedPath)) {
+          set({ lastError: result.error });
+        }
+        return { ok: false, error: result.error };
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Failed to revert checkpoint';
+        if (isCurrentProject(seq, expectedPath)) {
+          set({ lastError: message });
+        }
+        return { ok: false, error: message };
+      }
+    },
+
+    runVerify: async (command) => {
+      const expectedPath = get().profile?.workspacePath;
+      if (!expectedPath) return null;
+      const seq = loadProjectSeq;
+      set({ isVerifying: true, lastError: null });
+      try {
+        const result = await studio().workbenchRunVerify({
+          workspacePath: expectedPath,
+          ...(command ? { command } : {}),
+        });
+        if (!isCurrentProject(seq, expectedPath)) return null;
+        set({ verifyResult: result, isVerifying: false });
+        return result;
+      } catch (error) {
+        if (!isCurrentProject(seq, expectedPath)) return null;
+        set({
+          isVerifying: false,
+          lastError: error instanceof Error ? error.message : 'Verification command failed',
+        });
+        return null;
+      }
+    },
+
+    clearError: () => set({ lastError: null }),
+  };
+});

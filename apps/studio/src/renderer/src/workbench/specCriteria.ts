@@ -6,7 +6,7 @@ import type {
   SpecTechDecision,
 } from '@studio/events';
 
-export const DEFAULT_CROSS_APP_NODES: SpecGraphNode[] = [
+const DEFAULT_CROSS_APP_NODES: SpecGraphNode[] = [
   { id: 'xa-1', facet: 'crossapp', title: 'Web / Mobile App', subtitle: 'UI shell + client cache', group: 'APP / CLIENT', kind: 'arch', locked: true, struck: false },
   { id: 'xa-2', facet: 'crossapp', title: 'API / BFF Gateway', subtitle: 'auth + idempotency key', group: 'API / BFF', kind: 'arch', locked: false, struck: false },
   { id: 'xa-3', facet: 'crossapp', title: 'Core Domain Service', subtitle: 'transaction + outbox', group: 'CORE DOMAIN', kind: 'arch', locked: true, struck: false },
@@ -14,14 +14,14 @@ export const DEFAULT_CROSS_APP_NODES: SpecGraphNode[] = [
   { id: 'xa-5', facet: 'crossapp', title: 'External App / Channel', subtitle: 'webhook / downstream sync', group: 'EXTERNAL APP', kind: 'arch', locked: false, struck: false },
 ];
 
-export const DEFAULT_CROSS_APP_EDGES = [
+const DEFAULT_CROSS_APP_EDGES = [
   { id: 'xe-1', source: 'xa-1', target: 'xa-2', protocol: 'HTTP', label: 'command' },
   { id: 'xe-2', source: 'xa-2', target: 'xa-3', protocol: 'RPC', label: 'apply' },
   { id: 'xe-3', source: 'xa-3', target: 'xa-4', protocol: 'Event', label: 'outbox.emit' },
   { id: 'xe-4', source: 'xa-4', target: 'xa-5', protocol: 'Webhook', label: 'sync' },
 ];
 
-export const DEFAULT_DECISIONS: SpecTechDecision[] = [
+const DEFAULT_DECISIONS: SpecTechDecision[] = [
   {
     id: 'td-sync',
     facet: 'crossapp',
@@ -66,7 +66,7 @@ export const DEFAULT_DECISIONS: SpecTechDecision[] = [
   },
 ];
 
-export const DEFAULT_CONTRACT_BLOCK: SpecDocBlock = {
+const DEFAULT_CONTRACT_BLOCK: SpecDocBlock = {
   id: 'bp-contract-matrix',
   facet: 'crossapp',
   kind: 'table',
@@ -82,7 +82,7 @@ export const DEFAULT_CONTRACT_BLOCK: SpecDocBlock = {
   struck: false,
 };
 
-export const DEFAULT_MODULE_BLOCK: SpecDocBlock = {
+const DEFAULT_MODULE_BLOCK: SpecDocBlock = {
   id: 'bp-module-ownership',
   facet: 'arch',
   kind: 'table',
@@ -116,7 +116,7 @@ export function withBlueprintDefaults(raw: LivingSpec): LivingSpec {
   };
 }
 
-export type CriterionSource = 'requirements' | 'blueprint' | 'manual';
+type CriterionSource = 'requirements' | 'blueprint' | 'manual';
 
 export interface DerivedSpecCriterion {
   id: string;
@@ -134,7 +134,7 @@ export interface MergedVerificationItem {
   status: AcceptanceCriterion['status'];
 }
 
-export const SPEC_CRITERION_PREFIX = 'spec:';
+const SPEC_CRITERION_PREFIX = 'spec:';
 
 function isReqFacet(facet: string): boolean {
   return facet === 'brief' || facet === 'copy';

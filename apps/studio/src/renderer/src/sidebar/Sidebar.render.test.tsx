@@ -11,7 +11,7 @@ afterEach(() => {
   useProjectsStore.getInitialState().workspaces = [];
 });
 
-it('shows the renamed branch before reopening and keeps it after reopening', () => {
+it('shows the renamed project title before reopening and keeps it after reopening', () => {
   const workspace: WorkspaceCreated = {
     workspacePath: '/fixture/project',
     workspaceName: 'starter',
@@ -44,26 +44,25 @@ it('shows the renamed branch before reopening and keeps it after reopening', () 
     }],
   };
   useWorkspaceStore.getInitialState().workspace = workspace;
-  expect(renderToStaticMarkup(<Sidebar />)).toContain('fixture/starter');
+  expect(renderToStaticMarkup(<Sidebar />)).toContain(t('sidebar.projectTitle.untitled'));
 
   useProjectsStore.getInitialState().workspaces = [summary];
   const renamed = renderToStaticMarkup(<Sidebar />);
   expect(renamed).toContain('Garden');
-  expect(renamed).toContain('fixture/garden');
-  expect(renamed).not.toContain('fixture/starter');
+  expect(renamed).not.toContain(t('sidebar.projectTitle.untitled'));
 
   useWorkspaceStore.getInitialState().workspace = null;
-  expect(renderToStaticMarkup(<Sidebar />)).not.toContain('fixture/garden');
+  expect(renderToStaticMarkup(<Sidebar />)).not.toContain('Garden');
   useWorkspaceStore.getInitialState().workspace = { ...workspace, displayName: 'Garden', branchName: 'fixture/garden' };
   expect(renderToStaticMarkup(<Sidebar />)).toBe(renamed);
 
   useWorkspaceStore.getInitialState().workspace = { ...workspace, workspacePath: '/fixture/other' };
   const other = renderToStaticMarkup(<Sidebar />);
-  expect(other).toContain('fixture/starter');
-  expect(other).not.toContain('fixture/garden');
+  expect(other).toContain(t('sidebar.projectTitle.untitled'));
+  expect(other).not.toContain('Garden');
 });
 
-it('renders a restored blank project without a saved branch name', () => {
+it('renders a unified single-row header without an inline branch subtitle', () => {
   const workspace: WorkspaceCreated = {
     workspacePath: '/fixture/project',
     workspaceName: 'teal-skylark',
@@ -81,15 +80,12 @@ it('renders a restored blank project without a saved branch name', () => {
   const markup = renderToStaticMarkup(<Sidebar />);
   expect(markup).toContain(t('sidebar.projectTitle.untitled'));
   expect(markup).toContain('sidebar-project-title');
+  expect(markup).toContain('aria-label="Collapse panel"');
   expect(markup).not.toContain('data-testid="sidebar-project-branch"');
   workspace.branchName = 'fixture/teal-skylark';
   const withBranch = renderToStaticMarkup(<Sidebar />);
   expect(withBranch).toContain(t('sidebar.projectTitle.untitled'));
-  expect(withBranch).toContain('fixture/teal-skylark');
-  workspace.history = 'none';
-  const withoutHistory = renderToStaticMarkup(<Sidebar />);
-  expect(withoutHistory).not.toContain('data-testid="sidebar-project-branch"');
-  expect(withoutHistory).not.toContain('fixture/teal-skylark');
+  expect(withBranch).not.toContain('data-testid="sidebar-project-branch"');
   workspace.displayName = 'Landing Page';
   delete (workspace as Partial<WorkspaceCreated>).branchName;
   expect(renderToStaticMarkup(<Sidebar />)).toContain('Landing Page');

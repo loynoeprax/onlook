@@ -12,14 +12,14 @@ export function readStudioTheme(): StudioThemeMode {
   return 'light';
 }
 
-export function applyStudioTheme(mode: StudioThemeMode): void {
+function applyStudioTheme(mode: StudioThemeMode): void {
   const root = document.documentElement;
   root.setAttribute('data-theme', mode);
   root.setAttribute('data-astryx-media', mode);
   root.style.colorScheme = mode;
 }
 
-export function setStudioTheme(mode: StudioThemeMode): StudioThemeMode {
+function setStudioTheme(mode: StudioThemeMode): StudioThemeMode {
   applyStudioTheme(mode);
   try {
     window.localStorage.setItem(STORAGE_KEY, mode);

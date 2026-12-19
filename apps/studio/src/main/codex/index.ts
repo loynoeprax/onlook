@@ -24,7 +24,7 @@ import { CODEX_VERSION, codexCacheRoot, codexInstallRoot } from './paths.js';
 import { validateCodex, type ValidationFailure } from './validate.js';
 import { log } from '../log/index.js';
 import { hostPlatform, isWindows } from '../env/platform.js';
-import { userEnv } from '../env/shell-env.js';
+import { runtimeEnvSync, userEnv, userEnvSync } from '../env/shell-env.js';
 import { withCurrentWindowsPath } from '../env/windows-path.js';
 import { devSwitches } from '../env/dev-switches.js';
 
@@ -129,16 +129,40 @@ class CodexHost {
     return pinnedSetup() ?? this.model.current();
   }
 
-  async preCheck(): Promise<void> {
-    if (pinnedSetup() !== undefined) return;
+  preCheck(): Promise<void> {
+    if (pinnedSetup() !== undefined) return Promise.resolve();
     // Above the login: the session has no runtime to start until the installation it is waiting on finishes (ONL-2925).
     if (this.acquisition !== undefined) return this.acquisition.promise;
     // A login owns setup and may sit on the browser for minutes; waiting for it parks the session that asked (ONL-3107).
+    if (this.login !== undefined) return Promise.resolve();
+    if (this.readyStillHolds()) return Promise.resolve();
+
+    const syncRoot = detectedCodexRoot(runtimeEnvSync());
+    const syncResolved = resolveCodex(syncRoot);
+    if (syncResolved !== null && checkHealth(syncResolved, syncRoot).ok) {
+      this.model.grantConsent();
+      this.model.binaryFound(syncResolved.bin);
+      return this.startAcquisition('silent', syncRoot);
+    }
+    if (
+      devSwitches.codexRoot !== undefined ||
+      devSwitches.codexCacheRoot !== undefined ||
+      devSwitches.stateRoot !== undefined ||
+      (!isWindows() && userEnvSync() !== undefined)
+    ) {
+      return this.finishMissingPreCheck();
+    }
+    return this.preCheckWithShellEnv();
+  }
+
+  private async preCheckWithShellEnv(): Promise<void> {
+    const base = await userEnv();
+    const env = isWindows() ? await withCurrentWindowsPath(base) : base;
+    if (pinnedSetup() !== undefined) return;
+    if (this.acquisition !== undefined) return this.acquisition.promise;
     if (this.login !== undefined) return;
     if (this.readyStillHolds()) return;
 
-    const base = await userEnv();
-    const env = isWindows() ? await withCurrentWindowsPath(base) : base;
     const root = detectedCodexRoot(env);
     const resolved = resolveCodex(root);
     if (resolved !== null && checkHealth(resolved, root).ok) {
@@ -147,11 +171,15 @@ class CodexHost {
       await this.startAcquisition('silent', root);
       return;
     }
+    await this.finishMissingPreCheck();
+  }
+
+  private finishMissingPreCheck(): Promise<void> {
     if (hasPreviousInstall()) this.model.grantConsent();
     this.model.copyMissing();
     // A copy nobody asked for is never downloaded, and a restore that failed waits for Set up rather than retrying each session.
-    if (!this.model.hasConsent() || this.model.awaitsSetup()) return;
-    await this.startAcquisition('silent');
+    if (!this.model.hasConsent() || this.model.awaitsSetup()) return Promise.resolve();
+    return this.startAcquisition('silent');
   }
 
   install(): { accepted: boolean } {

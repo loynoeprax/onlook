@@ -24,9 +24,9 @@ export function connectionVerdict(connection: AgentConnection): string {
     : verdict;
 }
 
-// Codex excluded: the card drives Claude's sign-in only; codex's banner carries its own (ONL-2187, ONL-2114).
+// Codex and Antigravity excluded: the card drives Claude's sign-in only; other engines carry their own setup/banner (ONL-2187, ONL-2114).
 export function isSignInShaped(connection: AgentConnection): boolean {
-  return connection.status === 'unauthenticated' && connection.harness !== 'codex';
+  return connection.status === 'unauthenticated' && (connection.harness === undefined || connection.harness === 'claude');
 }
 
 export function connectionSurface(

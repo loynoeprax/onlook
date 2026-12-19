@@ -28,7 +28,7 @@ export function redetectForSetup(harness: HarnessId): void {
   void (harness === 'claude' ? tapClaude('settings') : tapCodex());
 }
 
-function AntigravitySetupDialog({
+export function AntigravitySetupDialog({
   state,
   onClose,
   onRecheck,

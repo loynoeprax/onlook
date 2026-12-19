@@ -1,5 +1,5 @@
 import { Tooltip } from '@astryxdesign/core/Tooltip';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { WorkbenchStage } from '@studio/events';
 import {
   CloseSmallIcon,
@@ -210,6 +210,18 @@ export function ProjectsDrawerPanel(): React.JSX.Element {
   const [newTaskTitle, setNewTaskTitle] = useState('');
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
   const [editingTitle, setEditingTitle] = useState('');
+  const editingInputRef = useRef<HTMLInputElement | null>(null);
+  const skipBlurCommitRef = useRef(false);
+
+  useEffect(() => {
+    if (!editingTaskId) return;
+    skipBlurCommitRef.current = false;
+    const el = editingInputRef.current;
+    if (el && document.activeElement !== el) {
+      el.focus();
+      el.select();
+    }
+  }, [editingTaskId]);
 
   const activePath = currentWorkspace?.workspacePath;
   const tasks = profile?.tasks ?? [];
@@ -357,25 +369,31 @@ export function ProjectsDrawerPanel(): React.JSX.Element {
                             return (
                               <div key={task.id} style={{ display: 'flex', gap: 4, padding: '2px 0' }}>
                                 <input
-                                  ref={(el) => {
-                                    if (el && document.activeElement !== el) el.focus();
-                                  }}
+                                  ref={editingInputRef}
                                   className="wb-input"
                                   style={{ height: 24, fontSize: 11.5, padding: '0 7px' }}
                                   value={editingTitle}
                                   aria-label="Rename task"
                                   onChange={(e) => setEditingTitle(e.target.value)}
                                   onBlur={() => {
+                                    if (skipBlurCommitRef.current) {
+                                      skipBlurCommitRef.current = false;
+                                      return;
+                                    }
                                     const trimmed = editingTitle.trim();
-                                    if (trimmed && trimmed !== task.title) void renameTask(task.id, trimmed);
                                     setEditingTaskId(null);
+                                    if (trimmed && trimmed !== task.title) void renameTask(task.id, trimmed);
                                   }}
                                   onKeyDown={(e) => {
                                     if (e.key === 'Enter') {
+                                      e.preventDefault();
+                                      skipBlurCommitRef.current = true;
                                       const trimmed = editingTitle.trim();
-                                      if (trimmed && trimmed !== task.title) void renameTask(task.id, trimmed);
                                       setEditingTaskId(null);
+                                      if (trimmed && trimmed !== task.title) void renameTask(task.id, trimmed);
                                     } else if (e.key === 'Escape') {
+                                      e.preventDefault();
+                                      skipBlurCommitRef.current = true;
                                       setEditingTaskId(null);
                                     }
                                   }}
@@ -395,6 +413,7 @@ export function ProjectsDrawerPanel(): React.JSX.Element {
                                 data-active={isCurrentTask ? 'true' : undefined}
                                 onClick={() => void selectTask(task.id)}
                                 onDoubleClick={() => {
+                                  skipBlurCommitRef.current = false;
                                   setEditingTaskId(task.id);
                                   setEditingTitle(task.title);
                                 }}
@@ -418,6 +437,7 @@ export function ProjectsDrawerPanel(): React.JSX.Element {
                                   style={{ width: 20, height: 20, padding: 0, flexShrink: 0 }}
                                   aria-label={`Rename ${task.title}`}
                                   onClick={() => {
+                                    skipBlurCommitRef.current = false;
                                     setEditingTaskId(task.id);
                                     setEditingTitle(task.title);
                                   }}

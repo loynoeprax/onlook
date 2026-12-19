@@ -22,7 +22,8 @@ import { ExportPanel } from './canvas/sample/ExportPanel.js';
 import { canvasNodeFacts } from './canvas/selection.js';
 import { submitChatPrompt } from './chat/submitRegistry.js';
 import { useExportPanel } from './canvas/sample/exportPanelState.js';
-import { ChatRegion } from './chat/ChatRegion.js';
+import { ChatRegion, type AntigravitySetupSlotProps } from './chat/ChatRegion.js';
+import { AntigravitySetupDialog } from './settings/SettingsSurface.js';
 import { CodePanelSurface } from './code/CodePanelSurface.js';
 import { useLeftPanelView } from './rail/useLeftPanelView.js';
 import { t } from '@studio/i18n';
@@ -52,6 +53,9 @@ const CanvasSurface = memo(Canvas);
 const ChatSurface = memo(ChatRegion);
 const CHAT_MORE_MENU = <ComposerMoreMenu />;
 const CHAT_OVERLAY = <ChatTipsDrawer />;
+function renderAntigravitySetup(props: AntigravitySetupSlotProps): React.JSX.Element {
+  return <AntigravitySetupDialog {...props} />;
+}
 const SidebarSurface = memo(Sidebar);
 const ArtifactsSurface = memo(ArtifactSidebar);
 const CodeSurface = memo(CodePanelSurface);
@@ -75,12 +79,15 @@ export function App({
   const isChatOff = useWorkspaceStore((state) => projectChatOff(state.workspace, inPlaceChat));
   const workspacePath = useWorkspaceStore((state) => state.workspace?.workspacePath);
   const activeStage = useWorkbenchStore((state) => state.profile?.stage ?? 'design');
-  const leftDrawerOpen = useWorkbenchStore((state) => state.projectsRailOpen);
+  const projectsRailOpen = useWorkbenchStore((state) => state.projectsRailOpen);
   const leftNavTab = useWorkbenchStore((state) => state.leftNavTab);
   const startHold = useProjectSetupStore(selectStartHold);
 
   useEffect(() => {
-    if (!workspacePath) return;
+    if (!workspacePath) {
+      useWorkbenchStore.getState().reset();
+      return;
+    }
     void useWorkbenchStore.getState().loadForProject(workspacePath);
   }, [workspacePath]);
 
@@ -93,9 +100,12 @@ export function App({
   useTipsShortcut();
   useTipMoments();
 
-  const leftHidden = useCanvasStore((state) => isRailHidden(state, 'left'));
   const rightHidden = useCanvasStore((state) => isRailHidden(state, 'right'));
-  const isPanelHidden = (edge: 'left' | 'right'): boolean => (edge === 'left' ? leftHidden : rightHidden);
+  const isLeftDrawerVisible = Boolean((workspacePath || creating) && projectsRailOpen && !chromeHidden);
+  useEffect(() => {
+    useCanvasStore.getState().setRail('left', !isLeftDrawerVisible);
+  }, [isLeftDrawerVisible]);
+  const isPanelHidden = (edge: 'left' | 'right'): boolean => (edge === 'left' ? !isLeftDrawerVisible : rightHidden);
 
   const panelStyle = (edge: 'left' | 'right'): React.CSSProperties => ({
     position: 'absolute',
@@ -160,9 +170,6 @@ export function App({
     void githubCommand({ kind: 'start', entryPoint: 'topbar' });
   }, []);
 
-
-  const isLeftDrawerVisible = leftDrawerOpen && (leftNavTab === 'projects' || activeStage === 'design');
-
   return (
     <ConnectFlowProvider
       {...(restoredWorkspace ? { restoredWorkspace } : {})}
@@ -197,6 +204,8 @@ export function App({
             </RegionErrorBoundary>
           </Stack>
 
+          <TipsToast />
+
           {!workspacePath && !creating ? (
             <div
               style={{
@@ -229,22 +238,13 @@ export function App({
             )
           )}
 
-          <TipsToast />
-
           <HStack
             as="aside"
             aria-label={leftNavTab === 'projects' ? 'Projects & Tasks' : isCode ? t('code.panel.label') : leftPanelView === 'artifacts' ? t('rail.artifacts') : t('sidebar.label')}
             width={left.size}
             className="left-panel-width"
             data-testid="sidebar"
-            style={{
-              position: 'absolute',
-              top: 0,
-              bottom: 0,
-              left: 0,
-              zIndex: LAYER.raised,
-              ...(isLeftDrawerVisible ? {} : { display: 'none' }),
-            }}
+            style={panelStyle('left')}
           >
             {leftNavTab === 'projects' ? (
               <ProjectsDrawerPanel />
@@ -287,7 +287,7 @@ export function App({
               <div style={{ position: 'relative', display: 'flex', flex: '1 1 auto', minWidth: 0, minHeight: 0 }}>
                 {/* Hidden, not unmounted: the export panel is translucent (ONL-2593). */}
                 <div style={{ display: 'flex', flex: '1 1 auto', minWidth: 0, minHeight: 0, ...(isExportOpen ? { visibility: 'hidden' } : {}) }}>
-                  {isChatOff ? null : <ChatSurface moreMenu={CHAT_MORE_MENU} overlay={CHAT_OVERLAY} />}
+                  {isChatOff ? null : <ChatSurface moreMenu={CHAT_MORE_MENU} overlay={CHAT_OVERLAY} renderAntigravitySetup={renderAntigravitySetup} />}
                 </div>
                 <ExportPanel submitShareFix={async (nodeId, text) => {
                   const doc = useCanvasStore.getState().doc;

@@ -202,7 +202,7 @@ import {
   seedPreference,
   usableAllowRules,
 } from './preferences.js';
-import { clearTranscript, releaseTranscript, restoredTranscript, writeTranscript } from './transcript.js';
+import { clearTranscript, readTranscript, releaseTranscript, restoredTranscript, writeTranscript } from './transcript.js';
 import {
   releaseAllPending,
   scheduleGc,
@@ -316,6 +316,30 @@ function probeIsInvited(): boolean {
 export function startModel(requested: string | undefined, stored: string | undefined): string | undefined {
   const model = requested ?? stored;
   return model === PROVIDER_DEFAULT_MODEL ? undefined : model;
+}
+
+function buildWorkbenchContext(cwd: string): string | undefined {
+  if (!hasWorkbenchProfile(cwd)) return undefined;
+  const wbProfile = getWorkbenchProfile(cwd);
+  const policyRule = wbProfile.designWritePolicy === 'sandbox' && wbProfile.stage === 'design'
+    ? 'Design Safety Policy = SANDBOX: Build new interactive design prototypes in an isolated preview component/route (e.g. `src/__studio_preview__/`) reusing real project components/tokens. Do NOT overwrite or delete existing production pages, routes, API clients, or business state.'
+    : wbProfile.designWritePolicy === 'targeted'
+      ? 'Design Safety Policy = TARGETED PATCH: Only modify the specifically selected component incrementally. Preserve all existing exports, hooks, API calls, and unrelated logic.'
+      : 'Design Safety Policy = FREE (demo/sandbox workspace).';
+  const specRule = wbProfile.designSpecPath
+    ? `Active Design System Spec: ${wbProfile.designSpecPath} (follow its visual tokens and typography).`
+    : '';
+  const devCmdRule = wbProfile.devCommand.trim() !== ''
+    ? `Profile Dev Command: ${wbProfile.devCommand.trim()}`
+    : '';
+  const livingSpecContext = formatSpecContextForTurn(cwd, wbProfile.activeTaskId ?? 'task-default');
+  return [
+    `[Workbench Stage: ${wbProfile.stage}] ${policyRule} ${specRule}`.trim(),
+    devCmdRule,
+    livingSpecContext,
+  ]
+    .filter(Boolean)
+    .join('\n');
 }
 
 export class AgentHost {
@@ -1004,7 +1028,7 @@ export class AgentHost {
         const result = await (runtime === 'appserver'
           ? Promise.resolve(probeCodexConnection(codexSetupStatus(), codexRoot()))
           : runtime === 'acp'
-            ? probeAcpConnection()
+            ? probeAcpConnection(undefined, undefined, abort.signal)
             : this.checkClaudeConnection(abort.signal));
         if (this.probeRun !== run) return this.machine;
         this.probed = result;
@@ -1073,8 +1097,12 @@ export class AgentHost {
         const currentScope = this.backendTaskScopes.get(current);
         if (currentScope === nextScope) return;
         writeTranscript(current.cwd, current.harness, current.events, current.storedRows, currentScope ?? '');
-        this.superseded.add(current);
+        this.closePen(cwd);
+        this.pendingHandoff.delete(key);
         await this.stopSession(cwd, 'replaced');
+      } else {
+        this.closePen(cwd);
+        this.pendingHandoff.delete(key);
       }
       if (this.isWanted(cwd)) {
         await this.startSession(cwd);
@@ -1152,6 +1180,9 @@ export class AgentHost {
         forgetSession(cwd, harness);
       }
       await this.stopSession(cwd, 'replaced');
+      const taskScope = activeTaskScopeFor(cwd);
+      clearTranscript(cwd, 'acp', undefined, taskScope ?? '');
+      if (taskScope) clearTranscript(cwd, 'acp', undefined, '');
       await this.startSession(cwd);
       // Reported after the work: `startSession` has several silent refusals.
       started = this.sessions.get(cwd) !== undefined;
@@ -1186,6 +1217,9 @@ export class AgentHost {
         forgetSession(cwd, stored);
       }
       await this.stopSession(cwd, 'replaced');
+      const taskScope = activeTaskScopeFor(cwd);
+      clearTranscript(cwd, 'acp', undefined, taskScope ?? '');
+      if (taskScope) clearTranscript(cwd, 'acp', undefined, '');
       setProjectHarness(cwd, harness);
       await this.startSession(cwd);
       started = this.sessions.get(cwd) !== undefined;
@@ -1330,27 +1364,18 @@ export class AgentHost {
         const handoffKey = target === undefined ? undefined : projectKey(target.cwd);
         const handoff = handoffKey === undefined ? undefined : this.pendingHandoff.get(handoffKey);
         const duringSetup = target !== undefined && steers(target) && latestTurnOpensSetupSteps(target.events) ? DURING_SETUP_CONTEXT : undefined;
-        let workbenchContext: string | undefined;
-        if (target !== undefined) {
-          const wbProfile = getWorkbenchProfile(target.cwd);
-          const policyRule = wbProfile.designWritePolicy === 'sandbox' && wbProfile.stage === 'design'
-            ? 'Design Safety Policy = SANDBOX: Build new interactive design prototypes in an isolated preview component/route (e.g. `src/__studio_preview__/`) reusing real project components/tokens. Do NOT overwrite or delete existing production pages, routes, API clients, or business state.'
-            : wbProfile.designWritePolicy === 'targeted'
-              ? 'Design Safety Policy = TARGETED PATCH: Only modify the specifically selected component incrementally. Preserve all existing exports, hooks, API calls, and unrelated logic.'
-              : 'Design Safety Policy = FREE (demo/sandbox workspace).';
-          const specRule = wbProfile.designSpecPath
-            ? `Active Design System Spec: ${wbProfile.designSpecPath} (follow its visual tokens and typography).`
-            : '';
-          const livingSpecContext = formatSpecContextForTurn(target.cwd, wbProfile.activeTaskId ?? 'task-default');
-          workbenchContext = [
-            `[Workbench Stage: ${wbProfile.stage}] ${policyRule} ${specRule}`.trim(),
-            livingSpecContext,
-          ]
-            .filter(Boolean)
-            .join('\n');
-          if (!answersQuestion) {
-            void createTurnCheckpoint(target.cwd, command.text.slice(0, 60)).catch(() => {});
-          }
+        const workbenchContext = target === undefined ? undefined : buildWorkbenchContext(target.cwd);
+        if (target !== undefined && !answersQuestion && hasWorkbenchProfile(target.cwd)) {
+          let checkpointTimer: ReturnType<typeof setTimeout> | undefined;
+          await Promise.race([
+            createTurnCheckpoint(target.cwd, command.text.slice(0, 60)).catch(() => undefined),
+            new Promise<void>((resolve) => {
+              checkpointTimer = setTimeout(resolve, 2_000);
+              checkpointTimer.unref();
+            }),
+          ]).finally(() => {
+            if (checkpointTimer !== undefined) clearTimeout(checkpointTimer);
+          });
         }
         const starting = target === undefined || answersQuestion ? undefined : await this.placeStudioQuote(target, command.quote);
         const context = joinNamingContext(
@@ -1865,7 +1890,7 @@ export class AgentHost {
       },
       ...canvasHistorySinks(cwd),
     };
-    if (isInPlaceWorkspace(workspace)) {
+    if (isInPlaceWorkspace(workspace) && !hasWorkbenchProfile(cwd)) {
       studioSinks.placement = 'in-place';
       delete studioSinks.projectSetup;
       delete studioSinks.onServerRunning;
@@ -1897,13 +1922,14 @@ export class AgentHost {
     };
     const emitConnection = this.makeEmitConnection(cwd, harness);
 
-    const adopt = (backend: AgentBackend): void => {
+    const adopt = (backend: AgentBackend, beforeOpen?: () => void): void => {
       this.backendTaskScopes.set(backend, taskScope);
       own.current = backend;
       this.sessions.set(backend);
       this.idleProcesses.adopt(projectKey(cwd), backend);
       sessionId.current = backend.id;
       this.emitSession({ sessionId: backend.id, cwd: backend.cwd });
+      beforeOpen?.();
       backend.open();
     };
 
@@ -2001,7 +2027,7 @@ export class AgentHost {
         ...(model === undefined ? {} : { model }),
         isAuthenticated: null,
       });
-      adopt(acp);
+      adopt(acp, () => acp.restoreTranscript());
       return;
     }
 
@@ -2285,10 +2311,6 @@ export function noteClaudeSetupChanged(state: ClaudeSetupState, meta: { afterLog
   host?.noteClaudeSetup(state, meta);
 }
 
-export function noteHarnessDefaultChanged(): Promise<void> {
-  return host?.noteHarnessDefaultChanged() ?? Promise.resolve();
-}
-
 export function activateChosenHarness(harness: HarnessId): Promise<void> {
   return host?.activateChosenHarness(harness) ?? Promise.resolve();
 }
@@ -2310,6 +2332,7 @@ export async function sessionResumable(cwd: string): Promise<boolean> {
   await prefetchProjectHarness(cwd);
   const harness = storedHarness(projectHarness(cwd));
   if (harness === 'appserver') return storedAppServerThread(cwd) !== undefined;
+  if (harness === 'acp') return readTranscript(cwd, 'acp', activeTaskScopeFor(cwd) ?? '').length > 0;
   const plan = await planSession(cwd);
   return plan.kind === 'resume';
 }

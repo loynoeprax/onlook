@@ -5,7 +5,8 @@ import { join } from 'node:path';
 const appRequire = createRequire(join(import.meta.dirname, '../apps/studio/package.json'));
 const { load } = createRequire(appRequire.resolve('electron-builder'))('js-yaml') as { load(source: string): unknown };
 const allowedEvents = new Set(['pull_request', 'push', 'workflow_dispatch']);
-const hostedRunners = new Set(['ubuntu-24.04', 'windows-latest']);
+const hostedRunners = new Set(['ubuntu-24.04', 'windows-latest', 'macos-15']);
+const manualReleaseJobPattern = /^(?:publish|release)(?:[-_]|$)|[-_](?:publish|release)$/i;
 
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -50,6 +51,7 @@ export function auditWorkflow(source: string): string[] {
   if (events.length === 0 || events.some((event) => typeof event !== 'string' || !allowedEvents.has(event))) {
     failures.push('Only pull_request, push and workflow_dispatch triggers are allowed');
   }
+  const isManualDispatchOnly = events.length === 1 && events[0] === 'workflow_dispatch';
   if (!record(workflow.jobs) || Object.keys(workflow.jobs).length === 0) return [...failures, 'Workflow must define jobs'];
 
   for (const [id, job] of Object.entries(workflow.jobs)) {
@@ -58,7 +60,9 @@ export function auditWorkflow(source: string): string[] {
       fail('Job must be a mapping');
       continue;
     }
-    if (!record(job.permissions) || JSON.stringify(job.permissions) !== '{"contents":"read"}') {
+    const serializedPermissions = record(job.permissions) ? JSON.stringify(job.permissions) : '';
+    const allowsReleaseWrite = isManualDispatchOnly && manualReleaseJobPattern.test(id) && serializedPermissions === '{"contents":"write"}';
+    if (serializedPermissions !== '{"contents":"read"}' && !allowsReleaseWrite) {
       fail('Job permissions must be contents: read only');
     }
     if (typeof job['runs-on'] !== 'string' || !hostedRunners.has(job['runs-on'])) fail('Job must use an approved GitHub-hosted runner');

@@ -80,6 +80,7 @@ import { canonicalPath } from '../lib/canonical-path.js';
 import { signalTree } from '../env/child.js';
 import { wslProject } from '../env/wsl.js';
 import { signalWslListener } from '../env/wsl-processes.js';
+import { hasWorkbenchProfile } from '../workbench/store.js';
 
 const logger = log('server');
 
@@ -706,7 +707,7 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
           return;
         }
         // In place the outside agent runs the folder's server and the Onlook Agent has no setup tools, so nothing would answer a Start (ONL-3462).
-        if (isShownInPlace(worktree)) return;
+        if (isShownInPlace(worktree) && !hasWorkbenchProfile(worktree)) return;
         pendingFor(worktree).pressedStart();
         broadcastFor(worktree);
         const named = new Set(intent.entryIds ?? []);

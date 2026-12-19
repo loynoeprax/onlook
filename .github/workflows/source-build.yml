@@ -21,7 +21,6 @@ jobs:
       contents: read
     env:
       STUDIO_CLOUD_BUILD: '0'
-      STUDIO_TELEMETRY: '0'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -35,7 +34,7 @@ jobs:
       - name: Build source app
         run: bun run build
       - name: Upload built Studio bundle
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: onlook-studio-out
           path: apps/studio/out

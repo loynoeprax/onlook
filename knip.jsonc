@@ -9,7 +9,7 @@
       "entry": ["scripts/*.ts", "tests/**/*.{e2e,live,test}.ts", "tests/bridge.ts", "tests/e2e/{launch,contract}.ts"],
       "project": ["scripts/**/*.ts", "tests/**/*.ts", "!tests/apparatus/**"],
       // Declared by apps/studio only; root scripts and suites reach them through the shared install.
-      "ignoreDependencies": ["semver", "electron-builder", "yaml", "electron"]
+      "ignoreDependencies": ["electron-builder", "yaml", "electron"]
     },
     "apps/studio": {
       "entry": [

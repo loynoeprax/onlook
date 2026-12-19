@@ -134,6 +134,7 @@ export function RailView({ view, onView, head, foot, codeEnabled = false }: Rail
   );
 }
 
+/** @parked ONL-2563 */
 export function Rail({ head, foot }: Pick<RailViewProps, 'head' | 'foot'>): React.JSX.Element {
   const codeEnabled = useSettingsStore((state) => state.experimentalCodePanel);
   const view = useCanvasStore((state) => state.leftPanelView);

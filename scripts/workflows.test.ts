@@ -72,10 +72,16 @@ test('repository dependency installs use the committed lockfile and an exact Bun
     for (const job of Object.values(workflow(file).parsed.jobs)) {
       const steps = job.steps ?? [];
       const setup = steps.filter((step) => step.uses?.startsWith('oven-sh/setup-bun@'));
-      expect(setup).toHaveLength(1);
-      expect(setup[0]?.with?.['bun-version']).toMatch(/^\d+\.\d+\.\d+$/);
+      const runsBun = steps.some((step) => /\bbunx?\b/.test(step.run ?? ''));
+      if (runsBun || setup.length > 0) {
+        expect(setup).toHaveLength(1);
+        expect(setup[0]?.with?.['bun-version']).toMatch(/^\d+\.\d+\.\d+$/);
+      }
+      const allowedInstalls = String(job['runs-on']).startsWith('macos-')
+        ? ['bun install --frozen-lockfile', "bun install --frozen-lockfile --cpu='*'"]
+        : ['bun install --frozen-lockfile'];
       for (const install of steps.filter((step) => step.run?.includes('bun install'))) {
-        expect(install.run).toBe('bun install --frozen-lockfile');
+        expect(allowedInstalls).toContain(install.run ?? '');
       }
     }
   }
@@ -111,6 +117,11 @@ test('the source build runs only on main pushes and manual runs', () => {
     { uses: 'oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6', with: { 'bun-version': '1.4.2' } },
     { name: 'Install dependencies', run: 'bun install --frozen-lockfile' },
     { name: 'Build source app', run: 'bun run build' },
+    {
+      name: 'Upload built Studio bundle',
+      uses: 'actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02',
+      with: { name: 'onlook-studio-out', path: 'apps/studio/out', 'retention-days': 7 },
+    },
   ]);
   expect(source).not.toContain('STUDIO_WORKOS_CLIENT_ID');
   expect(source).not.toContain('STUDIO_CLOUD_URL');

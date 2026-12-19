@@ -42,6 +42,7 @@ const NAV = [
 
 type PromptHandoff = { phase: 'idle' } | { phase: 'awaiting-close'; text: string };
 
+/** @parked ONL-2468 */
 export function TipsDialog(): React.JSX.Element {
   const codeEnabled = useSettingsStore((state) => state.experimentalCodePanel);
   const isOpen = useTipsStore((s) => s.isOpen);

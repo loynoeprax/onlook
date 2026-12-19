@@ -1,11 +1,13 @@
+import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import type {
   DesignWritePolicy,
   ProjectWorkbenchProfile,
   TurnCheckpoint,
   WorkbenchTask,
 } from '@studio/events';
+import { canonicalPath } from '../lib/canonical-path.js';
 import { defineDomain } from '../state/store.js';
 
 interface WorkbenchStateDoc {
@@ -29,6 +31,28 @@ function readDoc(): WorkbenchStateDoc {
   };
 }
 
+function readByWorkspacePath<T>(records: Record<string, T>, workspacePath: string): T | undefined {
+  const canonical = canonicalPath(workspacePath);
+  if (Object.hasOwn(records, canonical)) return records[canonical];
+  if (Object.hasOwn(records, workspacePath)) return records[workspacePath];
+  const resolved = resolve(workspacePath);
+  if (Object.hasOwn(records, resolved)) return records[resolved];
+  return undefined;
+}
+
+function writeByWorkspacePath<T>(records: Record<string, T>, rawPath: string, canonical: string, value: T): Record<string, T> {
+  const next = { ...records };
+  if (rawPath !== canonical && Object.hasOwn(next, rawPath)) {
+    delete next[rawPath];
+  }
+  const resolved = resolve(rawPath);
+  if (resolved !== canonical && Object.hasOwn(next, resolved)) {
+    delete next[resolved];
+  }
+  next[canonical] = value;
+  return next;
+}
+
 function detectDefaultDesignSpec(workspacePath: string): string {
   const localSpec = join(workspacePath, 'DESIGN.md');
   if (existsSync(localSpec)) return localSpec;
@@ -37,10 +61,15 @@ function detectDefaultDesignSpec(workspacePath: string): string {
   return '';
 }
 
+function normalizeTaskId(id: string): string {
+  const cleaned = id.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '');
+  return cleaned || `task-${randomUUID().slice(0, 8)}`;
+}
+
 function normalizeProfile(profile: ProjectWorkbenchProfile): ProjectWorkbenchProfile {
   const now = profile.updatedAt || new Date().toISOString();
   const existingTasks = Array.isArray(profile.tasks) && profile.tasks.length > 0
-    ? profile.tasks
+    ? profile.tasks.map((task) => ({ ...task, id: normalizeTaskId(task.id) }))
     : [
         {
           id: 'task-default',
@@ -75,33 +104,34 @@ export function defaultProfileFor(
   workspacePath: string,
   overrides: Partial<ProjectWorkbenchProfile> = {},
 ): ProjectWorkbenchProfile {
-  const isGit = existsSync(join(workspacePath, '.git'));
+  const canonical = canonicalPath(workspacePath);
+  const isGit = existsSync(join(canonical, '.git'));
   const defaultPolicy: DesignWritePolicy = isGit ? 'sandbox' : 'free';
   const now = new Date().toISOString();
   const base: ProjectWorkbenchProfile = {
-    workspacePath,
+    workspacePath: canonical,
     stage: 'design',
     designWritePolicy: defaultPolicy,
-    designSpecPath: detectDefaultDesignSpec(workspacePath),
+    designSpecPath: detectDefaultDesignSpec(canonical),
     devCommand: '',
-    verifyCommand: detectDefaultVerifyCommand(workspacePath),
+    verifyCommand: detectDefaultVerifyCommand(canonical),
     deployCommand: '',
     requirementSummary: '',
     acceptanceCriteria: [],
     updatedAt: now,
     ...overrides,
   };
-  return normalizeProfile(base);
+  return normalizeProfile({ ...base, workspacePath: canonicalPath(base.workspacePath) });
 }
 
 export function hasWorkbenchProfile(workspacePath: string): boolean {
   const doc = readDoc();
-  return doc.profiles[workspacePath] !== undefined;
+  return readByWorkspacePath(doc.profiles, workspacePath) !== undefined;
 }
 
 export function activeTaskScopeFor(workspacePath: string): string | undefined {
   const doc = readDoc();
-  const existing = doc.profiles[workspacePath];
+  const existing = readByWorkspacePath(doc.profiles, workspacePath);
   if (existing === undefined) return undefined;
   const normalized = normalizeProfile(existing);
   const taskId = normalized.activeTaskId;
@@ -110,42 +140,41 @@ export function activeTaskScopeFor(workspacePath: string): string | undefined {
 
 export function getWorkbenchProfile(workspacePath: string): ProjectWorkbenchProfile {
   const doc = readDoc();
-  const existing = doc.profiles[workspacePath];
-  if (existing !== undefined) return normalizeProfile(existing);
-  return defaultProfileFor(workspacePath);
+  const canonical = canonicalPath(workspacePath);
+  const existing = readByWorkspacePath(doc.profiles, workspacePath);
+  if (existing !== undefined) return normalizeProfile({ ...existing, workspacePath: canonical });
+  return defaultProfileFor(canonical);
 }
 
 export function saveWorkbenchProfile(profile: ProjectWorkbenchProfile): ProjectWorkbenchProfile {
   const doc = readDoc();
+  const canonical = canonicalPath(profile.workspacePath);
   const next: ProjectWorkbenchProfile = normalizeProfile({
     ...profile,
+    workspacePath: canonical,
     updatedAt: new Date().toISOString(),
   });
   domain.write({
     ...doc,
-    profiles: {
-      ...doc.profiles,
-      [next.workspacePath]: next,
-    },
+    profiles: writeByWorkspacePath(doc.profiles, profile.workspacePath, canonical, next),
   });
   return next;
 }
 
 export function listCheckpoints(workspacePath: string): TurnCheckpoint[] {
   const doc = readDoc();
-  return doc.checkpoints[workspacePath] ?? [];
+  return readByWorkspacePath(doc.checkpoints, workspacePath) ?? [];
 }
 
 export function pushCheckpoint(checkpoint: TurnCheckpoint): TurnCheckpoint[] {
   const doc = readDoc();
-  const existing = doc.checkpoints[checkpoint.workspacePath] ?? [];
-  const next = [checkpoint, ...existing].slice(0, MAX_CHECKPOINTS_PER_PROJECT);
+  const canonical = canonicalPath(checkpoint.workspacePath);
+  const normalizedCheckpoint: TurnCheckpoint = { ...checkpoint, workspacePath: canonical };
+  const existing = readByWorkspacePath(doc.checkpoints, checkpoint.workspacePath) ?? [];
+  const next = [normalizedCheckpoint, ...existing].slice(0, MAX_CHECKPOINTS_PER_PROJECT);
   domain.write({
     ...doc,
-    checkpoints: {
-      ...doc.checkpoints,
-      [checkpoint.workspacePath]: next,
-    },
+    checkpoints: writeByWorkspacePath(doc.checkpoints, checkpoint.workspacePath, canonical, next),
   });
   return next;
 }

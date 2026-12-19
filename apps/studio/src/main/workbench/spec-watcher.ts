@@ -211,7 +211,7 @@ export function ensureSpecWatcher(workspacePath: string, onChange?: SpecChangeLi
   configureWatchers(entry);
 }
 
-export function stopSpecWatcher(workspacePath: string): void {
+function stopSpecWatcher(workspacePath: string): void {
   const key = resolve(workspacePath);
   const entry = entries.get(key);
   if (!entry) return;
@@ -221,9 +221,7 @@ export function stopSpecWatcher(workspacePath: string): void {
 }
 
 export function stopAllSpecWatchers(): void {
-  for (const entry of entries.values()) {
-    clearTimers(entry);
-    closeWatchers(entry);
+  for (const key of [...entries.keys()]) {
+    stopSpecWatcher(key);
   }
-  entries.clear();
 }

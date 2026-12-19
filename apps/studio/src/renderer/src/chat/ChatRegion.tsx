@@ -21,7 +21,7 @@ import { useConnectorsMenuMaxHeight } from './connectors/useConnectorsMenuMaxHei
 import { ChatComposerDrawer, type ChatComposerInputHandle } from '@astryxdesign/core/Chat';
 import { useToast } from '@astryxdesign/core/Toast';
 import { ChatPanel, isComposerConnected, isOfferingNextTasks, placeNextTasks, isSignInShaped, signInLineTurn, signInPlacement, type ChatStrings, type ComposerFacts, type ComposerSlots, type ComposerStatus, type ConnectionRemedy, type NextTaskPick, type ToolFrameLinks } from '@studio/chat-ui';
-import { askedSetupFailure, isInPlaceWorkspace, localPort, matchServerPort, notificationInvitationAsks, frameLinkMarkdown, parseFrameLink, parseTabLink, latestSetupTurnSteps, resendOfLastPrompt, retriesAsSetupAsk, selectedModel, setupTurnCards, type SetupStepsLive, type EffortLevel, type ResumeMethod, type HarnessId, type ModelRefusal, type QuestionAnswers, type RetryPrompt } from '@studio/events';
+import { askedSetupFailure, emptyState, isInPlaceWorkspace, localPort, matchServerPort, notificationInvitationAsks, frameLinkMarkdown, parseFrameLink, parseTabLink, latestSetupTurnSteps, resendOfLastPrompt, retriesAsSetupAsk, selectedModel, setupTurnCards, type AntigravitySetupState, type SetupStepsLive, type EffortLevel, type ResumeMethod, type HarnessId, type ModelRefusal, type QuestionAnswers, type RetryPrompt } from '@studio/events';
 import { useLatestRef } from '../useLatestRef.js';
 import { failedSetupLineKey, narrationFor, usePaintedCreateState } from '../create/projectCreate.js';
 import { hasLiveEntry, useServerStore } from '../server/store.js';
@@ -110,6 +110,7 @@ import { providerNotice, providerNoticeDueAt } from './providerNotice.js';
 import { transcriptStructureOf } from '@studio/events';
 import type { ManualComposerDraft } from './agentSwitch.js';
 import { requestComposerFocus, useComposerRequest } from './composerRequest.js';
+import { Dialog } from '../overlay/Dialog.js';
 import { NotificationInvitation, useNotificationControls } from '../notifications/NotificationSurfaces.js';
 import { studio } from '../bridge.js';
 import './chat.css';
@@ -154,12 +155,60 @@ function canvasNameOf(id: string): string | undefined {
   return useArtifactListing.getState().records?.find((artifact) => artifact.id === id)?.title || undefined;
 }
 
+export interface AntigravitySetupSlotProps {
+  state: AntigravitySetupState;
+  onClose: () => void;
+  onRecheck: () => void;
+}
+
+function DefaultAntigravitySetupDialog({
+  state,
+  onClose,
+  onRecheck,
+}: AntigravitySetupSlotProps): React.JSX.Element {
+  return (
+    <Dialog
+      isOpen
+      onOpenChange={(isOpen) => {
+        if (!isOpen) onClose();
+      }}
+      purpose="form"
+      width="min(520px, 92vw)"
+      maxHeight="84vh"
+      padding={5}
+      aria-label="Set up Antigravity CLI"
+      data-testid="antigravity-setup-dialog"
+    >
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 12, fontSize: 12.5 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+          <div style={{ fontSize: 14.5, fontWeight: 650 }}>Set up Antigravity (agy CLI)</div>
+          <button type="button" onClick={onClose}>Close</button>
+        </div>
+        <code>{state.installCommand}</code>
+        <code>{state.loginCommand}</code>
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+          <button type="button" onClick={() => void studio().openTerminal()}>Open Terminal</button>
+          <button type="button" disabled={state.status === 'checking'} onClick={onRecheck}>
+            {state.status === 'checking' ? 'Checking…' : 'Re-check Connection'}
+          </button>
+        </div>
+      </div>
+    </Dialog>
+  );
+}
+
+function renderDefaultAntigravitySetup(props: AntigravitySetupSlotProps): ReactNode {
+  return <DefaultAntigravitySetupDialog {...props} />;
+}
+
 export function ChatRegion({
   moreMenu,
   overlay,
+  renderAntigravitySetup,
 }: {
   moreMenu?: ReactNode;
   overlay?: ReactNode;
+  renderAntigravitySetup?: (props: AntigravitySetupSlotProps) => ReactNode;
 } = {}): React.JSX.Element {
   const workspace = useWorkspaceStore((state) => state.workspace);
   const session = useAgentSession(workspace?.workspacePath);
@@ -505,17 +554,36 @@ export function ChatRegion({
   const configuredHarness = useSettingsStore((s) => s.harness);
   const setGlobalHarness = useSettingsStore((s) => s.setHarness);
   const hasWorkbenchProfile = useWorkbenchStore((s) => s.profile !== null);
-  const harnessId =
-    session.state.harnessId ??
-    session.connection.harness ??
-    (hasChosenHarness ? configuredHarness : undefined);
-  const needsEnginePick = !hasChosenHarness && session.state.harnessId === undefined;
+  const [localPickedHarness, setLocalPickedHarness] = useState<HarnessId | null>(null);
+  const needsEnginePick =
+    !hasChosenHarness &&
+    localPickedHarness === null &&
+    session.state.harnessId === undefined &&
+    session.announcedSessionId === undefined &&
+    !workspacePath &&
+    !DEV_CWD;
+  const harnessId = needsEnginePick
+    ? undefined
+    : (session.state.harnessId ??
+      session.connection.harness ??
+      localPickedHarness ??
+      configuredHarness);
   const setupClaude = useAgentSetupStore((state) => state.claude);
   const setupCodex = useAgentSetupStore((state) => state.codex);
-  const connection = connectionForChat(session.connection, setupCodex);
+  const isPreWorkspaceOrPick = (!workspacePath && !DEV_CWD) || needsEnginePick;
+  const connection = isPreWorkspaceOrPick
+    ? ({ status: 'ok', ...(harnessId === undefined ? {} : { harness: harnessId }) } as const)
+    : connectionForChat(session.connection, setupCodex);
   const [setupOpen, setSetupOpen] = useState<HarnessId | null>(null);
-  const otherHarness = harnessId === 'codex' ? 'claude' : 'codex';
-  const otherReady = otherHarness === 'codex' ? isCodexConnected(setupCodex) : isClaudeConnected(setupClaude);
+  const codexReady = isCodexConnected(setupCodex);
+  const claudeReady = isClaudeConnected(setupClaude);
+  const otherHarness: HarnessId =
+    harnessId === 'codex'
+      ? 'claude'
+      : harnessId === 'antigravity'
+        ? (codexReady || !claudeReady ? 'codex' : 'claude')
+        : 'codex';
+  const otherReady = otherHarness === 'codex' ? codexReady : claudeReady;
   const pendingRefill = chat.pendingRefill;
   const switchPhase = chat.switch;
   const isAgentSwitchBusy = session.state.isStreaming || isSendInFlight || isSwitching || recall.isRestoring;
@@ -554,7 +622,7 @@ export function ChatRegion({
   const limitClock = chat.limitClock;
   useEffect(() => model.watchLimits(session.state.limits ?? []), [model, session.state.limits, limitClock]);
   useEffect(() => {
-    model.reportLimits(transcriptStructure, harnessId === 'codex' ? 'codex' : 'claude', session.announcedSessionId, session.liveErrors);
+    model.reportLimits(transcriptStructure, harnessId ?? 'claude', session.announcedSessionId, session.liveErrors);
   }, [model, transcriptStructure, session.announcedSessionId, session.liveErrors, harnessId]);
 
   // Nothing to change yet while the canvas is empty on every page (ONL-2744).
@@ -725,18 +793,35 @@ export function ChatRegion({
   const handleSelectEngine = useCallback(
     (picked: HarnessId): void => {
       setRepoCommandStatus(undefined);
-      void setGlobalHarness(picked);
       if (picked === 'antigravity') {
         void useAgentSetupStore.getState().checkAntigravity(true);
       }
-      if (workspacePath && session.state.harnessId !== undefined && session.state.harnessId !== picked) {
-        const ready =
-          picked === 'antigravity'
-            ? isAntigravityConnected(useAgentSetupStore.getState().antigravity)
-            : picked === 'codex'
-              ? isCodexConnected(setupCodex)
-              : isClaudeConnected(setupClaude);
-        onSwitchAgent(picked, ready, undefined, true);
+      const ready =
+        picked === 'antigravity'
+          ? isAntigravityConnected(useAgentSetupStore.getState().antigravity)
+          : picked === 'codex'
+            ? isCodexConnected(setupCodex)
+            : isClaudeConnected(setupClaude);
+      if (workspacePath) {
+        if (!ready) {
+          if (session.state.harnessId !== undefined && session.state.harnessId !== picked) {
+            onSwitchAgent(picked, false, undefined, true);
+          } else {
+            setSetupOpen(picked);
+          }
+          return;
+        }
+        setLocalPickedHarness(picked);
+        void setGlobalHarness(picked);
+        if (session.state.harnessId !== undefined && session.state.harnessId !== picked) {
+          onSwitchAgent(picked, true, undefined, true);
+        }
+        return;
+      }
+      setLocalPickedHarness(picked);
+      void setGlobalHarness(picked);
+      if (!ready) {
+        setSetupOpen(picked);
       }
     },
     [setGlobalHarness, workspacePath, session.state.harnessId, setupCodex, setupClaude, onSwitchAgent],
@@ -769,6 +854,16 @@ export function ChatRegion({
           ? { ...controls, combinedLabel: 'Select AI Engine (Antigravity · Codex · Claude)' }
           : controls,
         permission: hasConnectors ? permissionControl : undefined,
+        ...(!needsEnginePick && (!isInPlace || hasWorkbenchProfile)
+          ? {
+              agentAction: {
+                harness: otherHarness,
+                ready: otherReady,
+                isDisabled: isAgentSwitchBusy || isAgentSwitching,
+                onClick: () => onSwitchAgent(otherHarness, otherReady, undefined, true),
+              },
+            }
+          : {}),
         enginePicker,
       }),
       actions: (
@@ -900,6 +995,13 @@ export function ChatRegion({
     [
       controls,
       needsEnginePick,
+      isInPlace,
+      hasWorkbenchProfile,
+      otherHarness,
+      otherReady,
+      isAgentSwitchBusy,
+      isAgentSwitching,
+      onSwitchAgent,
       enginePicker,
       moreMenu,
       hasConnectors,
@@ -974,8 +1076,15 @@ export function ChatRegion({
   }, [isSwitching, submitChat]);
 
   useEffect(() => {
-    syncSessionToProductionStore(workspacePath, session.state);
-  }, [workspacePath, session.state]);
+    syncSessionToProductionStore(hasWorkbenchProfile ? workspacePath : undefined, session.state);
+  }, [hasWorkbenchProfile, workspacePath, session.state]);
+
+  useEffect(
+    () => () => {
+      syncSessionToProductionStore(undefined, emptyState);
+    },
+    [],
+  );
 
   const [repoCommandStatus, setRepoCommandStatus] = useState<ComposerStatus | undefined>(undefined);
   const unsupportedPdf = attachmentAgent === 'codex' ? attachments.state.drafts.find((draft) => draft.ref.mediaType === 'application/pdf')?.name : undefined;
@@ -1044,19 +1153,25 @@ export function ChatRegion({
     };
   }, [needsEnginePick, harnessId, session.connection, setupAntigravity]);
 
+  const creatingRepoRef = useRef(false);
   const pendingAutoWorkspacePrompt = useRef<{ cwd: string; text: string } | null>(null);
   useEffect(() => {
     const pending = pendingAutoWorkspacePrompt.current;
     if (
       pending !== null &&
       workspacePath === pending.cwd &&
+      session.sessionCwd === pending.cwd &&
       session.announcedSessionId !== undefined &&
       !session.state.isStreaming
     ) {
       pendingAutoWorkspacePrompt.current = null;
-      void submitChat({ text: pending.text });
+      void submitChat({ text: pending.text }).then((result) => {
+        if (result.outcome === 'accepted') {
+          model.put('');
+        }
+      });
     }
-  }, [workspacePath, session.announcedSessionId, session.state.isStreaming, submitChat]);
+  }, [workspacePath, session.sessionCwd, session.announcedSessionId, session.state.isStreaming, submitChat, model]);
 
   const shownComposerSlots = useMemo<ComposerSlots>(
     () => ({ ...composerSlots, aboveComposer: ({ isComposerHeld, isQuestionOpen }: ComposerFacts) => <div style={{ display: 'flex', width: '100%', flexDirection: 'column', alignItems: 'flex-start', gap: 'var(--spacing-2)' }}>
@@ -1405,8 +1520,9 @@ export function ChatRegion({
     setupStrings().setup,
   ).state;
 
+  const isClaudeConnection = session.connection.harness === undefined || session.connection.harness === 'claude';
   const signInWhere = signInPlacement(session.state);
-  const signInTurnId = signInLineTurn(session.state, startHold !== null);
+  const signInTurnId = isClaudeConnection ? signInLineTurn(session.state, startHold !== null) : undefined;
   const isSignInBusy = setupInFlight.claude.signIn || setupInFlight.claude.detect || setupInFlight.claude.check;
   const isSignInSetAside = signInTurnId !== undefined && signInSetAsideTurn === signInTurnId && isSetAsideable(signInState);
   const signInPending = signInState.state === 'signing-in' ? t('onboarding.setup.claude.signingIn.title') : signInState.state === 'checking' ? t('onboarding.setup.claude.checking.title') : undefined;
@@ -1416,7 +1532,7 @@ export function ChatRegion({
     isRejected: session.state.failedTurn?.code === 'credential_rejected',
     isDisabled: isSignInBusy || !canStartSignIn(signInState),
   } : undefined;
-  const signInCard = startHold !== null ? <HeldAgentChoice startHold={startHold} /> : !isSignInShaped(session.connection) ? undefined : (
+  const signInCard = startHold !== null ? <HeldAgentChoice startHold={startHold} /> : !isClaudeConnection || !isSignInShaped(session.connection) ? undefined : (
     <SignInNotice
       state={signInState}
       strings={setupStrings().ui}
@@ -1461,10 +1577,26 @@ export function ChatRegion({
   }, [rowHarness, claudePlan]);
 
   const setupHost =
-    setupOpen === null ? null : <SetupDialogHost key={setupOpen} harness={setupOpen} entryPoint="editor" onClose={() => setSetupOpen(null)} />;
+    setupOpen === null ? null : setupOpen === 'antigravity' ? (
+      <div key="antigravity" style={{ display: 'contents' }}>
+        {(renderAntigravitySetup ?? renderDefaultAntigravitySetup)({
+          state: setupAntigravity,
+          onClose: () => setSetupOpen(null),
+          onRecheck: () => {
+            void checkAntigravity(true).then(() => {
+              if (workspacePath && useAgentSetupStore.getState().antigravity.status === 'ready') {
+                session.startSession(workspacePath);
+              }
+            });
+          },
+        })}
+      </div>
+    ) : (
+      <SetupDialogHost key={setupOpen} harness={setupOpen} entryPoint="editor" onClose={() => setSetupOpen(null)} />
+    );
 
   // Kept mounted across a Project switch: the host's unmount cancels the sign-in still running in main (ONL-2743).
-  if (isSwitching) return <ChatPanelFrame harness={harnessId}>{setupHost}</ChatPanelFrame>;
+  if (isSwitching) return <ChatPanelFrame harness={harnessId}>{[null, null, setupHost]}</ChatPanelFrame>;
 
   return (
     <ChatPanelFrame
@@ -1524,6 +1656,8 @@ export function ChatRegion({
           onSend: async (text, onSubmitting) => {
             const createRepoReq = parseChatCreateRepoCommand(text);
             if (createRepoReq) {
+              if (creatingRepoRef.current) return;
+              creatingRepoRef.current = true;
               setRepoCommandStatus({ type: 'warning', message: `Creating GitHub repo "${createRepoReq.name}"…` });
               onSubmitting?.();
               try {
@@ -1536,6 +1670,7 @@ export function ChatRegion({
                   showToast({ body: res.error, type: 'error' });
                   return;
                 }
+                model.put('');
                 setRepoCommandStatus(undefined);
                 showToast({ body: `Created ${res.repoUrl} and opened on branch main.`, type: 'info' });
                 await refreshProjects();
@@ -1547,6 +1682,8 @@ export function ChatRegion({
                 const msg = error instanceof Error ? error.message : 'Failed to create GitHub repository';
                 setRepoCommandStatus({ type: 'error', message: msg });
                 showToast({ body: msg, type: 'error' });
+              } finally {
+                creatingRepoRef.current = false;
               }
               return;
             }
@@ -1560,7 +1697,8 @@ export function ChatRegion({
             }
             if (!workspacePath && !DEV_CWD) {
               const trimmed = text.trim();
-              if (!trimmed) return;
+              if (!trimmed || creatingRepoRef.current) return;
+              creatingRepoRef.current = true;
               const asciiWords = trimmed
                 .toLowerCase()
                 .replace(/[^a-z0-9]+/g, '-')
@@ -1584,6 +1722,7 @@ export function ChatRegion({
                   useWorkbenchStore.getState().openImportModal('local');
                   return;
                 }
+                model.put('');
                 setRepoCommandStatus(undefined);
                 pendingAutoWorkspacePrompt.current = { cwd: res.workspace.workspacePath, text: trimmed };
                 await refreshProjects();
@@ -1595,6 +1734,8 @@ export function ChatRegion({
                 const msg = error instanceof Error ? error.message : 'Create or open a project workspace first.';
                 setRepoCommandStatus({ type: 'error', message: msg });
                 useWorkbenchStore.getState().openImportModal('local');
+              } finally {
+                creatingRepoRef.current = false;
               }
               return;
             }

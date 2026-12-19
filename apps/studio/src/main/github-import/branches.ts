@@ -8,7 +8,7 @@ export function headBranches(output: string): string[] {
   });
 }
 
-/** @parked ONL-3182 — the picker offers no branch control today; cloning a branch other than the default needs this list. */
+// The picker offers no branch control today; cloning a branch other than the default needs this list (ONL-3182).
 export async function listRemoteBranches(credential: Extract<GithubCredential, { status: 'ready' }>): Promise<string[]> {
   return withGitCredential(credential, async (run) => {
     const result = await run(['ls-remote', '--heads', '--', credential.remoteUrl], { timeoutMs: 25_000 });

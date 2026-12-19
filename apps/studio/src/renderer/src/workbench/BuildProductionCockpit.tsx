@@ -1,11 +1,15 @@
 import { useEffect, useMemo, useState } from 'react';
-import type { ToolCallView } from '@studio/events';
+import type { ToolCallView, TouchedFileView } from '@studio/events';
 import { submitChatPrompt } from '../chat/submitRegistry.js';
 import { useServerStore } from '../server/store.js';
+import { useWorkspaceStore } from '../workspace/store.js';
 import { GlyphUndo } from '../icons/glyphs.js';
 import { useWorkbenchStore } from './store.js';
 import { useProductionStore } from './productionStore.js';
 import './workbench.css';
+
+const EMPTY_TOOL_CALLS: readonly ToolCallView[] = [];
+const EMPTY_TOUCHED_FILES: readonly TouchedFileView[] = [];
 
 type FeedFilter = 'all' | 'writes' | 'errors';
 
@@ -69,25 +73,44 @@ export function BuildProductionCockpit({
   onOpenFile: (path: string) => void;
 }): React.JSX.Element {
   const prod = useProductionStore();
+  const wsPath = useWorkspaceStore((s) => s.workspace?.workspacePath);
+  const profilePath = useWorkbenchStore((s) => s.profile?.workspacePath);
+  const workspacePath = wsPath ?? profilePath ?? null;
   const diffReport = useWorkbenchStore((s) => s.diffReport);
   const checkpoints = useWorkbenchStore((s) => s.checkpoints);
   const revertCheckpoint = useWorkbenchStore((s) => s.revertCheckpoint);
   const servers = useServerStore((s) => s.entries);
+
+  const isCurrentWorkspace = Boolean(workspacePath) && prod.workspacePath === workspacePath;
+  const isStreaming = isCurrentWorkspace && prod.isStreaming;
+  const toolCalls = isCurrentWorkspace ? prod.toolCalls : EMPTY_TOOL_CALLS;
+  const touchedFiles = isCurrentWorkspace ? prod.touchedFiles : EMPTY_TOUCHED_FILES;
+  const awaitingApproval = isCurrentWorkspace ? prod.awaitingApproval : EMPTY_TOOL_CALLS;
+  const turnPhase = isCurrentWorkspace ? prod.turnPhase : undefined;
+  const latestThinking = isCurrentWorkspace ? prod.latestThinking : undefined;
+  const latestTokens = isCurrentWorkspace ? prod.latestTokens : undefined;
+  const harnessId = isCurrentWorkspace ? prod.harnessId : undefined;
+  const diffFiles =
+    diffReport && (!workspacePath || diffReport.workspacePath === workspacePath)
+      ? diffReport.files
+      : [];
 
   const [filter, setFilter] = useState<FeedFilter>('all');
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [restoreNotice, setRestoreNotice] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!prod.isStreaming) return;
+    if (!isStreaming) return;
     const id = window.setInterval(() => setNowMs(Date.now()), 1000);
     return () => window.clearInterval(id);
-  }, [prod.isStreaming]);
+  }, [isStreaming]);
 
   const elapsedMs =
-    prod.isStreaming && typeof prod.turnStartedAt === 'number'
+    isStreaming && typeof prod.turnStartedAt === 'number'
       ? Math.max(0, nowMs - prod.turnStartedAt)
-      : prod.latestDurationMs;
+      : isCurrentWorkspace
+        ? prod.latestDurationMs
+        : undefined;
 
   const liveServer = servers.find((s) => s.status === 'running' || s.ports.some((p) => p.measured === 'live'));
   const livePort = liveServer?.ports.find((p) => p.measured === 'live')?.port ?? liveServer?.port;
@@ -96,17 +119,17 @@ export function BuildProductionCockpit({
     let completed = 0;
     let failed = 0;
     let running = 0;
-    for (const c of prod.toolCalls) {
+    for (const c of toolCalls) {
       if (isErrorCall(c)) failed += 1;
       else if (c.status === 'in_progress' || c.status === 'pending' || c.displayStatus === 'in_progress') running += 1;
       else completed += 1;
     }
-    return { total: prod.toolCalls.length, completed, failed, running };
-  }, [prod.toolCalls]);
+    return { total: toolCalls.length, completed, failed, running };
+  }, [toolCalls]);
 
   const mergedFiles = useMemo<MergedFileEntry[]>(() => {
     const map = new Map<string, MergedFileEntry>();
-    for (const f of diffReport?.files ?? []) {
+    for (const f of diffFiles) {
       map.set(f.path, {
         path: f.path,
         statusLabel: f.status === 'blocked' ? 'Blocked' : f.status === 'warning' ? 'Protected' : 'Changed',
@@ -116,7 +139,7 @@ export function BuildProductionCockpit({
         isProtected: f.isProtected,
       });
     }
-    for (const tf of prod.touchedFiles) {
+    for (const tf of touchedFiles) {
       const existing = map.get(tf.path);
       const label =
         tf.status === 'editing'
@@ -146,7 +169,7 @@ export function BuildProductionCockpit({
       });
     }
     return Array.from(map.values());
-  }, [diffReport?.files, prod.touchedFiles]);
+  }, [diffFiles, touchedFiles]);
 
   const totals = useMemo(() => {
     let add = 0;
@@ -159,19 +182,19 @@ export function BuildProductionCockpit({
   }, [mergedFiles]);
 
   const visibleCalls = useMemo(() => {
-    const ordered = [...prod.toolCalls].reverse();
+    const ordered = [...toolCalls].reverse();
     if (filter === 'writes') return ordered.filter(isWriteCall);
     if (filter === 'errors') return ordered.filter(isErrorCall);
     return ordered;
-  }, [prod.toolCalls, filter]);
+  }, [toolCalls, filter]);
 
-  const producerStatus = prod.awaitingApproval.length > 0
-    ? { label: `Awaiting approval (${prod.awaitingApproval.length})`, tone: 'warn' as const }
-    : prod.isStreaming
-      ? { label: prod.turnPhase === 'compacting' ? 'Compacting' : 'Producing', tone: 'live' as const }
-      : stats.failed > 0 && prod.toolCalls.length > 0
+  const producerStatus = awaitingApproval.length > 0
+    ? { label: `Awaiting approval (${awaitingApproval.length})`, tone: 'warn' as const }
+    : isStreaming
+      ? { label: turnPhase === 'compacting' ? 'Compacting' : 'Producing', tone: 'live' as const }
+      : stats.failed > 0 && toolCalls.length > 0
         ? { label: `Done (${stats.failed} error${stats.failed > 1 ? 's' : ''})`, tone: 'warn' as const }
-        : prod.toolCalls.length > 0
+        : toolCalls.length > 0
           ? { label: 'Completed', tone: 'ok' as const }
           : { label: 'Ready', tone: 'idle' as const };
 
@@ -199,7 +222,7 @@ export function BuildProductionCockpit({
                 }}
               />
             )}
-            <span>{harnessDisplayName(prod.harnessId)}</span>
+            <span>{harnessDisplayName(harnessId)}</span>
           </div>
           <span className="wb-prod-kpi-sub wb-mono">
             {producerStatus.label}
@@ -215,7 +238,7 @@ export function BuildProductionCockpit({
             {stats.failed > 0 && <span className="wb-badge wb-badge-danger">{stats.failed} failed</span>}
           </div>
           <span className="wb-prod-kpi-sub wb-mono">
-            {stats.completed} ok{formatTokens(prod.latestTokens) ? ` · ${formatTokens(prod.latestTokens)}` : ''}
+            {stats.completed} ok{formatTokens(latestTokens) ? ` · ${formatTokens(latestTokens)}` : ''}
           </span>
         </div>
 
@@ -253,7 +276,7 @@ export function BuildProductionCockpit({
           <div className="wb-prod-card-head">
             <div style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
               <span className="wb-prod-card-title">Production Feed</span>
-              {prod.isStreaming && <span className="wb-breathe-dot" style={{ width: 6, height: 6 }} />}
+              {isStreaming && <span className="wb-breathe-dot" style={{ width: 6, height: 6 }} />}
             </div>
             <div className="wb-prod-filters">
               {(['all', 'writes', 'errors'] as const).map((key) => (
@@ -271,10 +294,10 @@ export function BuildProductionCockpit({
           </div>
 
           <div className="wb-prod-feed">
-            {prod.isStreaming && prod.latestThinking && (
+            {isStreaming && latestThinking && (
               <div className="wb-prod-thinking">
                 <span className="wb-breathe-dot" style={{ width: 5.5, height: 5.5, marginTop: 5 }} />
-                <span>{prod.latestThinking.slice(0, 220)}{prod.latestThinking.length > 220 ? '…' : ''}</span>
+                <span>{latestThinking.slice(0, 220)}{latestThinking.length > 220 ? '…' : ''}</span>
               </div>
             )}
 

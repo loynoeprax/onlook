@@ -11,7 +11,12 @@ import type {
   TestStreamEvent,
   VerifyRunResult,
 } from '@studio/events';
-import { runtimeEnvSync } from '../env/shell-env.js';
+import { hostExecutable } from '../env/executable.js';
+import { runtimeEnvSync, type Env } from '../env/shell-env.js';
+import { terminateWindowsTree, windowsLaunch } from '../env/windows.js';
+import { withCurrentWindowsPath } from '../env/windows-path.js';
+import { canonicalPath } from '../lib/canonical-path.js';
+import { setupShell } from '../project-setup/shell.js';
 import { getWorkbenchProfile, saveWorkbenchProfile } from './store.js';
 
 type TestStreamListener = (event: TestStreamEvent) => void;
@@ -19,7 +24,8 @@ type TestStreamListener = (event: TestStreamEvent) => void;
 const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'out', '.next', '.onlook', 'coverage', 'build', '.turbo', '.cache']);
 const MAX_DEPTH = 5;
 const MAX_FILES = 200;
-const TEST_FILE_PATTERN = /(\.(test|spec)\.(ts|tsx|js|jsx|mjs|cjs)|^test-[a-z0-9._-]+\.(ts|js|mjs|cjs)|_test\.(ts|js|mjs))$/i;
+const CONTROL_CHAR_PATTERN = /[\x00-\x1f\x7f]/;
+const TEST_FILE_PATTERN = /^(?:[^\x00-\x1f/\\]+\.(?:test|spec)\.(?:ts|tsx|js|jsx|mjs|cjs)|test-[a-z0-9._-]+\.(?:ts|js|mjs|cjs)|[^\x00-\x1f/\\]+_test\.(?:ts|js|mjs))$/i;
 
 const runningTests = new Map<string, ChildProcess>();
 let streamListener: TestStreamListener = () => {};
@@ -92,22 +98,47 @@ function fileFrameworkFor(filePath: string, source: string, fallback: TestFramew
   return fallback;
 }
 
-function commandForFile(filePath: string, framework: TestFrameworkKind): string {
-  const safePath = filePath.replace(/'/g, "'\\''");
+function runnerArgvForFile(filePath: string, framework: TestFrameworkKind): { bin: string; args: string[] } {
   switch (framework) {
     case 'bun':
-      return `bun test '${safePath}'`;
+      return { bin: 'bun', args: ['test', filePath] };
     case 'vitest':
-      return `npx vitest run '${safePath}'`;
+      return { bin: 'npx', args: ['vitest', 'run', filePath] };
     case 'playwright':
-      return `npx playwright test '${safePath}'`;
+      return { bin: 'npx', args: ['playwright', 'test', filePath] };
     case 'jest':
-      return `npx jest '${safePath}'`;
+      return { bin: 'npx', args: ['jest', filePath] };
     case 'node-test':
-      return `node --test '${safePath}'`;
+      return { bin: 'node', args: ['--test', filePath] };
     case 'node-script':
     default:
-      return `node '${safePath}'`;
+      return { bin: 'node', args: [filePath] };
+  }
+}
+
+function quoteFileArgForPlatform(filePath: string, platform: NodeJS.Platform = process.platform): string {
+  if (platform === 'win32') {
+    return `"${filePath.replace(/["%\r\n]/g, '')}"`;
+  }
+  return `'${filePath.replace(/'/g, "'\\''")}'`;
+}
+
+function commandForFile(filePath: string, framework: TestFrameworkKind, platform: NodeJS.Platform = process.platform): string {
+  const quoted = quoteFileArgForPlatform(filePath, platform);
+  switch (framework) {
+    case 'bun':
+      return `bun test ${quoted}`;
+    case 'vitest':
+      return `npx vitest run ${quoted}`;
+    case 'playwright':
+      return `npx playwright test ${quoted}`;
+    case 'jest':
+      return `npx jest ${quoted}`;
+    case 'node-test':
+      return `node --test ${quoted}`;
+    case 'node-script':
+    default:
+      return `node ${quoted}`;
   }
 }
 
@@ -231,11 +262,13 @@ function collectTestFiles(root: string, dir: string, depth: number, out: string[
   }
   for (const entry of entries) {
     if (out.length >= MAX_FILES) break;
+    if (CONTROL_CHAR_PATTERN.test(entry.name)) continue;
     if (entry.isDirectory()) {
       if (SKIP_DIRS.has(entry.name) || entry.name.startsWith('.')) continue;
       collectTestFiles(root, join(dir, entry.name), depth + 1, out);
     } else if (entry.isFile() && TEST_FILE_PATTERN.test(entry.name)) {
-      out.push(relative(root, join(dir, entry.name)).replace(/\\/g, '/'));
+      const rel = relative(root, join(dir, entry.name)).replace(/\\/g, '/');
+      if (!CONTROL_CHAR_PATTERN.test(rel)) out.push(rel);
     }
   }
 }
@@ -342,32 +375,86 @@ export function parseTestOutputLine(
   return null;
 }
 
-function safeRelativeFile(workspacePath: string, rel: string): string | null {
-  if (!rel || isAbsolute(rel) || rel.includes('..')) return null;
+function safeRelativeFile(workspacePath: string, candidate: string): string | null {
+  if (!candidate || isAbsolute(candidate) || CONTROL_CHAR_PATTERN.test(candidate)) return null;
   const root = resolve(workspacePath);
-  const full = resolve(root, rel);
-  if (!full.startsWith(root)) return null;
+  const full = resolve(root, candidate);
+  const rel = relative(root, full);
+  if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) return null;
   return rel.replace(/\\/g, '/');
 }
 
-function killChildTree(child: ChildProcess): void {
-  if (process.platform !== 'win32' && child.pid) {
-    try {
-      process.kill(-child.pid, 'SIGTERM');
-      return;
-    } catch {
-      // Fall back to direct child kill if not a process group leader.
-    }
-  }
+function isProcessGroupAlive(pid: number): boolean {
   try {
-    child.kill('SIGTERM');
-  } catch {
-    // Already exited.
+    process.kill(-pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'EPERM';
   }
 }
 
+function isPidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+function killChildTree(child: ChildProcess): void {
+  const pid = child.pid;
+  if (!pid || pid <= 1) {
+    try {
+      child.kill('SIGTERM');
+    } catch {
+      // Already exited.
+    }
+    return;
+  }
+  if (process.platform === 'win32') {
+    void terminateWindowsTree(pid).catch(() => {
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        // Already exited.
+      }
+    });
+    return;
+  }
+
+  let killedGroup = false;
+  try {
+    process.kill(-pid, 'SIGTERM');
+    killedGroup = true;
+  } catch {
+    try {
+      child.kill('SIGTERM');
+    } catch {
+      return;
+    }
+  }
+
+  const escalation = setTimeout(() => {
+    if (killedGroup && isProcessGroupAlive(pid)) {
+      try {
+        process.kill(-pid, 'SIGKILL');
+      } catch {
+        // Already exited.
+      }
+    } else if (child.exitCode === null && child.signalCode === null && isPidAlive(pid)) {
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        // Already exited.
+      }
+    }
+  }, 2_000);
+  escalation.unref();
+}
+
 export function stopWorkspaceTest(workspacePath: string): boolean {
-  const key = resolve(workspacePath);
+  const key = canonicalPath(workspacePath);
   const child = runningTests.get(key);
   if (!child) return false;
   runningTests.delete(key);
@@ -418,18 +505,21 @@ export function resolveEffectiveVerifyCommand(
 
 export async function runWorkspaceTestStream(request: TestRunRequest): Promise<VerifyRunResult> {
   const { workspacePath } = request;
-  const key = resolve(workspacePath);
+  const key = canonicalPath(workspacePath);
   stopWorkspaceTest(workspacePath);
 
   const runId = request.runId || randomUUID();
   const profile = getWorkbenchProfile(workspacePath);
+  const baseEnv = runtimeEnvSync();
+  const execEnv: Env = process.platform === 'win32' ? await withCurrentWindowsPath(baseEnv) : baseEnv;
 
   let command = request.command?.trim() ?? '';
   let targetFile: string | undefined;
+  let directSpawn: { bin: string; args: string[] } | undefined;
 
-  if (!command && request.filePath) {
+  if (request.filePath) {
     const safeRel = safeRelativeFile(workspacePath, request.filePath);
-    if (!safeRel) {
+    if (!safeRel || (process.platform === 'win32' && /[%"\r\n]/.test(safeRel))) {
       return {
         ok: false,
         command: request.filePath,
@@ -442,7 +532,12 @@ export async function runWorkspaceTestStream(request: TestRunRequest): Promise<V
     targetFile = safeRel;
     const discovered = discoverWorkspaceTests(workspacePath);
     const matched = discovered.files.find((f) => f.filePath === safeRel);
-    command = matched?.runCommand ?? `node '${safeRel.replace(/'/g, "'\\''")}'`;
+    const framework = matched?.framework ?? 'node-script';
+    const canonicalFileCmd = matched?.runCommand ?? commandForFile(safeRel, framework);
+    if (!command || command === canonicalFileCmd) {
+      command = canonicalFileCmd;
+      directSpawn = runnerArgvForFile(safeRel, framework);
+    }
   }
 
   if (!command) {
@@ -455,6 +550,10 @@ export async function runWorkspaceTestStream(request: TestRunRequest): Promise<V
     command = resolved.command;
     if (resolved.upgraded) {
       saveWorkbenchProfile({ ...profile, verifyCommand: command });
+    }
+    if (discovered.files.length === 1 && command === discovered.files[0]!.runCommand) {
+      const onlyFile = discovered.files[0]!;
+      directSpawn = runnerArgvForFile(onlyFile.filePath, onlyFile.framework);
     }
   }
 
@@ -494,10 +593,13 @@ export async function runWorkspaceTestStream(request: TestRunRequest): Promise<V
 
   return new Promise<VerifyRunResult>((resolvePromise) => {
     let settled = false;
+    let child: ChildProcess | undefined;
     const finish = (exitCode: number, extra?: string) => {
       if (settled) return;
       settled = true;
-      runningTests.delete(key);
+      if (child !== undefined && runningTests.get(key) === child) {
+        runningTests.delete(key);
+      }
       clearTimeout(timeoutTimer);
       if (extra) fullOutput = [fullOutput, extra].filter(Boolean).join('\n');
       const durationMs = Date.now() - started;
@@ -524,13 +626,37 @@ export async function runWorkspaceTestStream(request: TestRunRequest): Promise<V
       });
     };
 
-    const child = spawn(command, {
-      cwd: workspacePath,
-      env: runtimeEnvSync(),
-      shell: true,
-      detached: process.platform !== 'win32',
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
+    if (directSpawn) {
+      const resolvedBin = hostExecutable(directSpawn.bin, workspacePath, execEnv) ?? directSpawn.bin;
+      const launch = process.platform === 'win32'
+        ? windowsLaunch(resolvedBin, directSpawn.args, execEnv)
+        : { bin: resolvedBin, args: directSpawn.args, windowsVerbatimArguments: undefined };
+      child = spawn(launch.bin, launch.args, {
+        cwd: workspacePath,
+        env: execEnv,
+        shell: false,
+        detached: process.platform !== 'win32',
+        ...(launch.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+    } else {
+      const sh = process.platform === 'win32' ? setupShell(workspacePath, execEnv) : undefined;
+      child = sh
+        ? spawn(sh, ['-c', command], {
+            cwd: workspacePath,
+            env: execEnv,
+            shell: false,
+            detached: process.platform !== 'win32',
+            stdio: ['ignore', 'pipe', 'pipe'],
+          })
+        : spawn(command, {
+            cwd: workspacePath,
+            env: execEnv,
+            shell: true,
+            detached: process.platform !== 'win32',
+            stdio: ['ignore', 'pipe', 'pipe'],
+          });
+    }
 
     runningTests.set(key, child);
 

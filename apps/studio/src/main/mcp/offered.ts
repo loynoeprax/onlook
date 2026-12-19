@@ -46,7 +46,7 @@ const LOCAL_GITHUB_TOOLS = ['create_github_repo', 'get_living_spec', 'save_livin
 export type OfferedToolName = (typeof OFFERED_CANVAS_TOOLS)[number] | (typeof ONLOOK_TOOLS)[number] | (typeof CURSOR_TOOLS)[number] | LocalRunToolName | (typeof LOCAL_FEEDBACK_TOOLS)[number] | (typeof LOCAL_GITHUB_TOOLS)[number] | 'read_sample';
 
 /** Every tool an outside agent may be offered, which `send_feedback` names one of. */
-export const OUTSIDE_TOOL_NAMES: readonly string[] = [...OFFERED_CANVAS_TOOLS, 'resize_frame', ...ONLOOK_TOOLS, ...CURSOR_TOOLS, ...LOCAL_RUN_TOOLS, ...LOCAL_FEEDBACK_TOOLS, ...LOCAL_GITHUB_TOOLS, 'read_sample'];
+export const OUTSIDE_TOOL_NAMES: readonly string[] = [...OFFERED_CANVAS_TOOLS, ...ONLOOK_TOOLS, ...CURSOR_TOOLS, ...LOCAL_RUN_TOOLS, ...LOCAL_FEEDBACK_TOOLS, ...LOCAL_GITHUB_TOOLS, 'read_sample'];
 
 const OFFERED = new Set<string>([...OFFERED_CANVAS_TOOLS, ...ONLOOK_TOOLS, ...CURSOR_TOOLS, ...LOCAL_RUN_TOOLS, ...LOCAL_FEEDBACK_TOOLS, ...LOCAL_GITHUB_TOOLS]);
 
@@ -74,7 +74,7 @@ const OVERRIDES: Partial<Record<OfferedToolName, ToolAnnotations>> = {
   run_project_setup: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
   server_running: { readOnlyHint: true, destructiveHint: false },
   send_feedback: { openWorldHint: true },
-  create_github_repo: { openWorldHint: true, destructiveHint: false },
+  create_github_repo: { openWorldHint: true, destructiveHint: true },
   get_living_spec: { readOnlyHint: true, destructiveHint: false },
   save_living_spec: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
 };

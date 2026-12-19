@@ -16,10 +16,10 @@ describe('keeping text sizes inside the visible canvas', () => {
   });
 
   it('constrains the full surface, not only its centre, beside both panels', () => {
-    const style = textSizeBarPosition(BOX, { x: 350, y: 200, zoom: 1 }, PANE, COVER);
-    expect(style.transform).toBe('scale(1) translate(clamp(-43px, -50%, calc(595px - 100%)), clamp(-86px, -100%, calc(548px - 100%)))');
+    const style = textSizeBarPosition(BOX, { x: 350, y: 208, zoom: 1 }, PANE, COVER);
+    expect(style.transform).toBe('scale(1) translate(clamp(-43px, -50%, calc(595px - 100%)), clamp(-86px, -100%, calc(540px - 100%)))');
     expect(style.maxWidth).toBe(638);
-    expect(style.maxHeight).toBe(PANE.height - REGION.canvasToolbar - 108);
+    expect(style.maxHeight).toBe(PANE.height - REGION.canvasToolbar - REGION.topBar - REGION.modeBand - 16);
   });
 
   it('keeps screen-sized bounds while the canvas zooms and pans', () => {
@@ -28,7 +28,7 @@ describe('keeping text sizes inside the visible canvas', () => {
       expect(style.left).toBe(20);
       expect(Number(style.top) * zoom).toBeCloseTo(-14);
       expect(style.maxWidth).toBe(638);
-      expect(style.maxHeight).toBe(PANE.height - REGION.canvasToolbar - 108);
+      expect(style.maxHeight).toBe(PANE.height - REGION.canvasToolbar - REGION.topBar - REGION.modeBand - 16);
       expect(style.transform).toStartWith(`scale(${String(1 / zoom)}) translate(clamp(`);
     }
   });

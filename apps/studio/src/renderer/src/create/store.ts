@@ -87,7 +87,7 @@ export function startBlankCreate(entryPoint: BlankEntryPoint, land: BlankLanding
     .finally(unsubscribe);
 }
 
-/** @parked ONL-2152 — the cancel affordance left with the progress dialog (2026-08-26); main still honours the send. */
+/** The cancel affordance left with the progress dialog (ONL-2152, 2026-08-26); main still honours the send. */
 export function cancelBlankCreate(): void {
   const store = useBlankCreateStore.getState();
   if (store.status.kind !== 'creating') return;

@@ -19,12 +19,6 @@ export function useProjectName(): string | undefined {
   return listed?.editableName ?? (workspace ? workspaceDisplayName(workspace) : undefined);
 }
 
-export function useProjectBranchName(): string | undefined {
-  const workspace = useWorkspaceStore((state) => state.workspace);
-  const listed = useListedProject();
-  return listed?.branchName ?? workspace?.branchName;
-}
-
 export function useProjectTitle(): string | undefined {
   const workspace = useWorkspaceStore((state) => state.workspace);
   const listed = useListedProject();

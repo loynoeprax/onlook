@@ -327,9 +327,6 @@ export const SignOutIcon = glyph(IconArrowRightSquare, 'SignOutIcon');
 export const GlyphFiles = IconFiles;
 export const FileGlyph = glyph(IconFiles, 'FileGlyph');
 export const GlyphCode = IconCode;
-export const GlyphProjects = IconProjects;
-export const GlyphFolderAdd = IconFolderAddLeft;
-export const GlyphSettings = IconSettingsGear2;
 export const GlyphBranch = IconBranch;
 export const GlyphShield = IconShield;
 export const GlyphGrid = IconGrid;
@@ -351,7 +348,6 @@ export const GlyphPlay = IconPlay;
 export const GlyphPlus = IconPlusMedium;
 export const GlyphFolder = IconFolder1;
 export const GlyphSparkles = IconSparklesTwo;
-export const GlyphChevronLeft = IconChevronLeftMedium;
 export const GlyphChevronDown = IconChevronDownMedium;
 /** The machine checklist's developer-tools row. `IconCodeBrackets`, not `GlyphCode`: `IconCode` frames the `</>` in the rounded square the helper row's terminal already uses (ONL-3111). */
 export const CodeBracketsGlyph = IconCodeBrackets;

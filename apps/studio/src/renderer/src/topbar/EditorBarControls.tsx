@@ -148,12 +148,14 @@ export function EditorBarSlot({
         return;
       }
       if (action.slot === 'rail') {
+        if (action.side === 'left') {
+          const nextOpen = action.hidden === undefined ? !projectsRailOpen : !action.hidden;
+          useWorkbenchStore.getState().setProjectsRailOpen(nextOpen);
+          useCanvasStore.getState().setRail('left', !nextOpen);
+          return;
+        }
         if (action.hidden === undefined) useCanvasStore.getState().toggleRail(action.side);
         else useCanvasStore.getState().setRail(action.side, action.hidden);
-        if (action.side === 'left') {
-          if (action.hidden === undefined) useWorkbenchStore.getState().toggleProjectsRail();
-          else useWorkbenchStore.getState().setProjectsRailOpen(!action.hidden);
-        }
         return;
       }
       if (action.slot === 'stage') {
@@ -161,7 +163,9 @@ export function EditorBarSlot({
         return;
       }
       if (action.slot === 'projectsRail') {
-        useWorkbenchStore.getState().toggleProjectsRail();
+        const nextOpen = !projectsRailOpen;
+        useWorkbenchStore.getState().setProjectsRailOpen(nextOpen);
+        useCanvasStore.getState().setRail('left', !nextOpen);
         return;
       }
       if (action.slot === 'openSettings') {
@@ -208,7 +212,7 @@ export function EditorBarSlot({
       else if (isReadyOption(option)) void store.setDefault({ ready: option });
       dispatch(pickFor(state, option, canSubmit));
     });
-  }, [onExitToProjects, onConnectGithub, isSwitching, worktreePath, row, defaults, working, canSubmit]);
+  }, [onExitToProjects, onConnectGithub, isSwitching, projectsRailOpen, worktreePath, row, defaults, working, canSubmit]);
 
   return null;
 }

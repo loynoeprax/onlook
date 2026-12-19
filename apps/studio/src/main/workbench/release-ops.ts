@@ -1,6 +1,5 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { resolve } from 'node:path';
 import { promisify } from 'node:util';
 import type {
   DeployLogRequest,
@@ -11,14 +10,30 @@ import type {
   ReleaseTagResult,
   ReleaseWorkflowRun,
 } from '@studio/events';
-import { runtimeEnvSync } from '../env/shell-env.js';
+import { hostExecutable } from '../env/executable.js';
+import { runtimeEnvSync, type Env } from '../env/shell-env.js';
+import { terminateWindowsTree, windowsLaunch } from '../env/windows.js';
+import { withCurrentWindowsPath } from '../env/windows-path.js';
+import { canonicalPath } from '../lib/canonical-path.js';
 import { repoRoot } from '../workspace/git.js';
 
 const execFileAsync = promisify(execFile);
 
+const GIT_SAFE_ARGS = [
+  '-c',
+  'core.hooksPath=/dev/null',
+  '-c',
+  'core.fsmonitor=false',
+  '-c',
+  'protocol.ext.allow=never',
+] as const;
+
+const REPO_SLUG_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+
 type DeployStreamListener = (event: DeployStreamEvent) => void;
 
 const runningDeployStreams = new Map<string, ChildProcess>();
+const runningDeployControllers = new Map<string, AbortController>();
 let deployListener: DeployStreamListener = () => {};
 
 export function setDeployStreamListener(listener: DeployStreamListener): void {
@@ -29,20 +44,29 @@ function emitDeploy(event: DeployStreamEvent): void {
   deployListener(event);
 }
 
+export function isValidRepoSlug(slug: string | undefined): slug is string {
+  if (!slug || !REPO_SLUG_PATTERN.test(slug)) return false;
+  const [owner, repo] = slug.split('/');
+  return owner !== '.' && owner !== '..' && repo !== '.' && repo !== '..';
+}
+
 export function parseGithubRepoSlug(remoteUrl: string): string | undefined {
   const trimmed = remoteUrl.trim();
   if (!trimmed) return undefined;
   const httpsMatch = /^https?:\/\/(?:www\.)?github\.com\/([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i.exec(trimmed);
   if (httpsMatch && httpsMatch[1] && httpsMatch[2]) {
-    return `${httpsMatch[1]}/${httpsMatch[2]}`;
+    const slug = `${httpsMatch[1]}/${httpsMatch[2]}`;
+    return isValidRepoSlug(slug) ? slug : undefined;
   }
   const sshMatch = /^git@github\.com:([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i.exec(trimmed);
   if (sshMatch && sshMatch[1] && sshMatch[2]) {
-    return `${sshMatch[1]}/${sshMatch[2]}`;
+    const slug = `${sshMatch[1]}/${sshMatch[2]}`;
+    return isValidRepoSlug(slug) ? slug : undefined;
   }
   const sshProtoMatch = /^ssh:\/\/git@github\.com\/([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i.exec(trimmed);
   if (sshProtoMatch && sshProtoMatch[1] && sshProtoMatch[2]) {
-    return `${sshProtoMatch[1]}/${sshProtoMatch[2]}`;
+    const slug = `${sshProtoMatch[1]}/${sshProtoMatch[2]}`;
+    return isValidRepoSlug(slug) ? slug : undefined;
   }
   return undefined;
 }
@@ -110,22 +134,44 @@ export function parseGitLogLines(raw: string): ReleaseCommitItem[] {
   return items;
 }
 
+async function resolveReleaseEnv(): Promise<Env> {
+  const base = runtimeEnvSync();
+  const resolved = process.platform === 'win32' ? await withCurrentWindowsPath(base) : base;
+  return {
+    ...resolved,
+    GIT_TERMINAL_PROMPT: '0',
+    GCM_INTERACTIVE: 'never',
+  };
+}
+
+async function execGit(
+  args: string[],
+  cwd: string,
+  timeoutMs = 20_000,
+): Promise<{ ok: boolean; stdout: string; stderr: string }> {
+  return execBin('git', [...GIT_SAFE_ARGS, ...args], cwd, timeoutMs);
+}
+
 async function execBin(
   bin: string,
   args: string[],
   cwd: string,
   timeoutMs = 20_000,
+  signal?: AbortSignal,
 ): Promise<{ ok: boolean; stdout: string; stderr: string }> {
   try {
-    const { stdout, stderr } = await execFileAsync(bin, args, {
+    const env = await resolveReleaseEnv();
+    const resolvedBin = process.platform === 'win32' ? (hostExecutable(bin, cwd, env) ?? bin) : bin;
+    const launch = process.platform === 'win32'
+      ? windowsLaunch(resolvedBin, args, env)
+      : { bin: resolvedBin, args, windowsVerbatimArguments: undefined };
+    const { stdout, stderr } = await execFileAsync(launch.bin, launch.args, {
       cwd,
-      env: {
-        ...runtimeEnvSync(),
-        GIT_TERMINAL_PROMPT: '0',
-        GCM_INTERACTIVE: 'never',
-      },
+      env,
       timeout: timeoutMs,
       maxBuffer: 8 * 1024 * 1024,
+      ...(launch.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
+      ...(signal ? { signal } : {}),
     });
     return { ok: true, stdout: stdout.trim(), stderr: stderr.trim() };
   } catch (error) {
@@ -157,11 +203,11 @@ export async function inspectWorkspaceRelease(workspacePath: string): Promise<Re
   }
 
   const [branchRes, remoteRes, aheadRes, logRes, tagRes] = await Promise.all([
-    execBin('git', ['rev-parse', '--abbrev-ref', 'HEAD'], root),
-    execBin('git', ['remote', 'get-url', 'origin'], root),
-    execBin('git', ['rev-list', '--left-right', '--count', '@{u}...HEAD'], root),
-    execBin('git', ['log', '-n', '8', '--pretty=format:%h%x1f%s%x1f%cr%x1f%an%x1f%D'], root),
-    execBin('git', ['tag', '--sort=-creatordate'], root),
+    execGit(['rev-parse', '--abbrev-ref', 'HEAD'], root),
+    execGit(['remote', 'get-url', 'origin'], root),
+    execGit(['rev-list', '--left-right', '--count', '@{u}...HEAD'], root),
+    execGit(['log', '-n', '8', '--pretty=format:%h%x1f%s%x1f%cr%x1f%an%x1f%D'], root),
+    execGit(['tag', '--sort=-creatordate'], root),
   ]);
 
   const branch = branchRes.ok && branchRes.stdout && branchRes.stdout !== 'HEAD' ? branchRes.stdout : 'main';
@@ -258,13 +304,13 @@ export async function createReleaseTag(request: ReleaseTagRequest): Promise<Rele
   const tagArgs = message
     ? ['tag', '-a', validated.tag, '-m', message]
     : ['tag', validated.tag];
-  const created = await execBin('git', tagArgs, root);
+  const created = await execGit(tagArgs, root);
   if (!created.ok) {
     return { ok: false, error: created.stderr || 'Failed to create tag.' };
   }
 
   if (request.push) {
-    const pushed = await execBin('git', ['push', 'origin', validated.tag], root, 45_000);
+    const pushed = await execGit(['push', 'origin', `refs/tags/${validated.tag}`], root, 45_000);
     if (!pushed.ok) {
       return {
         ok: false,
@@ -276,32 +322,98 @@ export async function createReleaseTag(request: ReleaseTagRequest): Promise<Rele
   return { ok: true, tag: validated.tag, pushed: false };
 }
 
+function isProcessGroupAlive(pid: number): boolean {
+  try {
+    process.kill(-pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+function isPidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
 function killChildTree(child: ChildProcess): void {
-  if (process.platform !== 'win32' && child.pid) {
+  const pid = child.pid;
+  if (!pid || pid <= 1) {
     try {
-      process.kill(-child.pid, 'SIGTERM');
-      return;
+      child.kill('SIGTERM');
     } catch {
-      // Fall back to direct child kill if not a process group leader.
+      // Already exited.
+    }
+    return;
+  }
+  if (process.platform === 'win32') {
+    void terminateWindowsTree(pid).catch(() => {
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        // Already exited.
+      }
+    });
+    return;
+  }
+
+  let killedGroup = false;
+  try {
+    process.kill(-pid, 'SIGTERM');
+    killedGroup = true;
+  } catch {
+    try {
+      child.kill('SIGTERM');
+    } catch {
+      return;
     }
   }
-  try {
-    child.kill('SIGTERM');
-  } catch {
-    // Already exited.
-  }
+
+  const escalation = setTimeout(() => {
+    if (killedGroup && isProcessGroupAlive(pid)) {
+      try {
+        process.kill(-pid, 'SIGKILL');
+      } catch {
+        // Already exited.
+      }
+    } else if (child.exitCode === null && child.signalCode === null && isPidAlive(pid)) {
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        // Already exited.
+      }
+    }
+  }, 2_000);
+  escalation.unref();
 }
 
 export function stopDeployLogStream(workspacePath: string): boolean {
-  const key = resolve(workspacePath);
+  const key = canonicalPath(workspacePath);
+  let stopped = false;
+  const controller = runningDeployControllers.get(key);
+  if (controller) {
+    runningDeployControllers.delete(key);
+    controller.abort();
+    stopped = true;
+  }
   const child = runningDeployStreams.get(key);
-  if (!child) return false;
-  runningDeployStreams.delete(key);
-  killChildTree(child);
-  return true;
+  if (child) {
+    runningDeployStreams.delete(key);
+    killChildTree(child);
+    stopped = true;
+  }
+  return stopped;
 }
 
 export function stopAllDeployLogs(): void {
+  for (const [key, controller] of runningDeployControllers.entries()) {
+    runningDeployControllers.delete(key);
+    controller.abort();
+  }
   for (const [key, child] of runningDeployStreams.entries()) {
     runningDeployStreams.delete(key);
     killChildTree(child);
@@ -314,7 +426,10 @@ async function streamGhRunLogsViaApi(
   runId: number,
   failedOnly: boolean,
   streamId: string,
+  controller: AbortController,
 ): Promise<void> {
+  const key = canonicalPath(workspacePath);
+  const { signal } = controller;
   const started = Date.now();
   const label = failedOnly ? `Failed logs · run ${runId}` : `Deployment logs · run ${runId}`;
   emitDeploy({
@@ -328,6 +443,7 @@ async function streamGhRunLogsViaApi(
   });
 
   const emitText = (chunk: string, stream: 'stdout' | 'stderr' = 'stdout') => {
+    if (signal.aborted) return;
     emitDeploy({
       streamId,
       workspacePath,
@@ -346,7 +462,23 @@ async function streamGhRunLogsViaApi(
       ['api', `repos/${repoSlug}/actions/runs/${runId}/jobs`],
       workspacePath,
       20_000,
+      signal,
     );
+    if (signal.aborted) {
+      emitDeploy({
+        streamId,
+        workspacePath,
+        kind: 'done',
+        source: 'gh-run-log',
+        label,
+        runId,
+        ok: false,
+        exitCode: 130,
+        durationMs: Date.now() - started,
+        ts: new Date().toISOString(),
+      });
+      return;
+    }
     if (!jobsRes.ok) {
       emitText(`Failed to fetch workflow jobs: ${jobsRes.stderr || 'unknown error'}\n`, 'stderr');
       emitDeploy({
@@ -384,6 +516,7 @@ async function streamGhRunLogsViaApi(
 
     let ok = true;
     for (const job of targetJobs) {
+      if (signal.aborted) break;
       emitText(`\n=== Job: ${job.name} (${job.conclusion || job.status}) · ID ${job.id} ===\n`);
       for (const step of job.steps ?? []) {
         const mark = step.conclusion === 'success' ? '✓' : step.conclusion === 'failure' ? '✗' : '•';
@@ -395,7 +528,9 @@ async function streamGhRunLogsViaApi(
         ['api', `repos/${repoSlug}/actions/jobs/${job.id}/logs`],
         workspacePath,
         45_000,
+        signal,
       );
+      if (signal.aborted) break;
       if (logRes.ok && logRes.stdout) {
         const cleaned = logRes.stdout.replace(/^\uFEFF/, '');
         emitText(`${cleaned}\n`);
@@ -403,6 +538,22 @@ async function streamGhRunLogsViaApi(
         ok = false;
         emitText(`Unable to fetch raw logs for job ${job.id}: ${logRes.stderr || 'empty response'}\n`, 'stderr');
       }
+    }
+
+    if (signal.aborted) {
+      emitDeploy({
+        streamId,
+        workspacePath,
+        kind: 'done',
+        source: 'gh-run-log',
+        label,
+        runId,
+        ok: false,
+        exitCode: 130,
+        durationMs: Date.now() - started,
+        ts: new Date().toISOString(),
+      });
+      return;
     }
 
     emitDeploy({
@@ -418,7 +569,9 @@ async function streamGhRunLogsViaApi(
       ts: new Date().toISOString(),
     });
   } catch (error) {
-    emitText(`${error instanceof Error ? error.message : 'Failed to load logs'}\n`, 'stderr');
+    if (!signal.aborted) {
+      emitText(`${error instanceof Error ? error.message : 'Failed to load logs'}\n`, 'stderr');
+    }
     emitDeploy({
       streamId,
       workspacePath,
@@ -427,71 +580,87 @@ async function streamGhRunLogsViaApi(
       label,
       runId,
       ok: false,
-      exitCode: 1,
+      exitCode: signal.aborted ? 130 : 1,
       durationMs: Date.now() - started,
       ts: new Date().toISOString(),
     });
+  } finally {
+    if (runningDeployControllers.get(key) === controller) {
+      runningDeployControllers.delete(key);
+    }
   }
+}
+
+function spawnGhChild(args: string[], workspacePath: string, env: Env): ChildProcess {
+  const resolvedGh = process.platform === 'win32' ? (hostExecutable('gh', workspacePath, env) ?? 'gh') : 'gh';
+  const launch = process.platform === 'win32'
+    ? windowsLaunch(resolvedGh, args, env)
+    : { bin: resolvedGh, args, windowsVerbatimArguments: undefined };
+  return spawn(launch.bin, launch.args, {
+    cwd: workspacePath,
+    env,
+    shell: false,
+    detached: process.platform !== 'win32',
+    ...(launch.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+}
+
+function hasValidGhRunTarget(
+  repoSlug: string | undefined,
+  runId: number | undefined,
+): runId is number {
+  return isValidRepoSlug(repoSlug) && typeof runId === 'number' && Number.isInteger(runId) && runId > 0;
 }
 
 export function startDeployLogStream(
   request: DeployLogRequest,
 ): { ok: boolean; streamId: string; error?: string } {
   const { workspacePath, kind } = request;
-  const key = resolve(workspacePath);
+  const key = canonicalPath(workspacePath);
   stopDeployLogStream(workspacePath);
 
   const streamId = randomUUID();
 
   if (kind === 'gh-run-log') {
-    if (!request.repoSlug || !request.runId || !Number.isFinite(request.runId)) {
-      return { ok: false, streamId, error: 'Missing repository slug or workflow run ID.' };
+    if (!hasValidGhRunTarget(request.repoSlug, request.runId) || !isValidRepoSlug(request.repoSlug)) {
+      return { ok: false, streamId, error: 'Invalid or missing repository slug or workflow run ID.' };
     }
+    const controller = new AbortController();
+    runningDeployControllers.set(key, controller);
     void streamGhRunLogsViaApi(
       workspacePath,
       request.repoSlug,
       request.runId,
       request.failedOnly === true,
       streamId,
+      controller,
     );
     return { ok: true, streamId };
   }
 
   let child: ChildProcess;
   let label = '';
+  const spawnEnv: Env = {
+    ...runtimeEnvSync(),
+    GIT_TERMINAL_PROMPT: '0',
+    GCM_INTERACTIVE: 'never',
+  };
 
   if (kind === 'gh-run-watch') {
-    if (!request.repoSlug || !request.runId || !Number.isFinite(request.runId)) {
-      return { ok: false, streamId, error: 'Missing repository slug or workflow run ID.' };
+    if (!hasValidGhRunTarget(request.repoSlug, request.runId) || !isValidRepoSlug(request.repoSlug)) {
+      return { ok: false, streamId, error: 'Invalid or missing repository slug or workflow run ID.' };
     }
     const args = ['run', 'watch', String(request.runId), '-R', request.repoSlug, '--interval', '3'];
     label = `gh run watch ${request.runId}`;
-    child = spawn('gh', args, {
-      cwd: workspacePath,
-      env: {
-        ...runtimeEnvSync(),
-        GIT_TERMINAL_PROMPT: '0',
-        GCM_INTERACTIVE: 'never',
-      },
-      shell: false,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
+    child = spawnGhChild(args, workspacePath, spawnEnv);
   } else if (kind === 'gh-run-rerun') {
-    if (!request.repoSlug || !request.runId || !Number.isFinite(request.runId)) {
-      return { ok: false, streamId, error: 'Missing repository slug or workflow run ID.' };
+    if (!hasValidGhRunTarget(request.repoSlug, request.runId) || !isValidRepoSlug(request.repoSlug)) {
+      return { ok: false, streamId, error: 'Invalid or missing repository slug or workflow run ID.' };
     }
     const args = ['run', 'rerun', String(request.runId), '-R', request.repoSlug];
     label = `gh run rerun ${request.runId}`;
-    child = spawn('gh', args, {
-      cwd: workspacePath,
-      env: {
-        ...runtimeEnvSync(),
-        GIT_TERMINAL_PROMPT: '0',
-        GCM_INTERACTIVE: 'never',
-      },
-      shell: false,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
+    child = spawnGhChild(args, workspacePath, spawnEnv);
   } else {
     const cmd = request.command?.trim() ?? '';
     if (!cmd) {
@@ -500,11 +669,7 @@ export function startDeployLogStream(
     label = cmd;
     child = spawn(cmd, {
       cwd: workspacePath,
-      env: {
-        ...runtimeEnvSync(),
-        GIT_TERMINAL_PROMPT: '0',
-        GCM_INTERACTIVE: 'never',
-      },
+      env: spawnEnv,
       shell: true,
       detached: process.platform !== 'win32',
       stdio: ['ignore', 'pipe', 'pipe'],

@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import type { LivingSpec, SpecDocBlock, SpecFacetId, SpecLoadRequest } from '@studio/events';
@@ -148,8 +149,8 @@ export const livingSpecSchema = z.object({
 });
 
 function sanitizeTaskId(taskId: string): string {
-  const cleaned = taskId.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '');
-  return cleaned || 'task-default';
+  const cleaned = taskId.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '');
+  return cleaned || `task-${randomUUID().slice(0, 8)}`;
 }
 
 function specDirFor(workspacePath: string, taskId: string): string {
@@ -157,9 +158,25 @@ function specDirFor(workspacePath: string, taskId: string): string {
 }
 
 function writeAtomic(filePath: string, content: string): void {
-  const tmp = `${filePath}.tmp`;
-  writeFileSync(tmp, content, 'utf8');
-  renameSync(tmp, filePath);
+  let tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  if (existsSync(tmp)) {
+    tmp = `${filePath}.${process.pid}.${Date.now()}-${randomUUID().slice(0, 6)}.tmp`;
+  }
+  try {
+    writeFileSync(tmp, content, 'utf8');
+    renameSync(tmp, filePath);
+  } catch (err) {
+    rmSync(tmp, { force: true });
+    throw err;
+  }
+}
+
+function unlinkSlice(filePath: string): void {
+  try {
+    rmSync(filePath, { force: true });
+  } catch {
+    // Best-effort cleanup of disabled slice.
+  }
 }
 
 function formatItemLine(item: { label?: string; text: string; locked: boolean; struck: boolean; mark?: string; pin?: number }): string {
@@ -230,6 +247,8 @@ function exportMarkdownSlices(dir: string, spec: LivingSpec): void {
       ...(spec.excluded.length > 0 ? ['## Excluded / Non-Goals', ...spec.excluded.map((e) => `- ~~${e}~~`), ''] : []),
     ].join('\n');
     writeAtomic(join(dir, 'brief.md'), md);
+  } else {
+    unlinkSlice(join(dir, 'brief.md'));
   }
 
   // copy.md
@@ -242,6 +261,8 @@ function exportMarkdownSlices(dir: string, spec: LivingSpec): void {
       ...blocksFor('copy'),
     ].join('\n');
     writeAtomic(join(dir, 'copy.md'), md);
+  } else {
+    unlinkSlice(join(dir, 'copy.md'));
   }
 
   // arch.md
@@ -270,6 +291,8 @@ function exportMarkdownSlices(dir: string, spec: LivingSpec): void {
       ...blocksFor('arch'),
     ].join('\n');
     writeAtomic(join(dir, 'arch.md'), md);
+  } else {
+    unlinkSlice(join(dir, 'arch.md'));
   }
 
   // data.md
@@ -303,6 +326,8 @@ function exportMarkdownSlices(dir: string, spec: LivingSpec): void {
       ...blocksFor('data'),
     ].join('\n');
     writeAtomic(join(dir, 'data.md'), md);
+  } else {
+    unlinkSlice(join(dir, 'data.md'));
   }
 
   // sec.md
@@ -315,6 +340,8 @@ function exportMarkdownSlices(dir: string, spec: LivingSpec): void {
       ...blocksFor('sec'),
     ].join('\n');
     writeAtomic(join(dir, 'sec.md'), md);
+  } else {
+    unlinkSlice(join(dir, 'sec.md'));
   }
 
   // crossapp.md
@@ -343,6 +370,8 @@ function exportMarkdownSlices(dir: string, spec: LivingSpec): void {
       ...blocksFor('crossapp'),
     ].join('\n');
     writeAtomic(join(dir, 'crossapp.md'), md);
+  } else {
+    unlinkSlice(join(dir, 'crossapp.md'));
   }
 
   // decisions.md
@@ -361,6 +390,8 @@ function exportMarkdownSlices(dir: string, spec: LivingSpec): void {
     });
     const md = [`# ${spec.title} — Technical Decisions (v1.${spec.version})`, '', ...lines].join('\n');
     writeAtomic(join(dir, 'decisions.md'), md);
+  } else {
+    unlinkSlice(join(dir, 'decisions.md'));
   }
 }
 
@@ -678,29 +709,51 @@ function buildStarterSpec(req: SpecLoadRequest): LivingSpec {
 }
 
 export function getLivingSpec(req: SpecLoadRequest): LivingSpec {
-  ensureSpecWatcher(req.workspacePath);
-  const dir = specDirFor(req.workspacePath, req.taskId);
+  const canonicalTaskId = sanitizeTaskId(req.taskId);
+  if (req.createIfMissing !== false) {
+    ensureSpecWatcher(req.workspacePath);
+  }
+  const dir = join(req.workspacePath, '.onlook', 'specs', canonicalTaskId);
   const specFile = join(dir, 'spec.json');
   let corruptBackupName: string | undefined;
   if (existsSync(specFile)) {
+    let rawText: string | undefined;
     try {
-      const raw = JSON.parse(readFileSync(specFile, 'utf8'));
-      const parsed = livingSpecSchema.safeParse(raw);
-      if (parsed.success) {
-        return parsed.data as LivingSpec;
+      rawText = readFileSync(specFile, 'utf8');
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+        throw err;
       }
-      corruptBackupName = `spec.corrupt-${Date.now()}.json`;
-      renameSync(specFile, join(dir, corruptBackupName));
-    } catch {
+    }
+    if (rawText !== undefined) {
+      let raw: unknown;
+      let corrupt = false;
       try {
+        raw = JSON.parse(rawText);
+      } catch (err) {
+        if (err instanceof SyntaxError) {
+          corrupt = true;
+        } else {
+          throw err;
+        }
+      }
+      if (!corrupt) {
+        const parsed = livingSpecSchema.safeParse(raw);
+        if (parsed.success) {
+          return parsed.data as LivingSpec;
+        }
+      }
+      if (req.createIfMissing !== false) {
         corruptBackupName = `spec.corrupt-${Date.now()}.json`;
-        renameSync(specFile, join(dir, corruptBackupName));
-      } catch {
-        // Best-effort backup before recovery seed.
+        try {
+          renameSync(specFile, join(dir, corruptBackupName));
+        } catch {
+          corruptBackupName = undefined;
+        }
       }
     }
   }
-  const seeded = buildStarterSpec(req);
+  const seeded = buildStarterSpec({ ...req, taskId: canonicalTaskId });
   if (corruptBackupName) {
     seeded.thesis = {
       ...seeded.thesis,
@@ -790,8 +843,9 @@ export function formatSpecContextForTurn(workspacePath: string, taskId: string):
 
 export function saveLivingSpec(workspacePath: string, spec: LivingSpec): LivingSpec {
   const parsed = livingSpecSchema.parse(spec) as LivingSpec;
-  const next: LivingSpec = { ...parsed, updatedAt: new Date().toISOString() };
-  const dir = specDirFor(workspacePath, next.taskId);
+  const canonicalTaskId = sanitizeTaskId(parsed.taskId);
+  const next: LivingSpec = { ...parsed, taskId: canonicalTaskId, updatedAt: new Date().toISOString() };
+  const dir = join(workspacePath, '.onlook', 'specs', canonicalTaskId);
   mkdirSync(dir, { recursive: true });
   writeAtomic(join(dir, 'spec.json'), JSON.stringify(next, null, 2));
   exportMarkdownSlices(dir, next);

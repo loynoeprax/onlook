@@ -2,9 +2,11 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'bun:test';
-import { antigravityCommandsFor } from '@studio/events';
+import { antigravityCommandsFor, type AgentConnection, type StudioEvent } from '@studio/events';
 import { agyCandidates, resolveAgyBin } from './index.js';
+import { StdioRpc } from './rpc.js';
 import {
+  AcpSession,
   agyModeFor,
   effortLevelsFromAcp,
   isAntigravityAuthFailure,
@@ -153,5 +155,40 @@ describe('Antigravity ACP helpers', () => {
     expect(antigravityCommandsFor('darwin').installCommand).toBe('curl -fsSL https://antigravity.google/cli/install.sh | bash');
     expect(antigravityCommandsFor('win32').installCommand).toBe('irm https://antigravity.google/cli/install.ps1 | iex');
     expect(antigravityCommandsFor('win32').loginCommand).toBe('agy login');
+  });
+
+  it('restores ACP transcript explicitly with isRestoringTranscript=true and suppresses errors when closed mid-connect', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'seaotter-acp-lifecycle-'));
+    try {
+      const emitted: { type: string; restoring: boolean }[] = [];
+      const connections: AgentConnection[] = [];
+      const restored: StudioEvent[] = [
+        { type: 'message.user', eventId: 'ev-1', seq: 1, ts: 1, sessionId: 'old', cwd: dir, turnId: 't1', text: 'hello', origin: 'user' },
+      ];
+      let session!: AcpSession;
+      session = new AcpSession({
+        cwd: dir,
+        bin: process.execPath,
+        restoredEvents: restored,
+        onEvent: (event) => emitted.push({ type: event.type, restoring: session.isRestoringTranscript }),
+        onState: () => {},
+        onConnection: (conn) => connections.push(conn),
+      });
+      expect(session.events).toHaveLength(0);
+      session.restoreTranscript();
+      expect(session.storedRows).toBe(1);
+      expect(emitted).toEqual([{ type: 'message.user', restoring: true }]);
+
+      const rpc = new StdioRpc(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { cwd: dir });
+      await rpc.close(200);
+      expect(rpc.isClosed).toBe(true);
+
+      session.open();
+      await session.close();
+      expect(emitted.some((entry) => entry.type === 'session.error')).toBe(false);
+      expect(connections).toEqual([]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

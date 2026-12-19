@@ -39,14 +39,16 @@ test('website attribution linking defaults off and supports team-first provider 
   expect(baked.flagOn('web-attribution-link')).toBe(true);
 });
 
-test('touched files defaults off and opts in through the renderer payload', async () => {
+test('touched files defaults on in the renderer payload and honors provider or STUDIO_FLAGS off-overrides', async () => {
+  expect(flagOn('touched-files')).toBe(true);
+  expect(rendererFlags().touchedFiles).toBe(true);
+  const flags = await builtFlags([]);
+  expect(flags.flagOn('touched-files')).toBe(true);
+  flags.primeFlags((key) => (key === 'touched-files' ? false : undefined));
+  expect(flags.flagOn('touched-files')).toBe(false);
+  process.env['STUDIO_FLAGS'] = '-touched-files';
   expect(flagOn('touched-files')).toBe(false);
   expect(rendererFlags().touchedFiles).toBeUndefined();
-  const flags = await builtFlags([]);
-  flags.primeFlags((key) => key === 'touched-files');
-  expect(flags.flagOn('touched-files')).toBe(true);
-  process.env['STUDIO_FLAGS'] = 'touched-files';
-  expect(rendererFlags().touchedFiles).toBe(true);
 });
 
 async function builtFlags(defaults: string[]): Promise<{ flagOn: (key: FlagKey) => boolean; primeFlags: (resolver: FlagResolver | undefined) => void }> {

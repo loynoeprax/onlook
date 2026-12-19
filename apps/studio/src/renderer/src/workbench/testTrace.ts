@@ -6,7 +6,7 @@ import type {
 } from '@studio/events';
 import type { MergedVerificationItem } from './specCriteria.js';
 
-export type VerificationStepCategory = 'visual' | 'dom' | 'command' | 'runtime';
+type VerificationStepCategory = 'visual' | 'dom' | 'command' | 'runtime';
 
 export interface AiVerificationStep {
   id: string;
@@ -45,7 +45,7 @@ function commandTextFromInput(input: unknown): string {
   return typeof raw === 'string' ? raw : '';
 }
 
-export function isVerificationToolCall(call: ToolCallView): boolean {
+function isVerificationToolCall(call: ToolCallView): boolean {
   const bare = bareToolName(call.name).toLowerCase();
   if (VERIFY_TOOL_NAMES.has(bare)) return true;
   if (call.kind === 'execute') {

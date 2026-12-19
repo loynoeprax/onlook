@@ -1,4 +1,6 @@
 import type { StudioEvent } from '@studio/events';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { canonicalProjectPath } from '../lib/canonical-path.js';
 import { log } from '../log/index.js';
 import { stateRoot } from '../state/root.js';
@@ -23,7 +25,11 @@ function persistence(): TranscriptClient {
 
 function scopedTranscriptPath(cwd: string, taskScope?: string): string {
   const base = canonicalProjectPath(cwd);
-  const resolved = taskScope !== undefined ? taskScope : activeTaskScopeFor(cwd);
+  if (taskScope !== undefined) {
+    return taskScope !== '' && taskScope !== 'task-default' ? `${base}#task:${taskScope}` : base;
+  }
+  if (!existsSync(join(stateRoot(), 'workbench.json'))) return base;
+  const resolved = activeTaskScopeFor(base);
   return resolved && resolved !== 'task-default' ? `${base}#task:${resolved}` : base;
 }
 
@@ -56,7 +62,11 @@ export function clearTranscript(cwd: string, harness: SessionHarness, continuing
 export function forgetProjectTranscripts(cwd: string): void {
   const path = canonicalProjectPath(cwd);
   persistence().forget(path);
+  const taskPrefix = `${path}#task:`;
   projectGenerations.set(path, (projectGenerations.get(path) ?? 0) + 1);
+  for (const [key, generation] of projectGenerations) {
+    if (key.startsWith(taskPrefix)) projectGenerations.set(key, generation + 1);
+  }
 }
 
 export function reopenProjectTranscripts(cwd: string): void {

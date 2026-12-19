@@ -1,9 +1,16 @@
 import { Tooltip } from '@astryxdesign/core/Tooltip';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
+  ArtifactCreated,
+  ArtifactId,
+  DeployLogRequest,
   DeployStreamEvent,
   ReleaseOverviewResult,
+  ReleaseTagRequest,
+  ReleaseTagResult,
   ReleaseWorkflowRun,
+  WorkbenchCommitRequest,
+  WorkbenchCommitResult,
 } from '@studio/events';
 import {
   GlyphBranch,
@@ -65,6 +72,88 @@ function runStatusLabel(run: ReleaseWorkflowRun): string {
   return run.conclusion || run.status;
 }
 
+async function safeInspectRelease(workspacePath: string): Promise<ReleaseOverviewResult | null> {
+  try {
+    return await studio().workbenchInspectRelease({ workspacePath });
+  } catch {
+    return null;
+  }
+}
+
+async function safeCommitRelease(req: WorkbenchCommitRequest): Promise<WorkbenchCommitResult> {
+  try {
+    return await studio().workbenchCommit(req);
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : 'Commit failed' };
+  }
+}
+
+async function safeCreateReleaseTag(req: ReleaseTagRequest): Promise<ReleaseTagResult> {
+  try {
+    return await studio().workbenchCreateTag(req);
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : 'Failed to create tag' };
+  }
+}
+
+async function safeStartDeployLog(
+  req: DeployLogRequest,
+): Promise<{ ok: true; streamId: string } | { ok: false; error: string }> {
+  try {
+    const res = await studio().workbenchStartDeployLog(req);
+    if (!res.ok) {
+      return { ok: false, error: res.error ?? 'Failed to start log stream.' };
+    }
+    return { ok: true, streamId: res.streamId };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : 'Failed to start log stream.' };
+  }
+}
+
+async function safeStopDeployLog(
+  workspacePath: string,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  try {
+    await studio().workbenchStopDeployLog({ workspacePath });
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : 'Failed to stop log stream.' };
+  }
+}
+
+async function safeCreateArtifact(req: {
+  title?: string;
+  workspacePath?: string;
+}): Promise<{ ok: true; created: ArtifactCreated } | { ok: false; error: string }> {
+  try {
+    const created = await studio().artifactCreate(req);
+    return { ok: true, created };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : 'Failed to save design asset.' };
+  }
+}
+
+async function safeExportArtifact(
+  artifactId: ArtifactId,
+): Promise<
+  | { ok: true; result: Awaited<ReturnType<ReturnType<typeof studio>['artifactExport']>> }
+  | { ok: false; error: string }
+> {
+  try {
+    const result = await studio().artifactExport({ artifactId, format: 'html' });
+    return { ok: true, result };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : 'Failed to export design asset.' };
+  }
+}
+
+function deriveRepoDisplayName(workspaceName: string | undefined, sourceRepoName: string | undefined, workspacePath: string): string {
+  if (workspaceName?.trim()) return workspaceName.trim();
+  if (sourceRepoName?.trim()) return sourceRepoName.trim();
+  const tail = workspacePath.split(/[\\/]/).filter(Boolean).pop();
+  return tail || 'Project';
+}
+
 export function ReleaseWorkbenchStudio({
   diffBanner,
 }: {
@@ -86,6 +175,11 @@ export function ReleaseWorkbenchStudio({
   const artifactError = useArtifactListing((s) => s.error);
 
   const workspacePath = workspace?.workspacePath ?? profile?.workspacePath ?? '';
+  const repoName = deriveRepoDisplayName(workspace?.workspaceName, workspace?.sourceRepoName, workspacePath);
+  const isProjectReady =
+    Boolean(workspacePath) &&
+    profile?.workspacePath === workspacePath &&
+    (!diffReport || diffReport.workspacePath === workspacePath);
 
   const [lens, setLens] = useState<ReleaseLens>('ship');
   const [overview, setOverview] = useState<ReleaseOverviewResult | null>(null);
@@ -112,35 +206,51 @@ export function ReleaseWorkbenchStudio({
   const logRef = useRef<HTMLDivElement | null>(null);
   const activeStreamIdRef = useRef<string | null>(null);
   const rerunPollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountedWorkspaceRef = useRef(workspacePath);
+  const lastAssetWorkspaceRef = useRef('');
 
   // Assets state
-  const [assetTitle, setAssetTitle] = useState('');
+  const [assetTitle, setAssetTitle] = useState(() =>
+    workspacePath ? `${repoName} · Design Asset` : '',
+  );
   const [savingAsset, setSavingAsset] = useState(false);
   const [assetNotice, setAssetNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    mountedWorkspaceRef.current = workspacePath;
+    return () => {
+      mountedWorkspaceRef.current = '';
+    };
+  }, [workspacePath]);
 
   useEffect(() => {
     setDeployDraft(profile?.deployCommand ?? '');
   }, [profile?.workspacePath, profile?.deployCommand]);
 
   useEffect(() => {
-    if (workspace?.workspaceName && !assetTitle) {
-      setAssetTitle(`${workspace.workspaceName} · Design Asset`);
+    if (!workspacePath) {
+      lastAssetWorkspaceRef.current = '';
+      setAssetTitle('');
+      return;
     }
-  }, [workspace?.workspaceName, assetTitle]);
+    if (lastAssetWorkspaceRef.current !== workspacePath) {
+      lastAssetWorkspaceRef.current = workspacePath;
+      setAssetTitle(`${repoName} · Design Asset`);
+    }
+  }, [workspacePath, repoName]);
 
   const loadOverview = useCallback(async () => {
     if (!workspacePath) {
       setOverview(null);
       return;
     }
+    const targetPath = workspacePath;
     setLoadingOverview(true);
-    try {
-      const res = await studio().workbenchInspectRelease({ workspacePath });
+    const res = await safeInspectRelease(targetPath);
+    if (mountedWorkspaceRef.current !== targetPath) return;
+    setLoadingOverview(false);
+    if (res) {
       setOverview(res);
-    } catch {
-      // Keep previous overview visible.
-    } finally {
-      setLoadingOverview(false);
     }
   }, [workspacePath]);
 
@@ -261,7 +371,7 @@ export function ReleaseWorkbenchStudio({
   const hasReleaseRisk = Boolean(diffReport?.hasRisk) || failedCriteria > 0;
 
   const handleCommit = async (push: boolean, bypassGate = false): Promise<void> => {
-    if (!workspacePath) return;
+    if (!isProjectReady) return;
     if (allChangedPaths.length > 0 && selectedChangedPaths.length === 0) {
       setShipNotice({ tone: 'danger', text: 'Select at least one changed file below to commit.' });
       return;
@@ -270,57 +380,55 @@ export function ReleaseWorkbenchStudio({
       setConfirmGatePush(push);
       return;
     }
+    const targetPath = workspacePath;
     setConfirmGatePush(null);
     setCommitting(true);
     setShipNotice(null);
-    try {
-      const selective = selectedChangedPaths.length < allChangedPaths.length;
-      const res = await studio().workbenchCommit({
-        workspacePath,
-        message: commitMessage.trim() || `feat: update ${workspace?.workspaceName ?? 'project'}`,
-        push,
-        ...(selective ? { files: selectedChangedPaths } : {}),
-      });
-      if (res.ok) {
-        setShipNotice({ tone: 'ok', text: res.message ?? 'Committed successfully.' });
-        setCommitMessage('');
-        setUncheckedFiles({});
-        await Promise.all([refreshDiff(), loadOverview()]);
-        if (push && repoSlug) {
-          setLens('deployments');
-        }
-      } else {
-        setShipNotice({ tone: 'danger', text: `Commit failed: ${res.error ?? 'Unknown error'}` });
+    const selective = selectedChangedPaths.length < allChangedPaths.length;
+    const res = await safeCommitRelease({
+      workspacePath: targetPath,
+      message: commitMessage.trim() || `feat: update ${repoName}`,
+      push,
+      ...(selective ? { files: selectedChangedPaths } : {}),
+    });
+    if (mountedWorkspaceRef.current !== targetPath) return;
+    setCommitting(false);
+    if (res.ok) {
+      setShipNotice({ tone: 'ok', text: res.message ?? 'Committed successfully.' });
+      setCommitMessage('');
+      setUncheckedFiles({});
+      await Promise.all([refreshDiff(targetPath), loadOverview()]);
+      if (mountedWorkspaceRef.current === targetPath && push && repoSlug) {
+        setLens('deployments');
       }
-    } finally {
-      setCommitting(false);
+    } else {
+      setShipNotice({ tone: 'danger', text: `Commit failed: ${res.error ?? 'Unknown error'}` });
     }
   };
 
   const handleCreateTag = async (): Promise<void> => {
-    if (!workspacePath || !tagName.trim()) return;
+    if (!isProjectReady || !tagName.trim()) return;
+    const targetPath = workspacePath;
     setTagging(true);
     setShipNotice(null);
-    try {
-      const res = await studio().workbenchCreateTag({
-        workspacePath,
-        tag: tagName.trim(),
-        ...(tagMessage.trim() ? { message: tagMessage.trim() } : {}),
-        push: Boolean(repoSlug),
+    const res = await safeCreateReleaseTag({
+      workspacePath: targetPath,
+      tag: tagName.trim(),
+      ...(tagMessage.trim() ? { message: tagMessage.trim() } : {}),
+      push: Boolean(repoSlug),
+    });
+    if (mountedWorkspaceRef.current !== targetPath) return;
+    setTagging(false);
+    if (res.ok) {
+      setShipNotice({
+        tone: 'ok',
+        text: res.pushed ? `Created and pushed tag ${res.tag}.` : `Created local tag ${res.tag}.`,
       });
-      if (res.ok) {
-        setShipNotice({
-          tone: 'ok',
-          text: res.pushed ? `Created and pushed tag ${res.tag}.` : `Created local tag ${res.tag}.`,
-        });
-        setTagName('');
-        setTagMessage('');
-        await loadOverview();
-      } else {
-        setShipNotice({ tone: 'danger', text: res.error });
-      }
-    } finally {
-      setTagging(false);
+      setTagName('');
+      setTagMessage('');
+      await loadOverview();
+    } else {
+      setShipNotice({ tone: 'danger', text: res.error });
     }
   };
 
@@ -340,6 +448,7 @@ export function ReleaseWorkbenchStudio({
     failedOnly = false,
   ): Promise<void> => {
     if (!workspacePath || !repoSlug) return;
+    const targetPath = workspacePath;
     setLens('deployments');
     setStreamDone(null);
     setStreamLog('');
@@ -355,17 +464,18 @@ export function ReleaseWorkbenchStudio({
     setStreamSource(kind);
     setStreamRunId(run.id);
     setIsStreamingLog(true);
-    const res = await studio().workbenchStartDeployLog({
-      workspacePath,
+    const res = await safeStartDeployLog({
+      workspacePath: targetPath,
       kind,
       repoSlug,
       runId: run.id,
       failedOnly,
     });
+    if (mountedWorkspaceRef.current !== targetPath) return;
     if (!res.ok) {
       activeStreamIdRef.current = null;
       setIsStreamingLog(false);
-      setStreamLog(res.error ?? 'Failed to start log stream.');
+      setStreamLog(res.error);
       setStreamDone({ ok: false, exitCode: 1, durationMs: 0 });
     } else {
       activeStreamIdRef.current = res.streamId;
@@ -375,9 +485,11 @@ export function ReleaseWorkbenchStudio({
   const startCustomDeploy = async (): Promise<void> => {
     const cmd = deployDraft.trim();
     if (!workspacePath || !cmd) return;
+    const targetPath = workspacePath;
     setLens('deployments');
-    if (profile && cmd !== profile.deployCommand) {
+    if (profile?.workspacePath === targetPath && cmd !== profile.deployCommand) {
       await saveProfile({ deployCommand: cmd });
+      if (mountedWorkspaceRef.current !== targetPath) return;
     }
     setStreamDone(null);
     setStreamLog('');
@@ -385,15 +497,16 @@ export function ReleaseWorkbenchStudio({
     setStreamSource('command');
     setStreamRunId(null);
     setIsStreamingLog(true);
-    const res = await studio().workbenchStartDeployLog({
-      workspacePath,
+    const res = await safeStartDeployLog({
+      workspacePath: targetPath,
       kind: 'command',
       command: cmd,
     });
+    if (mountedWorkspaceRef.current !== targetPath) return;
     if (!res.ok) {
       activeStreamIdRef.current = null;
       setIsStreamingLog(false);
-      setStreamLog(res.error ?? 'Failed to launch deploy command.');
+      setStreamLog(res.error);
       setStreamDone({ ok: false, exitCode: 1, durationMs: 0 });
     } else {
       activeStreamIdRef.current = res.streamId;
@@ -402,8 +515,13 @@ export function ReleaseWorkbenchStudio({
 
   const handleStopStream = async (): Promise<void> => {
     if (!workspacePath) return;
-    await studio().workbenchStopDeployLog({ workspacePath });
+    const targetPath = workspacePath;
+    const res = await safeStopDeployLog(targetPath);
+    if (mountedWorkspaceRef.current !== targetPath) return;
     setIsStreamingLog(false);
+    if (!res.ok) {
+      setStreamLog((prev) => (prev ? `${prev}\n${res.error}` : res.error));
+    }
   };
 
   const handleSendDeployErrorToAi = (): void => {
@@ -424,26 +542,39 @@ export function ReleaseWorkbenchStudio({
       errorLinesCount > 0);
 
   const handleSaveAsset = async (): Promise<void> => {
-    if (!workspace) return;
+    if (!workspacePath) return;
+    const targetPath = workspacePath;
     setSavingAsset(true);
     setAssetNotice(null);
-    try {
-      const title = assetTitle.trim() || `${workspace.workspaceName} · Design Asset`;
-      const created = await studio().artifactCreate({ title });
-      if ('ok' in created && created.ok) {
-        setAssetNotice(`Saved "${created.artifact.title}" (${created.artifact.id.slice(0, 8)}). Reusable in Design → Samples.`);
-        await refreshArtifactListing();
-      } else {
-        setAssetNotice('Failed to save design asset. Verify an active canvas frame exists.');
-      }
-    } finally {
-      setSavingAsset(false);
+    const res = await safeCreateArtifact({
+      title: assetTitle.trim() || undefined,
+      workspacePath: targetPath,
+    });
+    if (mountedWorkspaceRef.current !== targetPath) return;
+    setSavingAsset(false);
+    if (!res.ok) {
+      setAssetNotice(`Failed to save design asset: ${res.error}`);
+      return;
+    }
+    const { created } = res;
+    if ('ok' in created && created.ok) {
+      setAssetNotice(`Saved "${created.artifact.title}" (${created.artifact.id.slice(0, 8)}). Reusable in Design → Samples.`);
+      await refreshArtifactListing();
+    } else {
+      setAssetNotice('Failed to save design asset. Verify an active project HTML entry or canvas frame exists.');
     }
   };
 
-  const handleExportAsset = async (artifactId: string): Promise<void> => {
+  const handleExportAsset = async (artifactId: ArtifactId): Promise<void> => {
+    const targetPath = workspacePath;
     setAssetNotice(null);
-    const res = await studio().artifactExport({ artifactId, format: 'html' });
+    const wrapped = await safeExportArtifact(artifactId);
+    if (mountedWorkspaceRef.current !== targetPath) return;
+    if (!wrapped.ok) {
+      setAssetNotice(`Export failed: ${wrapped.error}`);
+      return;
+    }
+    const res = wrapped.result;
     if (res.outcome === 'saved') {
       setAssetNotice(`Exported ${res.name}${res.location ? ` to ${res.location}` : ''}.`);
     } else if (res.outcome === 'refused') {
@@ -641,7 +772,7 @@ export function ReleaseWorkbenchStudio({
                   <button
                     type="button"
                     className="wb-btn-primary"
-                    disabled={committing}
+                    disabled={committing || !isProjectReady}
                     onClick={() => void handleCommit(true)}
                   >
                     {committing ? 'Committing…' : 'Commit & Push'}
@@ -649,7 +780,7 @@ export function ReleaseWorkbenchStudio({
                   <button
                     type="button"
                     className="wb-btn-secondary"
-                    disabled={committing}
+                    disabled={committing || !isProjectReady}
                     onClick={() => void handleCommit(false)}
                   >
                     Commit Locally
@@ -692,7 +823,7 @@ export function ReleaseWorkbenchStudio({
                       <button
                         type="button"
                         className="wb-btn-danger"
-                        disabled={committing}
+                        disabled={committing || !isProjectReady}
                         onClick={() => void handleCommit(confirmGatePush, true)}
                       >
                         Confirm &amp; Proceed
@@ -803,7 +934,7 @@ export function ReleaseWorkbenchStudio({
                   <button
                     type="button"
                     className="wb-btn-secondary"
-                    disabled={tagging || !tagName.trim()}
+                    disabled={tagging || !isProjectReady || !tagName.trim()}
                     onClick={() => void handleCreateTag()}
                   >
                     {tagging ? 'Tagging…' : repoSlug ? 'Tag & Push' : 'Create Tag'}

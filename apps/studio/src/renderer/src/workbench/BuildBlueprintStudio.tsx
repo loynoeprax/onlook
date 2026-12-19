@@ -76,6 +76,32 @@ function maxBpPin(spec: LivingSpec): number {
   return m;
 }
 
+async function fetchBlueprintSpec(
+  workspacePath: string,
+  taskId: string,
+  taskTitle: string,
+  summaryHint: string | undefined,
+): Promise<LivingSpec | null> {
+  try {
+    return await studio().workbenchGetSpec({
+      workspacePath,
+      taskId,
+      taskTitle,
+      ...(summaryHint ? { summaryHint } : {}),
+    });
+  } catch {
+    return null;
+  }
+}
+
+async function saveBlueprintSpec(workspacePath: string, spec: LivingSpec): Promise<LivingSpec | null> {
+  try {
+    return await studio().workbenchSaveSpec({ workspacePath, spec });
+  } catch {
+    return null;
+  }
+}
+
 export function BuildBlueprintStudio({
   onStartProduction,
 }: {
@@ -86,6 +112,8 @@ export function BuildBlueprintStudio({
   const workspacePath = profile?.workspacePath ?? '';
   const taskId = activeTask?.id ?? 'task-default';
   const taskTitle = activeTask?.title ?? 'Main Task';
+  const requirementSummary = profile?.requirementSummary;
+  const scopeKey = `${workspacePath}::${taskId}`;
 
   const [spec, setSpec] = useState<LivingSpec | null>(null);
   const [activeFacet, setActiveFacet] = useState<BlueprintFacet>('all');
@@ -95,6 +123,23 @@ export function BuildBlueprintStudio({
   const [toast, setToast] = useState<string | null>(null);
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const toastRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const currentScopeRef = useRef(scopeKey);
+
+  useEffect(() => {
+    currentScopeRef.current = scopeKey;
+    return () => {
+      currentScopeRef.current = '';
+    };
+  }, [scopeKey]);
+
+  useEffect(() => {
+    return () => {
+      if (toastRef.current) {
+        clearTimeout(toastRef.current);
+        toastRef.current = null;
+      }
+    };
+  }, []);
 
   const flashToast = useCallback((msg: string) => {
     setToast(msg);
@@ -104,22 +149,26 @@ export function BuildBlueprintStudio({
 
   const loadSpec = useCallback(async () => {
     if (!workspacePath) return;
-    try {
-      const loaded = await studio().workbenchGetSpec({
-        workspacePath,
-        taskId,
-        taskTitle,
-        ...(profile?.requirementSummary ? { summaryHint: profile.requirementSummary } : {}),
-      });
+    const expectedScope = scopeKey;
+    const loaded = await fetchBlueprintSpec(workspacePath, taskId, taskTitle, requirementSummary);
+    if (loaded && currentScopeRef.current === expectedScope) {
       setSpec(withBlueprintDefaults(loaded));
-    } catch {
-      // Non-fatal; keep previous view.
     }
-  }, [workspacePath, taskId, taskTitle, profile?.requirementSummary]);
+  }, [workspacePath, taskId, taskTitle, requirementSummary, scopeKey]);
 
   useEffect(() => {
-    void loadSpec();
-  }, [loadSpec]);
+    if (!workspacePath) return;
+    let cancelled = false;
+    const expectedScope = scopeKey;
+    void fetchBlueprintSpec(workspacePath, taskId, taskTitle, requirementSummary).then((loaded) => {
+      if (!cancelled && loaded && currentScopeRef.current === expectedScope) {
+        setSpec(withBlueprintDefaults(loaded));
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [workspacePath, taskId, taskTitle, requirementSummary, scopeKey]);
 
   useEffect(() => {
     if (!workspacePath) return;
@@ -162,14 +211,16 @@ export function BuildBlueprintStudio({
     async (next: LivingSpec) => {
       setSpec(next);
       if (!workspacePath) return;
-      try {
-        const saved = await studio().workbenchSaveSpec({ workspacePath, spec: next });
-        setSpec(withBlueprintDefaults(saved));
-      } catch {
+      const expectedScope = scopeKey;
+      const saved = await saveBlueprintSpec(workspacePath, next);
+      if (currentScopeRef.current !== expectedScope) return;
+      if (!saved) {
         flashToast('Failed to persist blueprint.');
+        return;
       }
+      setSpec(withBlueprintDefaults(saved));
     },
-    [workspacePath, flashToast],
+    [workspacePath, scopeKey, flashToast],
   );
 
   const openMarkupAt = useCallback(
@@ -308,11 +359,11 @@ export function BuildBlueprintStudio({
   const secItems = spec?.items.filter((i) => i.facet === 'sec') ?? [];
   const contractTables = useMemo(
     () => (spec?.blocks ?? []).filter((b) => b.facet === 'crossapp' && b.kind === 'table'),
-    [spec?.blocks],
+    [spec],
   );
   const moduleTables = useMemo(
     () => (spec?.blocks ?? []).filter((b) => b.facet === 'arch' && b.kind === 'table'),
-    [spec?.blocks],
+    [spec],
   );
 
   if (!spec) {

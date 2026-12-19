@@ -7,6 +7,7 @@ import { openWorkspaces, views, workspaceOf } from '../tabs/views.js';
 import { createStartHoldRoute } from './start-hold.js';
 import { observeStartHolds, shownStartHold } from './start-holds.js';
 import { projectShownInPlace, registeredProject } from '../workspace/store.js';
+import { hasWorkbenchProfile } from '../workbench/store.js';
 import { isSessionStreaming, noteSetupReport } from '../workspace/setup-signals.js';
 import { placeFirstFrame } from '../workspace/create-project.js';
 import { initializeProjectSetup, projectSetupService } from './service.js';
@@ -106,7 +107,7 @@ export function createProjectSetupHandlers(deps: ProjectSetupHandlerDeps) {
     ask(senderId: number): Promise<ProjectSetupAskResult> {
       const cwd = projectFor(senderId);
       if (!cwd) return Promise.resolve({ ok: false, reason: 'no-project' });
-      return deps.inPlace(cwd) ? Promise.resolve({ ok: false, reason: 'not-applicable' }) : deps.ask(cwd);
+      return deps.inPlace(cwd) && !hasWorkbenchProfile(cwd) ? Promise.resolve({ ok: false, reason: 'not-applicable' }) : deps.ask(cwd);
     },
   };
 }
@@ -117,7 +118,7 @@ export function registerProjectSetup(): void {
   const handlers = createProjectSetupHandlers({
     workspaceOf,
     registered: (cwd) => registeredProject(cwd) !== undefined,
-    inPlace: projectShownInPlace,
+    inPlace: (cwd) => projectShownInPlace(cwd) && !hasWorkbenchProfile(cwd),
     read: (cwd) => startHolds.dress(cwd, projectSetupService().read(cwd)),
     ask: askProjectSetup,
     noProject,
@@ -127,7 +128,7 @@ export function registerProjectSetup(): void {
   observeStartHolds(startHolds.factsChanged);
   handle(IPC_INVOKE.projectSetupAsk, (_project, _request, event) => handlers.ask(event.sender.id), () => ({ ok: false, reason: 'no-project' }));
   handle(IPC_INVOKE.projectSetupPreviewUrl, (project, request) => {
-    if (projectShownInPlace(project.root)) throw new Error(noProject());
+    if (projectShownInPlace(project.root) && !hasWorkbenchProfile(project.root)) throw new Error(noProject());
     const service = projectSetupService();
     const result = savePreviewUrl(service, project.root, request);
     if (result.ok) {

@@ -7,6 +7,13 @@ import { checkHealth, resolveCodex } from './resolve.js';
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 
+function hostTarget(): string {
+  if (process.platform === 'darwin') return process.arch === 'arm64' ? 'aarch64-apple-darwin' : 'x86_64-apple-darwin';
+  if (process.platform === 'linux') return process.arch === 'arm64' ? 'aarch64-unknown-linux-musl' : 'x86_64-unknown-linux-musl';
+  if (process.platform === 'win32') return process.arch === 'arm64' ? 'aarch64-pc-windows-msvc' : 'x86_64-pc-windows-msvc';
+  return 'test';
+}
+
 function fixture() {
   const root = mkdtempSync(join(tmpdir(), 'studio-codex-layout-'));
   roots.push(root);
@@ -16,7 +23,7 @@ function fixture() {
     writeFileSync(join(install, 'bin', name), '#!/bin/sh\nexit 0\n');
     chmodSync(join(install, 'bin', name), 0o755);
   }
-  const descriptor = { layoutVersion: 1, version: 'test', target: 'test', variant: 'codex', entrypoint: 'bin/codex', resourcesDir: '.', pathDir: 'bin' };
+  const descriptor = { layoutVersion: 1, version: 'test', target: hostTarget(), variant: 'codex', entrypoint: 'bin/codex', resourcesDir: '.', pathDir: 'bin' };
   const save = (value: unknown) => writeFileSync(join(install, 'codex-package.json'), JSON.stringify(value));
   save(descriptor);
   return { root, install, descriptor, save };

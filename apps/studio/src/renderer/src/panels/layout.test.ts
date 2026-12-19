@@ -12,10 +12,11 @@ test('panel limits use the normal bounds without measuring the mode switch', () 
   expect(source).not.toContain('useSwitchClearance');
 });
 
-test('the mode switch belongs to the canvas stacking context beneath both panels', () => {
+test('the canvas region sits at the base stacking context beneath both overlay panels', () => {
   const canvas = source.slice(source.indexOf('data-testid="canvas-region"'), source.indexOf('<TipsToast />'));
-  expect(canvas).toStartWith('data-testid="canvas-region"\n          style={{ position: \'absolute\', inset: 0, zIndex: LAYER.base }}');
-  expect(canvas).toContain('<CanvasModeSwitch />\n          </Stack>\n        </Stack>');
+  expect(canvas).toStartWith('data-testid="canvas-region"\n            style={{ position: \'absolute\', inset: 0, zIndex: LAYER.base }}');
+  expect(canvas).toContain('<CanvasSurface startHold={startHold} />');
+  expect(canvas).not.toContain('LAYER.raised');
   const panels = source.slice(source.indexOf('const panelStyle'), source.indexOf('const resizePhase'));
   expect(panels).toContain('zIndex: LAYER.raised');
   expect(LAYER.base).toBeLessThan(LAYER.raised);

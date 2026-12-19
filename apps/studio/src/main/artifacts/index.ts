@@ -1,7 +1,16 @@
 import { dialog, webContents } from 'electron';
+import { existsSync, lstatSync, readFileSync } from 'node:fs';
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { handle } from '../ipc/bridge.js';
-import { basename } from 'node:path';
+import { senderProject } from '../ipc/project-scope.js';
+import { canonicalPath } from '../lib/canonical-path.js';
 import { exportArtifact, type ArtifactExportRefusal } from './export.js';
+import { MAX_ARTIFACT_RASTER_PIXELS } from './assets.js';
+import { importArtifactFromProject } from './import.js';
+import { artifactPrivacyIssues } from './privacy.js';
+import { artifactReferences } from './references.js';
+import { electronImageOps } from '../canvas/thumbnail/compose.js';
+import { hasWorkbenchProfile } from '../workbench/store.js';
 import { dialogParent } from '../window/host.js';
 import { writeAtomicFile } from '../fs-atomic.js';
 import { broadcastToRenderers } from '../tabs/broadcast.js';
@@ -236,9 +245,260 @@ export function installArtifacts(): void {
     }
   }, () => ({ outcome: 'refused', reason: t('artifact.export.unavailable') }));
 
+const DEFAULT_WORKSPACE_HTML_ENTRIES = [
+  'index.html',
+  'public/index.html',
+  'dist/index.html',
+  'build/index.html',
+] as const;
+const MAX_FALLBACK_HTML_BYTES = 2 * 1024 * 1024;
+const MAX_INLINE_CSS_BYTES = 512 * 1024;
+
+function resolveWorkspaceRegularFile(root: string, candidateRel: string): string | null {
+  const trimmed = candidateRel.trim();
+  if (!trimmed || trimmed.includes('\0') || isAbsolute(trimmed)) return null;
+  const target = resolve(root, trimmed);
+  const rel = relative(root, target);
+  if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) return null;
+
+  let current = root;
+  for (const part of rel.split(sep)) {
+    current = join(current, part);
+    try {
+      const st = lstatSync(current);
+      if (st.isSymbolicLink()) return null;
+    } catch {
+      return null;
+    }
+  }
+  try {
+    if (!lstatSync(target).isFile()) return null;
+  } catch {
+    return null;
+  }
+  return rel.replace(/\\/g, '/');
+}
+
+function sanitizeInlineCss(cssText: string): string {
+  return cssText
+    .replace(/@import\s+(?:url\([^)]*\)|["'][^"']*["'])[^;]*;?/gi, '')
+    .replace(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^\s)]+))\s*\)/gi, (match, dq?: string, sq?: string, bare?: string) => {
+      const ref = (dq ?? sq ?? bare ?? '').trim();
+      if (/^data:image\/(?:png|jpeg);base64,[a-z\d+/=]+$/i.test(ref)) return match;
+      return 'none';
+    });
+}
+
+function tryBuildInlineFallbackHtml(
+  cwd: string,
+  htmlRel: string,
+  rawHtml: string,
+  projectNames: readonly string[],
+): string | null {
+  if (!rawHtml.trim() || rawHtml.includes('\0')) return null;
+  if (!/<(?:!doctype|html|head|body|main|section|article|div|svg)\b/i.test(rawHtml)) return null;
+
+  const htmlDir = dirname(resolve(cwd, htmlRel));
+  let html = rawHtml;
+
+  // Replace stylesheet <link> tags pointing to local regular .css files inside cwd with <style>, strip other <link> tags.
+  html = html.replace(/<link\b[^>]*>/gi, (tag) => {
+    if (!/\brel\s*=\s*(?:"stylesheet"|'stylesheet'|stylesheet)\b/i.test(tag)) return '';
+    const hrefMatch = /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(tag);
+    const rawHref = (hrefMatch?.[1] ?? hrefMatch?.[2] ?? hrefMatch?.[3] ?? '').split(/[?#]/)[0]?.trim() ?? '';
+    if (!rawHref || /^(?:https?:|\/\/|data:)/i.test(rawHref)) return '';
+    const candidateAbs = rawHref.startsWith('/') ? resolve(cwd, rawHref.slice(1)) : resolve(htmlDir, rawHref);
+    const relToRoot = relative(cwd, candidateAbs);
+    const safeCssRel = resolveWorkspaceRegularFile(cwd, relToRoot);
+    if (!safeCssRel || extname(safeCssRel).toLowerCase() !== '.css') return '';
+    try {
+      const cssAbs = join(cwd, safeCssRel);
+      const st = lstatSync(cssAbs);
+      if (st.size > MAX_INLINE_CSS_BYTES) return '';
+      const cssContent = readFileSync(cssAbs, 'utf8');
+      if (cssContent.includes('\0')) return '';
+      return `<style>\n${sanitizeInlineCss(cssContent)}\n</style>`;
+    } catch {
+      return '';
+    }
+  });
+
+  // Strip disallowed embedded/media elements.
+  html = html
+    .replace(/<base\b[^>]*>/gi, '')
+    .replace(/<(iframe|object|embed|video|audio)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
+    .replace(/<(?:iframe|object|embed|video|audio|source|track)\b[^>]*\/?>/gi, '');
+
+  // Keep only self-contained classic inline <script> blocks; drop module/external scripts.
+  html = html.replace(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi, (full, attrs: string, body: string) => {
+    if (/\bsrc\s*=/i.test(attrs) || /\btype\s*=\s*["']?module\b/i.test(attrs)) return '';
+    try {
+      artifactReferences(body, '.js');
+      return full;
+    } catch {
+      return '';
+    }
+  });
+
+  // Sanitize inline <style> blocks and style="" attributes so external url(...) references do not fail portable validation.
+  html = html.replace(/<style\b([^>]*)>([\s\S]*?)<\/style>/gi, (_full, attrs: string, body: string) => {
+    return `<style${attrs}>${sanitizeInlineCss(body)}</style>`;
+  });
+
+  // Strip external/unresolved src, srcset, href, action, formaction attributes while preserving #hash and allowed data URIs.
+  html = html.replace(
+    /\s(src|srcset|href|action|formaction)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi,
+    (attrMatch, attrName: string, dq?: string, sq?: string, bare?: string) => {
+      const name = attrName.toLowerCase();
+      const val = (dq ?? sq ?? bare ?? '').trim();
+      if (name === 'href' && val.startsWith('#')) return attrMatch;
+      if (name === 'src' && /^data:image\/(?:png|jpeg);base64,[a-z\d+/=]+$/i.test(val)) return attrMatch;
+      return '';
+    },
+  );
+
+  // Reject empty SPA mount shells (e.g. only `<div id="root"></div>`) so we return a clear error instead of a blank page.
+  const withoutHeadAndScripts = html
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<head\b[^>]*>[\s\S]*?<\/head>/gi, '')
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '')
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
+    .replace(/<title\b[^>]*>[\s\S]*?<\/title>/gi, '');
+  const visibleText = withoutHeadAndScripts.replace(/<[^>]+>/g, '').trim();
+  const hasSvgOrCanvas = /<(?:svg|img|table|form|button|input|h[1-6]|p|ul|ol|main|article|header|footer)\b/i.test(withoutHeadAndScripts);
+  if (!visibleText && !hasSvgOrCanvas) {
+    return null;
+  }
+
+  try {
+    const refs = artifactReferences(html, '.html');
+    for (const ref of refs) {
+      const v = ref.value.trim();
+      if (v === '' || v.startsWith('#')) continue;
+      if (/^data:image\/(?:png|jpeg);base64,[a-z\d+/=]+$/i.test(v)) continue;
+      return null;
+    }
+  } catch {
+    return null;
+  }
+
+  const testBundle = {
+    pages: [{ path: 'pages/index.html', name: 'index' }],
+    files: [{ path: 'pages/index.html', bytes: Buffer.from(html, 'utf8') }],
+  };
+  if (artifactPrivacyIssues(testBundle, projectNames).length > 0) {
+    return null;
+  }
+  return html;
+}
+
+async function createWorkspaceArtifact(
+  senderId: number,
+  req: { title?: string; workspacePath: string; entryPath?: string },
+): Promise<ArtifactCreated> {
+  const rawWorkspace = req.workspacePath.trim();
+  if (!rawWorkspace || rawWorkspace.includes('\0')) {
+    return { code: 'invalidFiles', reason: 'Invalid workspace path.' };
+  }
+  const cwd = canonicalPath(rawWorkspace);
+  const viewProject = senderProject(senderId);
+  if (viewProject !== undefined && viewProject.root !== cwd) {
+    return { code: 'unavailable', reason: 'Workspace does not match the active project tab.' };
+  }
+  const projectRecord = knownProject(cwd);
+  if (viewProject?.root !== cwd && projectRecord === undefined && !hasWorkbenchProfile(cwd)) {
+    return { code: 'unavailable', reason: 'Unknown project workspace.' };
+  }
+  if (!existsSync(cwd)) {
+    return { code: 'unavailable', reason: 'Project workspace directory does not exist.' };
+  }
+
+  const asked = req.title?.trim() === '' ? undefined : req.title?.trim();
+  let candidates: string[];
+  if (req.entryPath !== undefined && req.entryPath.trim() !== '') {
+    const safeEntry = resolveWorkspaceRegularFile(cwd, req.entryPath);
+    if (!safeEntry || extname(safeEntry).toLowerCase() !== '.html') {
+      return { code: 'invalidFiles', reason: 'Choose a valid HTML file inside this project workspace.' };
+    }
+    candidates = [safeEntry];
+  } else {
+    candidates = DEFAULT_WORKSPACE_HTML_ENTRIES
+      .map((entry) => resolveWorkspaceRegularFile(cwd, entry))
+      .filter((entry): entry is string => entry !== null);
+  }
+
+  if (candidates.length === 0) {
+    return {
+      code: 'invalidFiles',
+      reason: 'No HTML entry file found (checked index.html, public/index.html, dist/index.html, build/index.html).',
+    };
+  }
+
+  const reencode = (bytes: Buffer): Buffer | null => {
+    const image = electronImageOps().decode(bytes);
+    if (image === null) return null;
+    const size = image.getSize();
+    if (size.width * size.height > MAX_ARTIFACT_RASTER_PIXELS) return null;
+    return image.toPNG();
+  };
+
+  let firstImportFailure: string | undefined;
+  for (const htmlRel of candidates) {
+    const imported = importArtifactFromProject(cwd, htmlRel, reencode);
+    if (imported.ok) {
+      const made = await artifactStore().create({
+        ...imported.input,
+        title: asked ?? imported.input.title,
+      });
+      if (!('code' in made)) broadcastToRenderers(IPC_EMIT.artifactChanged, { artifactId: made.id });
+      return 'code' in made ? made : { ok: true as const, artifact: made };
+    }
+    firstImportFailure ??= imported.reason;
+  }
+
+  const projectNames = projectRecord && projectRecord.internal !== 'artifacts'
+    ? [projectRecord.sourceRepoName]
+    : [basename(cwd)];
+
+  for (const htmlRel of candidates) {
+    try {
+      const absHtml = join(cwd, htmlRel);
+      const st = lstatSync(absHtml);
+      if (!st.isFile() || st.isSymbolicLink() || st.size === 0 || st.size > MAX_FALLBACK_HTML_BYTES) continue;
+      const rawHtml = readFileSync(absHtml, 'utf8');
+      const fallbackHtml = tryBuildInlineFallbackHtml(cwd, htmlRel, rawHtml, projectNames);
+      if (fallbackHtml !== null) {
+        const defaultTitle = basename(htmlRel, extname(htmlRel)) === 'index'
+          ? basename(cwd)
+          : basename(htmlRel, extname(htmlRel));
+        const made = await artifactStore().create({
+          title: asked ?? defaultTitle,
+          html: fallbackHtml,
+        });
+        if (!('code' in made)) broadcastToRenderers(IPC_EMIT.artifactChanged, { artifactId: made.id });
+        return 'code' in made ? made : { ok: true as const, artifact: made };
+      }
+    } catch {
+      continue;
+    }
+  }
+
+  return {
+    code: 'invalidFiles',
+    reason: firstImportFailure ?? 'Unable to import project HTML as a self-contained design asset.',
+  };
+}
+
   handle(
     IPC_INVOKE.artifactCreate,
-    async (_event, req: { title?: string }): Promise<ArtifactCreated> => {
+    async (event, req: { title?: string; workspacePath?: string; entryPath?: string }): Promise<ArtifactCreated> => {
+      if (typeof req.workspacePath === 'string' && req.workspacePath.trim() !== '') {
+        return createWorkspaceArtifact(event.sender.id, {
+          ...(req.title !== undefined ? { title: req.title } : {}),
+          workspacePath: req.workspacePath,
+          ...(req.entryPath !== undefined ? { entryPath: req.entryPath } : {}),
+        });
+      }
       const asked = req.title?.trim() === '' ? undefined : req.title;
       const made = await artifactStore().create({ title: asked, html: starterPage() });
       if (!('code' in made)) broadcastToRenderers(IPC_EMIT.artifactChanged, { artifactId: made.id });

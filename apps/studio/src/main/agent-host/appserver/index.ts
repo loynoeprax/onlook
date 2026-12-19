@@ -19,6 +19,7 @@ const logger = log('agent-host');
 export function selectedHarness(): HarnessId {
   const chosen = resolvedHarness();
   if (chosen !== undefined) return chosen;
+  if (devSwitches.stateRoot !== undefined || devSwitches.agentProbe !== undefined) return 'claude';
   return agyBin() !== undefined ? 'antigravity' : 'claude';
 }
 

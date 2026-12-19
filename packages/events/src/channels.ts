@@ -220,7 +220,7 @@ export const CHANNELS = {
     registerImage: { name: 'image:register', from: TAB, scope: 'project', names: 'cwd', request: one<RegisterImageRequest>(), response: of<RegisterCanvasImageResult>(), tab: 'registerImage' },
     imageBytes: { name: 'image:get', from: TAB, scope: 'project', request: one<{ id: string }>(), response: of<ImageBytes | null>(), tab: 'imageBytes' },
     /** Main writes the starter page, so its copy goes through the string catalogue (ONL-2568). */
-    artifactCreate: { name: 'artifact:create', from: TAB, request: one<{ title?: string }>(), response: of<ArtifactCreated>(), tab: 'artifactCreate' },
+    artifactCreate: { name: 'artifact:create', from: TAB, request: one<{ title?: string; workspacePath?: string; entryPath?: string }>(), response: of<ArtifactCreated>(), tab: 'artifactCreate' },
     /** `null` for an artifact this build cannot find, which the node renders as missing (ONL-2568). */
     artifactRead: { name: 'artifact:read', from: TAB, request: one<{ artifactId: ArtifactId }>(), response: of<ArtifactSummary | null>(), tab: 'artifactRead' },
     artifactDelete: { name: 'artifact:delete', from: TAB, request: one<{ artifactId: ArtifactId; updatedAt?: string }>(), response: of<ArtifactDeleteResult>(), tab: 'artifactDelete' },

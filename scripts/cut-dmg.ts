@@ -390,6 +390,22 @@ async function detachDevice(device: string): Promise<void> {
   if (second.status !== 0) throw new Error(`hdiutil detach failed: ${second.stderr}`);
 }
 
+async function refreshDmgBlockMapAndFeeds(dmgPath: string): Promise<{ patchedFeeds: string[]; blockMapFile: string }> {
+  const blockMapFile = `${dmgPath}.blockmap`;
+  const appRequire = createRequire(join(appDir, 'noop.js'));
+  const builderRequire = createRequire(appRequire.resolve('electron-builder/package.json'));
+  const { buildBlockMap } = builderRequire('app-builder-lib/out/targets/blockmap/blockmap.js') as {
+    buildBlockMap: (
+      inFile: string,
+      format: 'gzip' | 'deflate',
+      outFile: string,
+    ) => Promise<{ sha512: string; size: number }>;
+  };
+  const { sha512, size } = await buildBlockMap(dmgPath, 'gzip', blockMapFile);
+  const patchedFeeds = officialBuild ? patchFeedsForDmg(basename(dmgPath), sha512, size) : [];
+  return { patchedFeeds, blockMapFile };
+}
+
 async function tidyDmgWindow(dmgPath: string): Promise<void> {
   const vendored = findVendoredDmgbuildPython();
   if (!vendored) {
@@ -476,18 +492,7 @@ async function tidyDmgWindow(dmgPath: string): Promise<void> {
     rmSync(dmgPath);
     renameSync(tidiedImage, dmgPath);
 
-    const blockMapFile = `${dmgPath}.blockmap`;
-    const appRequire = createRequire(join(appDir, 'noop.js'));
-    const builderRequire = createRequire(appRequire.resolve('electron-builder/package.json'));
-    const { buildBlockMap } = builderRequire('app-builder-lib/out/targets/blockmap/blockmap.js') as {
-      buildBlockMap: (
-        inFile: string,
-        format: 'gzip' | 'deflate',
-        outFile: string,
-      ) => Promise<{ sha512: string; size: number }>;
-    };
-    const { sha512, size } = await buildBlockMap(dmgPath, 'gzip', blockMapFile);
-    const patchedFeeds = officialBuild ? patchFeedsForDmg(basename(dmgPath), sha512, size) : [];
+    const { patchedFeeds, blockMapFile } = await refreshDmgBlockMapAndFeeds(dmgPath);
     console.log(
       `  volume root is clean (app + Applications only); refreshed ${
         patchedFeeds.length > 0 ? patchedFeeds.join(', ') : 'no feeds'
@@ -530,6 +535,12 @@ if (notaryProfile && !hasNotaryEnv && dmg) {
   );
   if (submit.status === 0) {
     await stapleAndValidate(dmg);
+    const { patchedFeeds, blockMapFile } = await refreshDmgBlockMapAndFeeds(dmg);
+    console.log(
+      `  refreshed post-staple ${
+        patchedFeeds.length > 0 ? patchedFeeds.join(', ') : 'no feeds'
+      } + ${basename(blockMapFile)}`,
+    );
     // An unstapled .app has to reach Apple over the network to prove it was notarized.
     await stapleAndValidate(packagedApp);
   } else {

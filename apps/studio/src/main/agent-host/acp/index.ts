@@ -6,6 +6,7 @@ import {
   IPC_EMIT,
   IPC_INVOKE,
   type AgentConnection,
+  type AgentConnectionStatus,
   type AntigravitySetupState,
 } from '@studio/events';
 import { devSwitches } from '../../env/dev-switches.js';
@@ -16,7 +17,6 @@ import { withCurrentWindowsPath } from '../../env/windows-path.js';
 import { handle } from '../../ipc/bridge.js';
 import { log } from '../../log/index.js';
 import { broadcastToRenderers } from '../../tabs/broadcast.js';
-import type { AgentBackend } from '../backend.js';
 import { StdioRpc } from './rpc.js';
 import {
   AcpSession,
@@ -116,9 +116,26 @@ export function agyBin(env?: Env): string | undefined {
   return resolveAgyBin({ env: mergeEnv(env ?? runtimeEnvSync()) });
 }
 
-export async function probeAcpConnection(timeoutMs = 15_000, cwd: string = homedir()): Promise<AgentConnection> {
+export async function probeAcpConnection(
+  timeoutMs = 15_000,
+  cwd: string = homedir(),
+  signal?: AbortSignal,
+): Promise<AgentConnection> {
+  if (signal?.aborted) return { status: 'unknown', harness: 'antigravity' };
+  const pinned = devSwitches.agentProbe;
+  if (pinned) {
+    const allowed: readonly AgentConnectionStatus[] = ['unknown', 'ok', 'cli_missing', 'unauthenticated', 'error'];
+    const status = allowed.find((candidate) => candidate === pinned);
+    if (!status) {
+      throw new Error(
+        `STUDIO_AGENT_PROBE="${pinned}" is not an AgentConnectionStatus. Expected one of: ${allowed.join(', ')}.`,
+      );
+    }
+    return { status, harness: 'antigravity', detail: 'pinned by STUDIO_AGENT_PROBE' };
+  }
   const base = await userEnv();
   const env = isWindows() ? await withCurrentWindowsPath(base) : base;
+  if (signal?.aborted) return { status: 'unknown', harness: 'antigravity' };
   const bin = agyBin(env);
   if (bin === undefined) return { status: 'cli_missing', harness: 'antigravity', detail: 'agy CLI not found' };
 
@@ -133,7 +150,12 @@ export async function probeAcpConnection(timeoutMs = 15_000, cwd: string = homed
       },
     },
   );
+  const onAbort = (): void => {
+    void peer.close();
+  };
+  signal?.addEventListener('abort', onAbort, { once: true });
   try {
+    if (signal?.aborted) return { status: 'unknown', harness: 'antigravity' };
     const result = (await peer.request('initialize', {
       protocolVersion: 1,
       clientCapabilities: {},
@@ -145,6 +167,7 @@ export async function probeAcpConnection(timeoutMs = 15_000, cwd: string = homed
     logger.info('antigravity acp reachable', { name: result.agentInfo?.name, version: result.agentInfo?.version });
     return { status: 'ok', harness: 'antigravity' };
   } catch (error) {
+    if (signal?.aborted) return { status: 'unknown', harness: 'antigravity' };
     const message = error instanceof Error ? error.message : String(error);
     const combined = [message, ...stderrLines].join('\n');
     logger.warn('antigravity acp unavailable', { error: message });
@@ -159,7 +182,8 @@ export async function probeAcpConnection(timeoutMs = 15_000, cwd: string = homed
       detail: message,
     };
   } finally {
-    peer.close();
+    signal?.removeEventListener('abort', onAbort);
+    await peer.close();
   }
 }
 
@@ -177,10 +201,6 @@ function publishAntigravitySetup(
   onState?.(next);
   broadcastToRenderers(IPC_EMIT.antigravityState, next);
   return next;
-}
-
-export function antigravitySetupState(): AntigravitySetupState {
-  return heldAntigravitySetup;
 }
 
 export async function checkAntigravitySetup(
@@ -235,7 +255,7 @@ export function registerAntigravityHost(opts: { onState?: (state: AntigravitySet
   handle(IPC_INVOKE.antigravityStatus, (_event, req) => checkAntigravitySetup(req ?? {}, opts.onState));
 }
 
-export function createAcpSession(options: Omit<AcpSessionOptions, 'bin'>): AgentBackend {
+export function createAcpSession(options: Omit<AcpSessionOptions, 'bin'>): AcpSession {
   const bin = agyBin();
   return new AcpSession({
     ...options,

@@ -3,7 +3,14 @@ import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, test } from 'bun:test';
-import { analyzeWorkspaceDiff, createTurnCheckpoint, revertTurnCheckpoint, validateGitBranchName } from './git-ops.js';
+import {
+  analyzeWorkspaceDiff,
+  createTurnCheckpoint,
+  importCustomRepository,
+  inspectRepository,
+  revertTurnCheckpoint,
+  validateGitBranchName,
+} from './git-ops.js';
 import { formatSpecContextForTurn, getLivingSpec } from './spec-store.js';
 import { stopAllSpecWatchers } from './spec-watcher.js';
 
@@ -108,6 +115,97 @@ describe('workbench code protection guard', () => {
       expect(turnContext).toContain('Locked Blueprint Decisions');
     } finally {
       stopAllSpecWatchers();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('rejects URL and branch option-injection payloads in inspect/import', async () => {
+    const leadingDashInspect = await inspectRepository('--upload-pack=evil');
+    expect(leadingDashInspect.ok).toBe(false);
+
+    const dashUrl = await importCustomRepository({
+      source: 'git-url',
+      pathOrUrl: '--upload-pack=evil',
+      branch: 'main',
+      mode: 'in-place',
+    });
+    expect(dashUrl.ok).toBe(false);
+
+    const extProtocolUrl = await importCustomRepository({
+      source: 'git-url',
+      pathOrUrl: 'ext::sh -c evil',
+      branch: 'main',
+      mode: 'in-place',
+    });
+    expect(extProtocolUrl.ok).toBe(false);
+
+    const fileProtocolUrl = await importCustomRepository({
+      source: 'git-url',
+      pathOrUrl: 'file:///test-home/repo.git',
+      branch: 'main',
+      mode: 'in-place',
+    });
+    expect(fileProtocolUrl.ok).toBe(false);
+
+    const injectedBranch = await importCustomRepository({
+      source: 'git-url',
+      pathOrUrl: 'https://github.com/example/demo.git',
+      branch: '--upload-pack=evil',
+      mode: 'in-place',
+    });
+    expect(injectedBranch.ok).toBe(false);
+  });
+
+  test('anchors checkpoint refs, excludes node_modules, and reverts post-checkpoint directories without EISDIR', async () => {
+    const dir = makeTempGitRepo();
+    try {
+      mkdirSync(join(dir, 'node_modules', 'demo-pkg'), { recursive: true });
+      writeFileSync(join(dir, 'node_modules', 'demo-pkg', 'index.js'), 'module.exports = 1;\n');
+
+      const cp = await createTurnCheckpoint(dir, 'dir-revert-check');
+      expect(cp.ok).toBe(true);
+      if (!cp.ok) return;
+
+      const anchored = execFileSync(
+        'git',
+        ['rev-parse', '--verify', `refs/onlook/checkpoints/${cp.checkpoint.id}`],
+        { cwd: dir, encoding: 'utf8' },
+      ).trim();
+      expect(anchored).toBe(cp.checkpoint.ref);
+
+      const treeEntries = execFileSync(
+        'git',
+        ['ls-tree', '-r', '--name-only', cp.checkpoint.ref],
+        { cwd: dir, encoding: 'utf8' },
+      );
+      expect(treeEntries).not.toContain('node_modules/');
+
+      // Create post-checkpoint nested directories and single-path directory, plus replace a file with a directory
+      mkdirSync(join(dir, 'src', 'new-feature'), { recursive: true });
+      writeFileSync(join(dir, 'src', 'new-feature', 'Widget.tsx'), 'export const Widget = () => null;\n');
+      mkdirSync(join(dir, 'single-added-dir'), { recursive: true });
+      writeFileSync(join(dir, 'single-added-dir', 'extra.ts'), 'export const x = 1;\n');
+      rmSync(join(dir, 'App.tsx'), { force: true });
+      mkdirSync(join(dir, 'App.tsx'), { recursive: true });
+      writeFileSync(join(dir, 'App.tsx', 'nested.ts'), 'export const conflict = true;\n');
+
+      const singleDirRevert = await revertTurnCheckpoint({
+        workspacePath: dir,
+        checkpointId: cp.checkpoint.id,
+        filePath: 'single-added-dir',
+      });
+      expect(singleDirRevert.ok).toBe(true);
+      expect(existsSync(join(dir, 'single-added-dir'))).toBe(false);
+
+      const fullRevert = await revertTurnCheckpoint({
+        workspacePath: dir,
+        checkpointId: cp.checkpoint.id,
+      });
+      expect(fullRevert.ok).toBe(true);
+      expect(existsSync(join(dir, 'src'))).toBe(false);
+      expect(readFileSync(join(dir, 'App.tsx'), 'utf8')).toContain('export const line99 = 99;');
+      expect(existsSync(join(dir, 'node_modules', 'demo-pkg', 'index.js'))).toBe(true);
+    } finally {
       rmSync(dir, { recursive: true, force: true });
     }
   });

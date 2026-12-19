@@ -57,6 +57,11 @@ export class TranscriptClient {
     this.report = report;
   }
 
+  private isSealed(cwd: string): boolean {
+    const taskIndex = cwd.indexOf('#task:');
+    return this.sealed.has(cwd) || (taskIndex >= 0 && this.sealed.has(cwd.slice(0, taskIndex)));
+  }
+
   private failed(error: string): void {
     this.rootsAreComplete = false;
     this.error = error;
@@ -101,7 +106,7 @@ export class TranscriptClient {
     worker.on('exit', (code) => died(`transcript worker exited (${String(code)})`));
     for (const snapshot of this.snapshots.values()) {
       const revision = this.dirty.get(snapshot.cwd);
-      if (revision === undefined || this.sealed.has(snapshot.cwd)) continue;
+      if (revision === undefined || this.isSealed(snapshot.cwd)) continue;
       this.post({ kind: 'patch', cwd: snapshot.cwd, harness: snapshot.harness, events: snapshot.events, start: 0, revision }).catch((error: unknown) => {
         this.failed(error instanceof Error ? error.message : 'transcript retry failed');
       });
@@ -232,7 +237,7 @@ export class TranscriptClient {
   }
 
   write(cwd: string, harness: SessionHarness, events: readonly StudioEvent[], stored = 0): void {
-    if (this.lifecycle.phase !== 'accepting' || this.sealed.has(cwd) || this.retired.has(events)) return;
+    if (this.lifecycle.phase !== 'accepting' || this.isSealed(cwd) || this.retired.has(events)) return;
     let ready = true;
     try {
       this.start();
@@ -294,22 +299,40 @@ export class TranscriptClient {
 
   forget(cwd: string): void {
     this.sync({ kind: 'forget', cwd });
-    this.sealed.add(cwd);
-    this.generations.set(cwd, (this.generations.get(cwd) ?? 0) + 1);
-    this.readOnly.delete(cwd);
-    for (const harness of STORED_HARNESSES) {
-      const key = transcriptKey(cwd, harness);
-      const owner = this.snapshots.get(key);
-      if (owner !== undefined) this.retired.add(owner.source);
-      this.snapshots.delete(key);
+    const taskPrefix = `${cwd}#task:`;
+    const targets = new Set<string>([cwd]);
+    for (const snapshot of this.snapshots.values()) {
+      if (snapshot.cwd.startsWith(taskPrefix)) targets.add(snapshot.cwd);
     }
-    this.dirty.delete(cwd);
+    for (const dirtyCwd of this.dirty.keys()) {
+      if (dirtyCwd.startsWith(taskPrefix)) targets.add(dirtyCwd);
+    }
+    for (const readOnlyCwd of this.readOnly) {
+      if (readOnlyCwd.startsWith(taskPrefix)) targets.add(readOnlyCwd);
+    }
+    for (const target of targets) {
+      this.sealed.add(target);
+      this.generations.set(target, (this.generations.get(target) ?? 0) + 1);
+      this.readOnly.delete(target);
+      for (const harness of STORED_HARNESSES) {
+        const key = transcriptKey(target, harness);
+        const owner = this.snapshots.get(key);
+        if (owner !== undefined) this.retired.add(owner.source);
+        this.snapshots.delete(key);
+      }
+      this.dirty.delete(target);
+    }
   }
 
   reopen(cwd: string): void {
-    if (!this.sealed.has(cwd)) return;
+    const taskPrefix = `${cwd}#task:`;
+    const hasSealedTarget = this.sealed.has(cwd) || [...this.sealed].some((entry) => entry.startsWith(taskPrefix));
+    if (!hasSealedTarget) return;
     this.sync({ kind: 'reopen', cwd });
     this.sealed.delete(cwd);
+    for (const entry of [...this.sealed]) {
+      if (entry.startsWith(taskPrefix)) this.sealed.delete(entry);
+    }
   }
 
   async flush(settle = false): Promise<void> {
@@ -321,7 +344,7 @@ export class TranscriptClient {
       let revisions = drained as Record<string, number>;
       let resynced = false;
       for (const [key, snapshot] of this.snapshots) {
-        if (snapshot.phase !== 'resync' || this.sealed.has(snapshot.cwd)) continue;
+        if (snapshot.phase !== 'resync' || this.isSealed(snapshot.cwd)) continue;
         const revision = ++this.revision;
         snapshot.revision = revision;
         this.dirty.set(snapshot.cwd, revision);

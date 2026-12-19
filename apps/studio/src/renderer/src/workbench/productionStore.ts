@@ -5,9 +5,10 @@ import { useWorkbenchStore } from './store.js';
 let lastCompletedWriteCount = 0;
 let lastStreamingState = false;
 let diffRefreshTimer: ReturnType<typeof setTimeout> | undefined;
+let trackedWorkspacePath: string | null = null;
 
 export interface ProductionState {
-  workspacePath?: string;
+  workspacePath: string | null;
   harnessId?: HarnessId;
   modelLabel?: string;
   isStreaming: boolean;
@@ -20,13 +21,25 @@ export interface ProductionState {
   latestDurationMs?: number;
   latestTokens?: { input: number; output: number; total?: number };
   lastError?: string;
+  resetProduction: () => void;
+}
+
+function resetProductionState(): void {
+  clearTimeout(diffRefreshTimer);
+  diffRefreshTimer = undefined;
+  lastCompletedWriteCount = 0;
+  lastStreamingState = false;
+  trackedWorkspacePath = null;
+  useProductionStore.setState(INITIAL_PRODUCTION, true);
 }
 
 const INITIAL_PRODUCTION: ProductionState = {
+  workspacePath: null,
   isStreaming: false,
   awaitingApproval: [],
   toolCalls: [],
   touchedFiles: [],
+  resetProduction: resetProductionState,
 };
 
 export const useProductionStore = create<ProductionState>()(() => INITIAL_PRODUCTION);
@@ -35,6 +48,19 @@ export function syncSessionToProductionStore(
   workspacePath: string | undefined,
   state: SessionState,
 ): void {
+  const normalizedPath = workspacePath || null;
+  if (!normalizedPath || normalizedPath !== trackedWorkspacePath) {
+    clearTimeout(diffRefreshTimer);
+    diffRefreshTimer = undefined;
+    lastCompletedWriteCount = 0;
+    lastStreamingState = false;
+    trackedWorkspacePath = normalizedPath;
+    if (!normalizedPath) {
+      useProductionStore.setState(INITIAL_PRODUCTION, true);
+      return;
+    }
+  }
+
   const toolCalls: ToolCallView[] = [];
   let latestThinking: string | undefined;
   let latestDurationMs: number | undefined;
@@ -68,7 +94,7 @@ export function syncSessionToProductionStore(
 
   useProductionStore.setState(
     {
-      ...(workspacePath !== undefined ? { workspacePath } : {}),
+      workspacePath: normalizedPath,
       ...(state.harnessId !== undefined ? { harnessId: state.harnessId } : {}),
       ...(modelLabel !== undefined ? { modelLabel } : {}),
       isStreaming: state.isStreaming,
@@ -83,22 +109,25 @@ export function syncSessionToProductionStore(
       ...(lastError !== undefined || state.error?.message !== undefined
         ? { lastError: state.error?.message ?? lastError }
         : {}),
+      resetProduction: resetProductionState,
     },
     true,
   );
 
-  if (workspacePath) {
-    const completedWrites = toolCalls.filter(
-      (call) => (call.kind === 'edit' || call.kind === 'delete' || call.kind === 'move' || call.kind === 'execute') && call.status === 'completed',
-    ).length;
-    const turnJustEnded = lastStreamingState && !state.isStreaming;
-    if (completedWrites !== lastCompletedWriteCount || turnJustEnded) {
-      lastCompletedWriteCount = completedWrites;
-      clearTimeout(diffRefreshTimer);
-      diffRefreshTimer = setTimeout(() => {
-        void useWorkbenchStore.getState().refreshDiff(workspacePath);
-      }, 450);
-    }
-    lastStreamingState = state.isStreaming;
+  const completedWrites = toolCalls.filter(
+    (call) =>
+      (call.kind === 'edit' || call.kind === 'delete' || call.kind === 'move' || call.kind === 'execute') &&
+      call.status === 'completed',
+  ).length;
+  const turnJustEnded = lastStreamingState && !state.isStreaming;
+  if (completedWrites !== lastCompletedWriteCount || turnJustEnded) {
+    lastCompletedWriteCount = completedWrites;
+    clearTimeout(diffRefreshTimer);
+    diffRefreshTimer = setTimeout(() => {
+      if (trackedWorkspacePath === normalizedPath) {
+        void useWorkbenchStore.getState().refreshDiff(normalizedPath);
+      }
+    }, 450);
   }
+  lastStreamingState = state.isStreaming;
 }

@@ -2,6 +2,7 @@
 
 import type { DefaultPatch, EffortLevel, ModelChoice, PermissionMode } from '@studio/events';
 import { PROVIDER_DEFAULT_MODEL } from '@studio/events';
+import { canonicalPath } from '../lib/canonical-path.js';
 import { defineDomain } from '../state/store.js';
 import { STORED_HARNESSES } from './harness.js';
 import { harnessKey, type SessionHarness } from './sessions.js';
@@ -59,7 +60,7 @@ export function preferenceFor(cwd: string, harness: SessionHarness): ChatPrefere
 /** Writes the default as the project's own record, so a later default change never reaches it. */
 export function seedPreference(cwd: string, harness: SessionHarness): ChatPreference | undefined {
   const key = harnessKey(cwd, harness);
-  if (removedProjects.has(key)) return undefined;
+  if (removedProjects.has(canonicalPath(cwd)) || removedProjects.has(key)) return undefined;
   const state = loaded();
   const own = state.byWorkspace[key];
   if (own !== undefined) return own;
@@ -73,13 +74,24 @@ export function seedPreference(cwd: string, harness: SessionHarness): ChatPrefer
 }
 
 export function forgetProjectPreferences(cwd: string): void {
+  const canonical = canonicalPath(cwd);
+  removedProjects.add(canonical);
+  const directPrefix = `${canonical}::`;
+  const taskPrefix = `${canonical}#task:`;
   const state = loaded();
   const byWorkspace = { ...state.byWorkspace };
   let changed = false;
   for (const harness of STORED_HARNESSES) {
-    const key = harnessKey(cwd, harness);
+    const key = `${canonical}::${harness}`;
     removedProjects.add(key);
     if (byWorkspace[key] !== undefined) {
+      delete byWorkspace[key];
+      changed = true;
+    }
+  }
+  for (const key of Object.keys(byWorkspace)) {
+    if (key.startsWith(directPrefix) || key.startsWith(taskPrefix)) {
+      removedProjects.add(key);
       delete byWorkspace[key];
       changed = true;
     }
@@ -88,9 +100,15 @@ export function forgetProjectPreferences(cwd: string): void {
 }
 
 export function reopenProjectPreferences(cwd: string): void {
-  for (const harness of STORED_HARNESSES) {
-    removedProjects.delete(`${cwd}::${harness}`);
-    removedProjects.delete(harnessKey(cwd, harness));
+  const canonical = canonicalPath(cwd);
+  const directPrefix = `${canonical}::`;
+  const taskPrefix = `${canonical}#task:`;
+  removedProjects.delete(cwd);
+  removedProjects.delete(canonical);
+  for (const entry of [...removedProjects]) {
+    if (entry.startsWith(directPrefix) || entry.startsWith(taskPrefix) || entry.startsWith(`${cwd}::`)) {
+      removedProjects.delete(entry);
+    }
   }
 }
 
@@ -100,7 +118,7 @@ function remember(
   patch: (current: ChatPreference) => ChatPreference,
 ): void {
   const key = harnessKey(cwd, harness);
-  if (removedProjects.has(key)) return;
+  if (removedProjects.has(canonicalPath(cwd)) || removedProjects.has(key)) return;
   domain.update(() => {
     const state = loaded();
     return {

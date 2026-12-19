@@ -1,6 +1,13 @@
 import { Tooltip } from '@astryxdesign/core/Tooltip';
 import { useEffect, useRef, useState } from 'react';
-import type { GitBranchInfo } from '@studio/events';
+import type {
+  BranchSwitchResult,
+  CreateGithubRepoRequest,
+  CreateGithubRepoResult,
+  GitBranchInfo,
+  RepoInspectResult,
+  WorkspaceCreated,
+} from '@studio/events';
 import { GlyphBranch, GlyphTips } from '../icons/glyphs.js';
 import { toggleTips } from '../tips/store.js';
 import { studio } from '../bridge.js';
@@ -10,6 +17,46 @@ import { useWorkspaceStore } from '../workspace/store.js';
 import { useWorkbenchStore } from './store.js';
 import { RailAiGlyph, RailMoreGlyph, RailRepoPlusGlyph } from './RailGlyphs.js';
 import './workbench.css';
+
+async function safeInspectMoreBranches(pathOrUrl: string): Promise<RepoInspectResult> {
+  try {
+    return await studio().workbenchInspectRepo({ pathOrUrl });
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : 'Failed to inspect repository' };
+  }
+}
+
+async function safeSwitchMoreBranch(
+  workspacePath: string,
+  branch: string,
+  createIfMissing: boolean,
+): Promise<BranchSwitchResult> {
+  try {
+    return await studio().workbenchSwitchBranch({ workspacePath, branch, createIfMissing });
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : 'Failed to switch branch' };
+  }
+}
+
+async function safeCreateMoreRepo(req: CreateGithubRepoRequest): Promise<CreateGithubRepoResult> {
+  try {
+    return await studio().workbenchCreateGithubRepo(req);
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : 'Failed to create GitHub repository' };
+  }
+}
+
+async function safeOpenCreatedRepo(workspace: WorkspaceCreated): Promise<void> {
+  try {
+    await refreshProjects();
+    const opened = await openCreated(workspace);
+    if (opened.kind === 'ready') {
+      await landProject(opened.workspace);
+    }
+  } catch {
+    // Non-fatal workspace landing failure is logged by session.ts
+  }
+}
 
 export function ComposerMoreMenu(): React.JSX.Element {
   const workspace = useWorkspaceStore((s) => s.workspace);
@@ -33,10 +80,20 @@ export function ComposerMoreMenu(): React.JSX.Element {
 
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const popoverRef = useRef<HTMLDivElement | null>(null);
+  const currentPathRef = useRef<string | undefined>(workspace?.workspacePath);
 
   const workspacePath = workspace?.workspacePath;
-  const currentBranch = branchInfo?.current || diffReport?.branch || workspace?.branchName || 'local';
-  const changedCount = diffReport?.files.length ?? branchInfo?.changedCount ?? 0;
+  const matchingDiff = diffReport && diffReport.workspacePath === workspacePath ? diffReport : null;
+  const currentBranch = branchInfo?.current || matchingDiff?.branch || workspace?.branchName || 'local';
+  const changedCount = matchingDiff?.files.length ?? branchInfo?.changedCount ?? 0;
+
+  useEffect(() => {
+    currentPathRef.current = workspacePath;
+    setBranchInfo(null);
+    setErrorMsg(null);
+    setNewBranch('');
+    setBranchExpanded(false);
+  }, [workspacePath]);
 
   useEffect(() => {
     if (!workspacePath) return;
@@ -47,14 +104,18 @@ export function ComposerMoreMenu(): React.JSX.Element {
 
   useEffect(() => {
     if (!open || !workspacePath) return;
+    let active = true;
+    const targetPath = workspacePath;
     setErrorMsg(null);
-    void refreshDiff(workspacePath);
-    void studio()
-      .workbenchInspectRepo({ pathOrUrl: workspacePath })
-      .then((res) => {
-        if (res.ok) setBranchInfo(res.branches);
-      })
-      .catch(() => {});
+    void refreshDiff(targetPath);
+    void safeInspectMoreBranches(targetPath).then((res) => {
+      if (active && currentPathRef.current === targetPath && res.ok) {
+        setBranchInfo(res.branches);
+      }
+    });
+    return () => {
+      active = false;
+    };
   }, [open, workspacePath, refreshDiff]);
 
   useEffect(() => {
@@ -95,25 +156,33 @@ export function ComposerMoreMenu(): React.JSX.Element {
     if (!workspacePath) return;
     const trimmed = branch.trim();
     if (!trimmed) return;
+    const targetPath = workspacePath;
     setBusy(true);
     setErrorMsg(null);
-    try {
-      const res = await studio().workbenchSwitchBranch({
-        workspacePath,
-        branch: trimmed,
-        createIfMissing,
-      });
-      if (!res.ok) {
-        setErrorMsg(res.error);
-      } else {
-        setNewBranch('');
-        const refreshed = await studio().workbenchInspectRepo({ pathOrUrl: workspacePath });
-        if (refreshed.ok) setBranchInfo(refreshed.branches);
-        await refreshDiff(workspacePath);
-        setOpen(false);
-      }
-    } finally {
+    const res = await safeSwitchMoreBranch(targetPath, trimmed, createIfMissing);
+    if (currentPathRef.current !== targetPath) {
       setBusy(false);
+      return;
+    }
+    if (!res.ok) {
+      setBusy(false);
+      setErrorMsg(res.error);
+      return;
+    }
+    setNewBranch('');
+    const curWs = useWorkspaceStore.getState().workspace;
+    if (curWs && curWs.workspacePath === targetPath) {
+      useWorkspaceStore.getState().setWorkspace({ ...curWs, branchName: res.branch });
+    }
+    const [refreshed] = await Promise.all([
+      safeInspectMoreBranches(targetPath),
+      refreshDiff(targetPath),
+      refreshProjects(),
+    ]);
+    setBusy(false);
+    if (currentPathRef.current === targetPath) {
+      if (refreshed.ok) setBranchInfo(refreshed.branches);
+      setOpen(false);
     }
   };
 
@@ -122,32 +191,24 @@ export function ComposerMoreMenu(): React.JSX.Element {
     if (!trimmed) return;
     setRepoBusy(true);
     setRepoError(null);
-    try {
-      const res = await studio().workbenchCreateGithubRepo({
-        name: trimmed,
-        visibility: repoVisibility,
-        ...(repoDescription.trim() ? { description: repoDescription.trim() } : {}),
-        scaffold: 'web-starter',
-        openInStudio: false,
-      });
-      if (!res.ok) {
-        setRepoError(res.error);
-        return;
-      }
-      setRepoName('');
-      setRepoDescription('');
-      setNewRepoExpanded(false);
-      setOpen(false);
-      await refreshProjects();
-      const opened = await openCreated(res.workspace);
-      if (opened.kind === 'ready') {
-        await landProject(opened.workspace);
-      }
-    } catch (error) {
-      setRepoError(error instanceof Error ? error.message : 'Failed to create GitHub repository');
-    } finally {
+    const res = await safeCreateMoreRepo({
+      name: trimmed,
+      visibility: repoVisibility,
+      ...(repoDescription.trim() ? { description: repoDescription.trim() } : {}),
+      scaffold: 'web-starter',
+      openInStudio: false,
+    });
+    if (!res.ok) {
       setRepoBusy(false);
+      setRepoError(res.error);
+      return;
     }
+    setRepoName('');
+    setRepoDescription('');
+    setNewRepoExpanded(false);
+    setRepoBusy(false);
+    setOpen(false);
+    await safeOpenCreatedRepo(res.workspace);
   };
 
   const localBranches = branchInfo?.local ?? (currentBranch ? [currentBranch] : ['main']);

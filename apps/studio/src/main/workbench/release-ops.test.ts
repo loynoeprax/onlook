@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import {
+  isValidRepoSlug,
   parseGhRunsJson,
   parseGithubRepoSlug,
   parseGitLogLines,
@@ -11,6 +12,10 @@ describe('release-ops pure parsers & validators', () => {
     expect(parseGithubRepoSlug('https://github.com/loynoeprax/cal-demo.git')).toBe('loynoeprax/cal-demo');
     expect(parseGithubRepoSlug('git@github.com:loynoeprax/onlook.git')).toBe('loynoeprax/onlook');
     expect(parseGithubRepoSlug('https://gitlab.com/acme/demo.git')).toBeUndefined();
+    expect(isValidRepoSlug('loynoeprax/onlook')).toBe(true);
+    expect(isValidRepoSlug('../evil')).toBe(false);
+    expect(isValidRepoSlug('owner/..')).toBe(false);
+    expect(isValidRepoSlug('owner/repo/extra')).toBe(false);
   });
 
   it('validates SemVer/git tag names and rejects unsafe strings', () => {

@@ -189,6 +189,11 @@ export class TranscriptStorage {
     this.root = root;
   }
 
+  private isSealed(cwd: string): boolean {
+    const taskIndex = cwd.indexOf('#task:');
+    return this.sealed.has(cwd) || (taskIndex >= 0 && this.sealed.has(cwd.slice(0, taskIndex)));
+  }
+
   private loadProject(cwd: string): ProjectTranscripts {
     const cached = this.projects.get(cwd);
     if (cached !== undefined) return cached;
@@ -280,7 +285,7 @@ export class TranscriptStorage {
     for (const [cwd, legacyProject] of destinations) {
       try {
         const path = transcriptFilePath(this.root, cwd);
-        if (this.sealed.has(cwd)) {
+        if (this.isSealed(cwd)) {
           complete = false;
           continue;
         }
@@ -416,7 +421,7 @@ export class TranscriptStorage {
 
   patch(cwd: string, harness: SessionHarness, start: number, rows: StudioEvent[], revision: number): void {
     this.initialise();
-    if (this.sealed.has(cwd)) throw new Error('transcript Project was forgotten');
+    if (this.isSealed(cwd)) throw new Error('transcript Project was forgotten');
     const project = this.loadProject(cwd);
     const current = project.byHarness[harness] ?? [];
     if (!Number.isInteger(start) || start < 0 || start > current.length) throw new Error('transcript suffix is out of sequence');
@@ -440,7 +445,7 @@ export class TranscriptStorage {
 
   clear(cwd: string, harness: SessionHarness): void {
     this.initialise();
-    if (this.sealed.has(cwd)) throw new Error('transcript Project was forgotten');
+    if (this.isSealed(cwd)) throw new Error('transcript Project was forgotten');
     const path = transcriptFilePath(this.root, cwd);
     if (recoverProjectFile(path).kind === 'future') throw new Error('newer transcript Project is read-only');
     const project = this.loadProject(cwd);
@@ -476,7 +481,10 @@ export class TranscriptStorage {
         const harness = delimiter < 0 ? 'claude' : key.slice(delimiter + 2);
         if (!isStoredHarness(harness)) return true;
         if (onlyHarness !== undefined && harness !== onlyHarness) return true;
-        return canonicalPath(delimiter < 0 ? key : key.slice(0, delimiter)) !== canonical;
+        const rawPath = delimiter < 0 ? key : key.slice(0, delimiter);
+        const taskIndex = rawPath.indexOf('#task:');
+        const baseRawPath = taskIndex < 0 ? rawPath : rawPath.slice(0, taskIndex);
+        return canonicalPath(baseRawPath) !== canonical;
       }));
       if (Object.keys(byWorkspace).length !== Object.keys(data.byWorkspace).length) {
         const record = JSON.parse(readFileSync(sourcePath, 'utf8')) as Record<string, unknown>;
@@ -487,24 +495,37 @@ export class TranscriptStorage {
   }
 
   reopen(cwd: string): void {
+    const taskPrefix = `${cwd}#task:`;
     this.sealed.delete(cwd);
+    for (const entry of [...this.sealed]) {
+      if (entry.startsWith(taskPrefix)) this.sealed.delete(entry);
+    }
   }
 
   forget(cwd: string): void {
     this.initialise();
-    const paths = transcriptProjectPaths(this.root, cwd);
-    if (!canForgetProjectTranscripts(this.root, cwd)) throw new Error('newer transcript Project is read-only');
+    const taskPrefix = `${cwd}#task:`;
+    const targets = [
+      cwd,
+      ...[...this.projects.keys()].filter((key) => key.startsWith(taskPrefix)),
+    ];
+    if (!targets.every((target) => canForgetProjectTranscripts(this.root, target))) {
+      throw new Error('newer transcript Project is read-only');
+    }
     this.pruneLegacy(cwd);
-    this.sealed.add(cwd);
-    this.projects.delete(cwd);
-    this.journals.delete(cwd);
-    this.converted.delete(cwd);
-    for (const harness of STORED_HARNESSES) this.cursors.delete(transcriptKey(cwd, harness));
-    for (const harness of STORED_HARNESSES) this.imageRoots.delete(transcriptKey(cwd, harness));
-    this.dirty.delete(cwd);
-    for (const path of paths) {
-      if (path.endsWith('.jsonl')) { rmSync(path, { force: true }); continue; }
-      if (!eraseStateFile(path, TRANSCRIPT_FILE_VERSION)) throw new Error('transcript forget refused');
+    for (const target of targets) {
+      const paths = transcriptProjectPaths(this.root, target);
+      this.sealed.add(target);
+      this.projects.delete(target);
+      this.journals.delete(target);
+      this.converted.delete(target);
+      for (const harness of STORED_HARNESSES) this.cursors.delete(transcriptKey(target, harness));
+      for (const harness of STORED_HARNESSES) this.imageRoots.delete(transcriptKey(target, harness));
+      this.dirty.delete(target);
+      for (const path of paths) {
+        if (path.endsWith('.jsonl')) { rmSync(path, { force: true }); continue; }
+        if (!eraseStateFile(path, TRANSCRIPT_FILE_VERSION)) throw new Error('transcript forget refused');
+      }
     }
   }
 
@@ -611,7 +632,7 @@ export class TranscriptStorage {
     const revisions = this.flush();
     let failure: unknown;
     for (const [cwd, project] of this.projects) {
-      if ((this.journals.get(cwd)?.length ?? 0) === 0 || this.sealed.has(cwd)) continue;
+      if ((this.journals.get(cwd)?.length ?? 0) === 0 || this.isSealed(cwd)) continue;
       // One Project at a time, like a flush: a file this one cannot write leaves the rest unfolded.
       try { this.checkpointProject(cwd, project, new Set()); }
       catch (error) { failure = error; }

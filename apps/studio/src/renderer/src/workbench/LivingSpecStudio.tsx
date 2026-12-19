@@ -146,6 +146,32 @@ function maxPin(spec: LivingSpec): number {
   return m;
 }
 
+async function fetchLivingSpec(
+  workspacePath: string,
+  taskId: string,
+  taskTitle: string,
+  summaryHint: string | undefined,
+): Promise<LivingSpec | null> {
+  try {
+    return await studio().workbenchGetSpec({
+      workspacePath,
+      taskId,
+      taskTitle,
+      ...(summaryHint ? { summaryHint } : {}),
+    });
+  } catch {
+    return null;
+  }
+}
+
+async function saveLivingSpecSlice(workspacePath: string, spec: LivingSpec): Promise<LivingSpec | null> {
+  try {
+    return await studio().workbenchSaveSpec({ workspacePath, spec });
+  } catch {
+    return null;
+  }
+}
+
 export function LivingSpecStudio(): React.JSX.Element {
   const profile = useWorkbenchStore((s) => s.profile);
   const saveProfile = useWorkbenchStore((s) => s.saveProfile);
@@ -155,6 +181,8 @@ export function LivingSpecStudio(): React.JSX.Element {
   const workspacePath = profile?.workspacePath ?? '';
   const taskId = activeTask?.id ?? 'task-default';
   const taskTitle = activeTask?.title ?? 'Main Task';
+  const requirementSummary = profile?.requirementSummary;
+  const scopeKey = `${workspacePath}::${taskId}`;
 
   const [spec, setSpec] = useState<LivingSpec | null>(null);
   const [activeFacet, setActiveFacet] = useState<SpecFacetId | 'all'>('all');
@@ -167,6 +195,23 @@ export function LivingSpecStudio(): React.JSX.Element {
   const [toast, setToast] = useState<string | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const popoverRef = useRef<HTMLDivElement | null>(null);
+  const currentScopeRef = useRef(scopeKey);
+
+  useEffect(() => {
+    currentScopeRef.current = scopeKey;
+    return () => {
+      currentScopeRef.current = '';
+    };
+  }, [scopeKey]);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) {
+        clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const flashToast = useCallback((msg: string) => {
     setToast(msg);
@@ -176,22 +221,26 @@ export function LivingSpecStudio(): React.JSX.Element {
 
   const loadSpec = useCallback(async () => {
     if (!workspacePath) return;
-    try {
-      const loaded = await studio().workbenchGetSpec({
-        workspacePath,
-        taskId,
-        taskTitle,
-        ...(profile?.requirementSummary ? { summaryHint: profile.requirementSummary } : {}),
-      });
+    const expectedScope = scopeKey;
+    const loaded = await fetchLivingSpec(workspacePath, taskId, taskTitle, requirementSummary);
+    if (loaded && currentScopeRef.current === expectedScope) {
       setSpec(loaded);
-    } catch {
-      // Non-fatal; keep previous spec visible if transient.
     }
-  }, [workspacePath, taskId, taskTitle, profile?.requirementSummary]);
+  }, [workspacePath, taskId, taskTitle, requirementSummary, scopeKey]);
 
   useEffect(() => {
-    void loadSpec();
-  }, [loadSpec]);
+    if (!workspacePath) return;
+    let cancelled = false;
+    const expectedScope = scopeKey;
+    void fetchLivingSpec(workspacePath, taskId, taskTitle, requirementSummary).then((loaded) => {
+      if (!cancelled && loaded && currentScopeRef.current === expectedScope) {
+        setSpec(loaded);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [workspacePath, taskId, taskTitle, requirementSummary, scopeKey]);
 
   useEffect(() => {
     if (!workspacePath) return;
@@ -234,18 +283,25 @@ export function LivingSpecStudio(): React.JSX.Element {
     async (next: LivingSpec) => {
       setSpec(next);
       if (!workspacePath) return;
-      try {
-        const saved = await studio().workbenchSaveSpec({ workspacePath, spec: next });
-        setSpec(saved);
-        const summary = saved.thesis.text.trim();
-        if (summary && summary !== (useWorkbenchStore.getState().profile?.requirementSummary ?? '').trim()) {
-          void saveProfile({ requirementSummary: summary });
-        }
-      } catch {
+      const expectedScope = scopeKey;
+      const saved = await saveLivingSpecSlice(workspacePath, next);
+      if (currentScopeRef.current !== expectedScope) return;
+      if (!saved) {
         flashToast('Failed to save spec slice.');
+        return;
+      }
+      setSpec(saved);
+      const summary = saved.thesis.text.trim();
+      const currentProfile = useWorkbenchStore.getState().profile;
+      if (
+        summary &&
+        currentProfile?.workspacePath === workspacePath &&
+        summary !== (currentProfile.requirementSummary ?? '').trim()
+      ) {
+        void saveProfile({ requirementSummary: summary });
       }
     },
-    [workspacePath, flashToast, saveProfile],
+    [workspacePath, scopeKey, flashToast, saveProfile],
   );
 
   const openMarkupAt = useCallback(

@@ -9,7 +9,7 @@ import { wslClaudeSessionExists } from './wsl.js';
 import { pinClaudeConfigDirForHost } from '../claude/config-dir.js';
 import { defineDomain } from '../state/store.js';
 import type { SessionHarness } from './backend.js';
-import { harnessFor, harnessStoredAs, STORED_HARNESSES } from './harness.js';
+import { harnessFor, harnessStoredAs } from './harness.js';
 
 export type { SessionHarness };
 
@@ -136,10 +136,20 @@ export function sessionUpdatedAt(cwd: string, harness: SessionHarness): string |
 }
 
 export function forgetProjectSessions(cwd: string): void {
-  removedProjects.add(canonicalPath(cwd));
-  for (const harness of STORED_HARNESSES) {
-    forgetSession(cwd, harness);
-  }
+  const canonical = canonicalPath(cwd);
+  removedProjects.add(canonical);
+  const taskPrefix = `${canonical}#task:`;
+  const directPrefix = `${canonical}::`;
+  const current = domain.read().byWorkspace;
+  const keysToDelete = Object.keys(current).filter(
+    (key) => key.startsWith(directPrefix) || key.startsWith(taskPrefix),
+  );
+  if (keysToDelete.length === 0) return;
+  domain.update((state) => {
+    const byWorkspace = { ...state.byWorkspace };
+    for (const key of keysToDelete) delete byWorkspace[key];
+    return { byWorkspace };
+  });
 }
 
 export function storedClaudeSession(cwd: string): string | undefined {

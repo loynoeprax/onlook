@@ -66,6 +66,67 @@ interface StreamCaseRow {
   filePath?: string;
 }
 
+type TestRunOutcome =
+  | { ok: true; result: Awaited<ReturnType<ReturnType<typeof studio>['workbenchRunTest']>> }
+  | { ok: false; error: string };
+
+async function safeFetchTestSpec(
+  workspacePath: string,
+  taskId: string,
+  taskTitle: string,
+): Promise<LivingSpec | null> {
+  try {
+    const currentProfile = useWorkbenchStore.getState().profile;
+    const summaryHint =
+      currentProfile?.workspacePath === workspacePath ? currentProfile.requirementSummary : undefined;
+    return await studio().workbenchGetSpec({
+      workspacePath,
+      taskId,
+      taskTitle,
+      createIfMissing: false,
+      ...(summaryHint ? { summaryHint } : {}),
+    });
+  } catch {
+    return null;
+  }
+}
+
+async function safeDiscoverWorkspaceTests(workspacePath: string): Promise<TestDiscoveryResult | null> {
+  try {
+    return await studio().workbenchDiscoverTests({ workspacePath });
+  } catch {
+    return null;
+  }
+}
+
+async function safeRunWorkspaceTest(
+  workspacePath: string,
+  command?: string,
+  filePath?: string,
+): Promise<TestRunOutcome> {
+  try {
+    const result = await studio().workbenchRunTest({
+      workspacePath,
+      ...(command ? { command } : {}),
+      ...(filePath ? { filePath } : {}),
+    });
+    return { ok: true, result };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : 'Test run failed' };
+  }
+}
+
+async function safeStopWorkspaceTest(
+  workspacePath: string,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  try {
+    await studio().workbenchStopTest({ workspacePath });
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : 'Failed to stop running test' };
+  }
+}
+
 function ImageThumb({
   imageId,
   alt,
@@ -119,7 +180,8 @@ export function TestWorkbenchStudio({
   const setStage = useWorkbenchStore((s) => s.setStage);
   const setBuildView = useWorkbenchStore((s) => s.setBuildView);
 
-  const toolCalls = useProductionStore((s) => s.toolCalls);
+  const prodWorkspacePath = useProductionStore((s) => s.workspacePath);
+  const rawToolCalls = useProductionStore((s) => s.toolCalls);
   const servers = useServerStore((s) => s.entries);
   const setupSnapshot = useProjectSetupStore(selectProjectSetupSnapshot);
   const canvasDoc = useCanvasStore((s) => s.doc);
@@ -128,7 +190,12 @@ export function TestWorkbenchStudio({
   const workspacePath = profile?.workspacePath ?? '';
   const taskId = activeTask?.id ?? 'task-default';
   const taskTitle = activeTask?.title ?? 'Main Task';
+  const scopeKey = `${workspacePath}::${taskId}`;
   const savedCriteria = profile?.acceptanceCriteria ?? [];
+  const toolCalls = useMemo(
+    () => (workspacePath && prodWorkspacePath === workspacePath ? rawToolCalls : []),
+    [workspacePath, prodWorkspacePath, rawToolCalls],
+  );
 
   const [lens, setLens] = useState<TestLens>('cases');
   const [spec, setSpec] = useState<LivingSpec | null>(null);
@@ -153,54 +220,57 @@ export function TestWorkbenchStudio({
   const [expandedSteps, setExpandedSteps] = useState<Record<string, boolean>>({});
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
   const logRef = useRef<HTMLPreElement | null>(null);
+  const currentScopeRef = useRef(scopeKey);
+  const activeCommandRef = useRef(activeCommand);
+
+  useEffect(() => {
+    currentScopeRef.current = scopeKey;
+    return () => {
+      currentScopeRef.current = '';
+    };
+  }, [scopeKey]);
+
+  useEffect(() => {
+    activeCommandRef.current = activeCommand;
+  }, [activeCommand]);
 
   const loadSpec = useCallback(async () => {
     if (!workspacePath) {
       setSpec(null);
       return;
     }
-    try {
-      const loaded = await studio().workbenchGetSpec({
-        workspacePath,
-        taskId,
-        taskTitle,
-        createIfMissing: false,
-        ...(profile?.requirementSummary ? { summaryHint: profile.requirementSummary } : {}),
-      });
+    const expectedScope = scopeKey;
+    const loaded = await safeFetchTestSpec(workspacePath, taskId, taskTitle);
+    if (loaded && currentScopeRef.current === expectedScope) {
       setSpec(withBlueprintDefaults(loaded));
-    } catch {
-      // Non-fatal; keep previous spec visible.
     }
-  }, [workspacePath, taskId, taskTitle, profile?.requirementSummary]);
-
-  const savedVerifyCommand = (profile?.verifyCommand ?? '').trim();
-  const hasProfile = Boolean(profile);
+  }, [workspacePath, taskId, taskTitle, scopeKey]);
 
   const loadDiscovery = useCallback(async () => {
     if (!workspacePath) {
       setDiscovery(null);
       return;
     }
+    const expectedScope = scopeKey;
     setDiscovering(true);
-    try {
-      const res = await studio().workbenchDiscoverTests({ workspacePath });
-      setDiscovery(res);
-      const suggested = res.suggestedCommand.trim();
-      if (
-        hasProfile &&
-        suggested &&
-        suggested !== savedVerifyCommand &&
-        STALE_SCAFFOLD_VERIFY.has(savedVerifyCommand)
-      ) {
-        setVerifyDraft(suggested);
-        void saveProfile({ verifyCommand: suggested });
-      }
-    } catch {
-      // Non-fatal.
-    } finally {
-      setDiscovering(false);
+    const res = await safeDiscoverWorkspaceTests(workspacePath);
+    if (currentScopeRef.current !== expectedScope) return;
+    setDiscovering(false);
+    if (!res) return;
+    setDiscovery(res);
+    const suggested = res.suggestedCommand.trim();
+    const currentProfile = useWorkbenchStore.getState().profile;
+    const currentSavedVerify = (currentProfile?.verifyCommand ?? '').trim();
+    if (
+      currentProfile?.workspacePath === workspacePath &&
+      suggested &&
+      suggested !== currentSavedVerify &&
+      STALE_SCAFFOLD_VERIFY.has(currentSavedVerify)
+    ) {
+      setVerifyDraft(suggested);
+      void saveProfile({ verifyCommand: suggested });
     }
-  }, [workspacePath, hasProfile, savedVerifyCommand, saveProfile]);
+  }, [workspacePath, scopeKey, saveProfile]);
 
   useEffect(() => {
     setVerifyDraft(profile?.verifyCommand ?? '');
@@ -225,13 +295,16 @@ export function TestWorkbenchStudio({
     const offStream = studio().onTestStream((ev: TestStreamEvent) => {
       if (ev.workspacePath !== workspacePath) return;
       if (ev.kind === 'start') {
+        const cmd = ev.command ?? '';
+        activeCommandRef.current = cmd;
         setIsRunning(true);
-        setActiveCommand(ev.command ?? '');
+        setActiveCommand(cmd);
         setStreamLog('');
         setStreamCases([]);
       } else if (ev.kind === 'chunk' && ev.chunk) {
+        const chunkText = ev.chunk;
         setStreamLog((prev) => {
-          const next = prev + ev.chunk!;
+          const next = prev + chunkText;
           return next.length > 64_000 ? next.slice(-64_000) : next;
         });
       } else if (ev.kind === 'case' && ev.caseResult) {
@@ -247,12 +320,13 @@ export function TestWorkbenchStudio({
         const ok = ev.ok === true;
         setLastRun({
           ok,
-          command: ev.command ?? activeCommand,
+          command: ev.command ?? activeCommandRef.current,
           exitCode: ev.exitCode ?? (ok ? 0 : 1),
           durationMs: ev.durationMs ?? 0,
         });
-        if (ev.filePath) {
-          setFileResults((prev) => ({ ...prev, [ev.filePath!]: ok ? 'passed' : 'failed' }));
+        const completedFile = ev.filePath;
+        if (completedFile) {
+          setFileResults((prev) => ({ ...prev, [completedFile]: ok ? 'passed' : 'failed' }));
         }
       }
     });
@@ -261,7 +335,7 @@ export function TestWorkbenchStudio({
       offSpec();
       offStream();
     };
-  }, [workspacePath, taskId, loadSpec, loadDiscovery, activeCommand]);
+  }, [workspacePath, taskId, loadSpec, loadDiscovery]);
 
   useEffect(() => {
     if (isRunning && logRef.current) {
@@ -297,63 +371,67 @@ export function TestWorkbenchStudio({
 
   const handleRunCommand = async (command?: string, filePath?: string, switchToLive = true): Promise<void> => {
     if (!workspacePath) return;
+    const expectedScope = scopeKey;
     if (switchToLive) setLens('live');
     setIsRunning(true);
     setStreamLog('');
     setStreamCases([]);
     const trimmed = command?.trim();
-    if (!filePath && profile && trimmed && trimmed !== profile.verifyCommand) {
+    if (!filePath && profile?.workspacePath === workspacePath && trimmed && trimmed !== profile.verifyCommand) {
       await saveProfile({ verifyCommand: trimmed });
+      if (currentScopeRef.current !== expectedScope) return;
     }
-    void refreshDiff();
-    try {
-      const result = await studio().workbenchRunTest({
-        workspacePath,
-        ...(trimmed ? { command: trimmed } : {}),
-        ...(filePath ? { filePath } : {}),
-      });
-      setIsRunning(false);
-      setLastRun({
-        ok: result.ok,
-        command: result.command,
-        exitCode: result.exitCode,
-        durationMs: result.durationMs,
-      });
-      setStreamLog((prev) => (prev.trim() ? prev : result.output));
-      if (filePath) {
-        setFileResults((prev) => ({ ...prev, [filePath]: result.ok ? 'passed' : 'failed' }));
-      } else if (result.ok) {
-        // Full suite passed: auto-mark covered verification criteria as passed.
-        let nextCriteria = savedCriteria;
-        let changed = false;
-        for (const item of checklist) {
-          const isCovered = (coverage.byCriterionId[item.id]?.length ?? 0) > 0;
-          if (isCovered && item.status !== 'passed') {
-            nextCriteria = applyVerificationStatusUpdate(nextCriteria, item, 'passed');
-            changed = true;
-          }
-        }
-        if (changed) {
-          void saveProfile({ acceptanceCriteria: nextCriteria });
-        }
-      }
-    } catch (error) {
-      setIsRunning(false);
-      const msg = error instanceof Error ? error.message : 'Test run failed';
-      setStreamLog((prev) => prev || msg);
+    void refreshDiff(workspacePath);
+    const outcome = await safeRunWorkspaceTest(workspacePath, trimmed, filePath);
+    if (currentScopeRef.current !== expectedScope) return;
+    setIsRunning(false);
+    if (!outcome.ok) {
+      setStreamLog((prev) => prev || outcome.error);
       setLastRun({
         ok: false,
         command: trimmed || filePath || '',
         exitCode: 1,
         durationMs: 0,
       });
+      return;
+    }
+    const { result } = outcome;
+    setLastRun({
+      ok: result.ok,
+      command: result.command,
+      exitCode: result.exitCode,
+      durationMs: result.durationMs,
+    });
+    setStreamLog((prev) => (prev.trim() ? prev : result.output));
+    if (filePath) {
+      setFileResults((prev) => ({ ...prev, [filePath]: result.ok ? 'passed' : 'failed' }));
+    } else if (result.ok) {
+      // Full suite passed: auto-mark covered verification criteria as passed.
+      const latestCriteria = useWorkbenchStore.getState().profile?.acceptanceCriteria ?? savedCriteria;
+      let nextCriteria = latestCriteria;
+      let changed = false;
+      for (const item of checklist) {
+        const isCovered = (coverage.byCriterionId[item.id]?.length ?? 0) > 0;
+        if (isCovered && item.status !== 'passed') {
+          nextCriteria = applyVerificationStatusUpdate(nextCriteria, item, 'passed');
+          changed = true;
+        }
+      }
+      if (changed) {
+        void saveProfile({ acceptanceCriteria: nextCriteria });
+      }
     }
   };
 
   const handleStopRun = async (): Promise<void> => {
     if (!workspacePath) return;
-    await studio().workbenchStopTest({ workspacePath });
+    const expectedScope = scopeKey;
+    const res = await safeStopWorkspaceTest(workspacePath);
+    if (currentScopeRef.current !== expectedScope) return;
     setIsRunning(false);
+    if (!res.ok) {
+      setStreamLog((prev) => (prev ? `${prev}\n${res.error}` : res.error));
+    }
   };
 
   const handleOpenCode = (filePath: string, line = 1): void => {

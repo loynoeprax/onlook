@@ -22,7 +22,7 @@ export interface ComposerAgentAction {
   onClick: () => void;
 }
 
-export interface ComposerEngineOption {
+interface ComposerEngineOption {
   harness: HarnessId;
   label: string;
   isSelected: boolean;
@@ -157,7 +157,7 @@ export function ModelEffortMenu({
               </Submenu>
             );
           })}
-          {enginePicker !== undefined ? (
+          {enginePicker !== undefined && (
             <div
               role="group"
               style={
@@ -189,10 +189,11 @@ export function ModelEffortMenu({
                 />
               ))}
             </div>
-          ) : agentAction === undefined ? null : (
-            <div role="group" style={modelRows.length > 0 ? { borderBlockStart: 'var(--border-width) solid var(--color-border)', marginBlockStart: 'var(--spacing-1)', paddingBlockStart: 'var(--spacing-1)' } : undefined}>
+          )}
+          {agentAction === undefined ? null : (
+            <div role="group" style={modelRows.length > 0 || enginePicker !== undefined ? { borderBlockStart: 'var(--border-width) solid var(--color-border)', marginBlockStart: 'var(--spacing-1)', paddingBlockStart: 'var(--spacing-1)' } : undefined}>
               <MenuRow
-                label={t(agentAction.ready ? 'chat.error.useOther' : 'chat.error.setUpOther', { other: t(agentAction.harness === 'codex' ? 'agent.name.codex' : 'agent.name.claude') })}
+                label={t(agentAction.ready ? 'chat.error.useOther' : 'chat.error.setUpOther', { other: t(agentAction.harness === 'codex' ? 'agent.name.codex' : agentAction.harness === 'antigravity' ? 'agent.name.antigravity' : 'agent.name.claude') })}
                 {...(agentAction.ready ? { description: t('chat.composer.agent.consequence') } : {})}
                 icon={modelMarkIcon(agentAction.harness)}
                 style={{ ...MENU_ITEM_STYLE, cursor: agentAction.isDisabled ? 'default' : 'pointer' }}

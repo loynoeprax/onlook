@@ -68,8 +68,9 @@ export async function acquireCodex(options: AcquireOptions): Promise<AcquireResu
   const platformTag =
     'platformTag' in options ? options.platformTag : codexPlatformTag();
   const root = codexInstallRoot(version, options.cacheRoot);
+  const expectedTarget = codexTargetTriple(platformTag);
 
-  const existing = checkHealth(resolveCodex(root, codexTargetTriple(platformTag)), root);
+  const existing = checkHealth(resolveCodex(root, expectedTarget), root);
   if (!options.force && existing.ok && existing.bin !== undefined) {
     return { outcome: 'ok', root, bin: existing.bin, downloaded: false };
   }
@@ -140,7 +141,7 @@ export async function acquireCodex(options: AcquireOptions): Promise<AcquireResu
     await untar(archive, unpacked);
 
     // The rename is the completion marker: a torn unpack at the versioned path would be cached forever.
-    const staged = checkHealth(resolveCodex(unpacked), unpacked);
+    const staged = checkHealth(resolveCodex(unpacked, expectedTarget), unpacked);
     if (!staged.ok) {
       return {
         outcome: 'broken',
@@ -153,7 +154,7 @@ export async function acquireCodex(options: AcquireOptions): Promise<AcquireResu
     await rm(root, { recursive: true, force: true });
     renameSync(unpacked, root);
 
-    const settled = checkHealth(resolveCodex(root), root);
+    const settled = checkHealth(resolveCodex(root, expectedTarget), root);
     if (!settled.ok || settled.bin === undefined) {
       return { outcome: 'broken', message: settled.problems.join('; ') };
     }

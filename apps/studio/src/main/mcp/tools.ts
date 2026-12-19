@@ -1,5 +1,6 @@
-import { existsSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { existsSync, lstatSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { dirname, isAbsolute, join, parse, resolve } from 'node:path';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { AGENT_FEELINGS, isArtifactId, isInPlaceWorkspace, MAX_PROJECT_TABS, workspaceDisplayName, type AgentFeeling, type OutsideAgentName } from '@studio/events';
@@ -57,12 +58,13 @@ import { importFolderWithoutGit, importWorktreeAt } from '../workspace/import.js
 import { renameProjectByUser } from '../workspace/rename.js';
 import { createGithubRepository } from '../workbench/git-ops.js';
 import { getLivingSpec, livingSpecSchema, saveLivingSpec } from '../workbench/spec-store.js';
-import { getWorkbenchProfile } from '../workbench/store.js';
+import { getWorkbenchProfile, hasWorkbenchProfile } from '../workbench/store.js';
+import { stateRoot } from '../state/root.js';
 import { inPlaceProjectsState, knownProject, listWorkspaces, projectRoots, servesPlainFolder, workspaceRoot } from '../workspace/store.js';
 import { blankProjects, refusal, text, type Answer, type BlankProjectDeps, type Opened, type ToolResult, type WhyNot } from './blank-projects.js';
 import { deleteFile, editFile, FILE_LIMIT_BYTES, FIRST_PAGE_ENTRY, FIRST_PAGE_FILE_LIMIT, listFiles, projectFileOnDisk, readFile, writeFile, type FileReach, type FileReply } from './files.js';
 import { playEmote } from './emote.js';
-import { checkFolder } from './folder.js';
+import { checkFolder, expandHome, forbiddenFolder } from './folder.js';
 import { hidePanelsIn, openProject } from './open-project.js';
 import { nestedRepository, ownProjectHolding, type NestedRepository } from './nested.js';
 import { fileReachFor, fileToolsReach, imageInsideProject, servedAsPlainPage, whyNoFileTools } from './inside.js';
@@ -892,7 +894,7 @@ async function inRunProject(name: LocalRunToolName, args: Record<string, unknown
   const cwd = resolveProject(project);
   if (cwd === undefined) return noProject(project);
   const record = knownProject(cwd);
-  if (record !== undefined && isInPlaceWorkspace(record) && !RUN_IN_PLACE.has(name)) return refusal(NOT_IN_PLACE, 'not_allowed');
+  if (record !== undefined && isInPlaceWorkspace(record) && !hasWorkbenchProfile(cwd) && !RUN_IN_PLACE.has(name)) return refusal(NOT_IN_PLACE, 'not_allowed');
   if (name !== 'get_project_setup' && !(await isWarm(cwd)) && !agentMayFront(seat)) return refusal(NOT_OPEN, 'project_not_open');
   return runTools[name](cwd, rest);
 }
@@ -993,6 +995,139 @@ function registerSampleTool(server: McpServer, hooks: ToolHooks): void {
   );
 }
 
+const POSIX_SYSTEM_ROOTS = [
+  '/etc',
+  '/bin',
+  '/sbin',
+  '/usr',
+  '/var',
+  '/lib',
+  '/lib64',
+  '/boot',
+  '/dev',
+  '/proc',
+  '/sys',
+  '/run',
+  '/root',
+  '/opt',
+  '/srv',
+  '/System',
+  '/Library',
+  '/Applications',
+  '/Volumes',
+  '/cores',
+  '/private/etc',
+  '/private/var',
+] as const;
+
+const WINDOWS_SYSTEM_ROOT_RE = /^[A-Za-z]:\\(?:Windows|Program Files(?: \(x86\))?|ProgramData|System Volume Information|Recovery)(?:\\|$)/i;
+
+function validateMcpParentDir(rawParentDir: string): { ok: true; parentDir: string } | { ok: false; reason: string } {
+  const trimmed = rawParentDir.trim();
+  if (!trimmed || trimmed.includes('\0')) {
+    return { ok: false, reason: 'parent_dir cannot be empty or contain null bytes.' };
+  }
+  const expanded = expandHome(trimmed);
+  if (!isAbsolute(expanded)) {
+    return { ok: false, reason: 'parent_dir must be an absolute path (or start with "~/").' };
+  }
+
+  const rawSegments = expanded.split(/[\\/]+/).filter(Boolean);
+  if (rawSegments.includes('..')) {
+    return { ok: false, reason: 'parent_dir cannot contain ".." path traversal segments.' };
+  }
+  if (rawSegments.some((segment) => segment.startsWith('.'))) {
+    return { ok: false, reason: 'parent_dir cannot target or traverse a hidden dot-directory.' };
+  }
+
+  const resolved = resolve(expanded);
+  const parsed = parse(resolved);
+  if (resolved === parsed.root) {
+    return { ok: false, reason: 'parent_dir cannot be the filesystem root.' };
+  }
+
+  const resolvedSegments = resolved.slice(parsed.root.length).split(/[\\/]+/).filter(Boolean);
+  if (resolvedSegments.some((segment) => segment.startsWith('.'))) {
+    return { ok: false, reason: 'parent_dir cannot target or traverse a hidden dot-directory.' };
+  }
+
+  // Reject symlinks anywhere along existing path components.
+  const canonicalTmp = canonicalPath(tmpdir());
+  let cursor = parsed.root;
+  let deepestExisting = parsed.root;
+  for (const segment of resolvedSegments) {
+    cursor = join(cursor, segment);
+    if (!existsSync(cursor)) {
+      try {
+        if (lstatSync(cursor).isSymbolicLink()) {
+          return { ok: false, reason: `parent_dir cannot be or traverse a symbolic link: ${cursor}` };
+        }
+      } catch {
+        // Path component does not exist yet.
+      }
+      break;
+    }
+    const st = lstatSync(cursor);
+    if (st.isSymbolicLink()) {
+      // Allow macOS /var -> /private/var only if explicitly inside OS tmpdir during local tests; reject user symlinks.
+      const isMacTmpAlias = process.platform === 'darwin' && isContainedIn(resolved, tmpdir()) && (cursor === '/var' || cursor === '/tmp');
+      if (!isMacTmpAlias) {
+        return { ok: false, reason: `parent_dir cannot be or traverse a symbolic link: ${cursor}` };
+      }
+    }
+    if (cursor === resolved && !st.isDirectory()) {
+      return { ok: false, reason: `parent_dir exists and is not a directory: ${resolved}` };
+    }
+    deepestExisting = cursor;
+  }
+
+  const canonicalTarget = existsSync(resolved)
+    ? canonicalPath(resolved)
+    : join(canonicalPath(deepestExisting), resolved.slice(deepestExisting.length));
+
+  if (canonicalTarget.split(/[\\/]+/).filter(Boolean).some((segment) => segment.startsWith('.'))) {
+    return { ok: false, reason: 'parent_dir cannot resolve inside a hidden dot-directory.' };
+  }
+
+  const home = canonicalPath(homedir());
+  const forbidden = forbiddenFolder(canonicalTarget, {
+    home,
+    onlookData: [canonicalPath(stateRoot()), canonicalPath(workspaceRoot())],
+  });
+  if (forbidden !== undefined) {
+    return { ok: false, reason: `Refusing unsafe parent_dir (${resolved}): ${forbidden}.` };
+  }
+
+  if (canonicalTarget === canonicalTmp || resolved === '/tmp' || resolved === '/private/tmp') {
+    return { ok: false, reason: 'parent_dir cannot be the root temporary directory itself.' };
+  }
+
+  const homeLibrary = join(home, 'Library');
+  if (isContainedIn(canonicalTarget, homeLibrary)) {
+    return { ok: false, reason: 'parent_dir cannot be inside ~/Library.' };
+  }
+
+  if (WINDOWS_SYSTEM_ROOT_RE.test(resolved) || WINDOWS_SYSTEM_ROOT_RE.test(canonicalTarget)) {
+    return { ok: false, reason: `parent_dir cannot be inside a protected Windows system directory: ${resolved}` };
+  }
+
+  const insideOsTmpSubdir = isContainedIn(canonicalTarget, canonicalTmp) && canonicalTarget !== canonicalTmp;
+  if (!insideOsTmpSubdir) {
+    for (const sysRoot of POSIX_SYSTEM_ROOTS) {
+      if (
+        resolved === sysRoot ||
+        resolved.startsWith(`${sysRoot}/`) ||
+        canonicalTarget === sysRoot ||
+        canonicalTarget.startsWith(`${sysRoot}/`)
+      ) {
+        return { ok: false, reason: `parent_dir cannot be inside a system directory: ${sysRoot}` };
+      }
+    }
+  }
+
+  return { ok: true, parentDir: canonicalTarget };
+}
+
 function registerGithubRepoTool(server: McpServer, via: Via, hooks: ToolHooks): void {
   if (via !== 'local') return;
   server.registerTool(
@@ -1001,7 +1136,7 @@ function registerGithubRepoTool(server: McpServer, via: Via, hooks: ToolHooks): 
       description: 'Create a new GitHub repository via authenticated gh CLI, initialize it locally on branch main, push the initial commit, register it in Onlook, and optionally open its project tab.',
       inputSchema: {
         name: z.string().min(1).max(100).describe('Repository name (letters, digits, ".", "_", "-").'),
-        visibility: z.enum(['public', 'private']).optional().describe('Repository visibility; defaults to public.'),
+        visibility: z.enum(['public', 'private']).optional().describe('Repository visibility; defaults to private.'),
         description: z.string().max(350).optional().describe('Optional repository description.'),
         parent_dir: z.string().max(500).optional().describe('Optional parent directory; defaults to ~/Projects.'),
         scaffold: z.enum(['web-starter', 'empty']).optional().describe('Initial scaffold template; defaults to web-starter.'),
@@ -1010,12 +1145,21 @@ function registerGithubRepoTool(server: McpServer, via: Via, hooks: ToolHooks): 
       annotations: outsideAnnotations('create_github_repo', { title: 'Create GitHub repository' }),
     },
     counted('create_github_repo', hooks, async (args) => {
+      let validatedParentDir: string | undefined;
+      if (typeof args['parent_dir'] === 'string' && args['parent_dir'].trim() !== '') {
+        const parentCheck = validateMcpParentDir(args['parent_dir']);
+        if (!parentCheck.ok) {
+          return refusal(parentCheck.reason, 'forbidden_folder');
+        }
+        validatedParentDir = parentCheck.parentDir;
+      }
+      const visibility = args['visibility'] === 'public' ? 'public' : 'private';
       const result = await createGithubRepository(
         {
           name: args['name'] as string,
-          ...(args['visibility'] === 'private' || args['visibility'] === 'public' ? { visibility: args['visibility'] } : {}),
+          visibility,
           ...(typeof args['description'] === 'string' ? { description: args['description'] } : {}),
-          ...(typeof args['parent_dir'] === 'string' ? { parentDir: args['parent_dir'] } : {}),
+          ...(validatedParentDir !== undefined ? { parentDir: validatedParentDir } : {}),
           ...(args['scaffold'] === 'empty' || args['scaffold'] === 'web-starter' ? { scaffold: args['scaffold'] } : {}),
           ...(typeof args['open_in_studio'] === 'boolean' ? { openInStudio: args['open_in_studio'] } : {}),
         },
@@ -1061,7 +1205,7 @@ function registerGithubRepoTool(server: McpServer, via: Via, hooks: ToolHooks): 
         workspacePath,
         taskId,
         ...(task?.title ? { taskTitle: task.title } : {}),
-        createIfMissing: true,
+        createIfMissing: false,
       });
       return text(JSON.stringify(spec, null, 2));
     }) as never,

@@ -77,6 +77,14 @@ function defaultExpectedTarget(): string | undefined {
     if (process.arch === 'arm64') return 'aarch64-apple-darwin';
     if (process.arch === 'x64') return 'x86_64-apple-darwin';
   }
+  if (process.platform === 'linux') {
+    if (process.arch === 'x64') return 'x86_64-unknown-linux-musl';
+    if (process.arch === 'arm64') return 'aarch64-unknown-linux-musl';
+  }
+  if (process.platform === 'win32') {
+    if (process.arch === 'x64') return 'x86_64-pc-windows-msvc';
+    if (process.arch === 'arm64') return 'aarch64-pc-windows-msvc';
+  }
   return undefined;
 }
 
@@ -100,7 +108,7 @@ export function resolveCodex(root: string, expectedTarget?: string): ResolvedCod
       const candidate = join(vendor, entry, 'codex-package.json');
       if (!existsSync(candidate)) continue;
       const descriptor = readDescriptor(candidate, root);
-      if (descriptor === null) return null;
+      if (descriptor === null) continue;
       if (requiredTarget !== undefined && descriptor.target !== requiredTarget) continue;
       return { bin: join(vendor, entry, descriptor.entrypoint), descriptor, via: 'descriptor' };
     }

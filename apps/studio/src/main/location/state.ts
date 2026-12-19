@@ -95,7 +95,6 @@ const domain = defineDomain<StudioLocationRecord>({
   debounceMs: 400,
 });
 
-/** @parked ONL-2090 */
 export function setLocation(next: StudioLocation): void {
   domain.update((current) => withoutRemovedProjects({ ...sanitize(current), current: next }));
 }

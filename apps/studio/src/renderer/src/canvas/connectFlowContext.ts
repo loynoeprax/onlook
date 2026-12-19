@@ -10,7 +10,6 @@ export interface ConnectFlow {
 
 export const ConnectFlowContext = createContext<ConnectFlow | null>(null);
 
-/** @parked ONL-2112 */
 export function useConnectFlow(): ConnectFlow {
   const flow = use(ConnectFlowContext);
   if (!flow) throw new Error('useConnectFlow used outside <ConnectFlowProvider>');

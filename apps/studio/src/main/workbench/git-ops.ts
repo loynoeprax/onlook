@@ -1,31 +1,35 @@
 import { exec, execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { promisify } from 'node:util';
-import type {
-  BranchSwitchRequest,
-  BranchSwitchResult,
-  CheckpointCreateResult,
-  CheckpointRevertRequest,
-  CheckpointRevertResult,
-  CreateGithubRepoRequest,
-  CreateGithubRepoResult,
-  DiffGuardFile,
-  DiffGuardReport,
-  GitBranchInfo,
-  RepoImportCustomRequest,
-  RepoImportCustomResult,
-  RepoInspectResult,
-  TurnCheckpoint,
-  VerifyRunRequest,
-  VerifyRunResult,
-  WorkbenchCommitRequest,
-  WorkbenchCommitResult,
-  WorkspaceCreated,
+import {
+  DEFAULT_DEV_PORT,
+  type BranchSwitchRequest,
+  type BranchSwitchResult,
+  type CheckpointCreateResult,
+  type CheckpointRevertRequest,
+  type CheckpointRevertResult,
+  type CreateGithubRepoRequest,
+  type CreateGithubRepoResult,
+  type DiffGuardFile,
+  type DiffGuardReport,
+  type GitBranchInfo,
+  type ProjectSetupDefinition,
+  type RepoImportCustomRequest,
+  type RepoImportCustomResult,
+  type RepoInspectResult,
+  type TurnCheckpoint,
+  type VerifyRunRequest,
+  type VerifyRunResult,
+  type WorkbenchCommitRequest,
+  type WorkbenchCommitResult,
+  type WorkspaceCreated,
 } from '@studio/events';
-import { runtimeEnvSync } from '../env/shell-env.js';
+import { runtimeEnvSync, type Env } from '../env/shell-env.js';
+import { withCurrentWindowsPath } from '../env/windows-path.js';
+import { projectSetupService } from '../project-setup/service.js';
 import {
   addWorktree,
   branchExists,
@@ -40,6 +44,7 @@ import {
   defaultProfileFor,
   findCheckpoint,
   getWorkbenchProfile,
+  listCheckpoints,
   pushCheckpoint,
   saveWorkbenchProfile,
 } from './store.js';
@@ -66,21 +71,155 @@ function isProtectedPath(filePath: string): boolean {
   return PROTECTED_PATTERNS.some((pattern) => pattern.test(normalized));
 }
 
-async function runGit(
+const GIT_SAFE_ARGS = [
+  '-c',
+  'core.hooksPath=/dev/null',
+  '-c',
+  'core.fsmonitor=false',
+  '-c',
+  'protocol.ext.allow=never',
+] as const;
+
+async function resolveCommandEnv(extraEnv?: Record<string, string>): Promise<Env> {
+  const base = runtimeEnvSync();
+  const resolved = process.platform === 'win32' ? await withCurrentWindowsPath(base) : base;
+  return {
+    ...resolved,
+    GIT_TERMINAL_PROMPT: '0',
+    GCM_INTERACTIVE: 'never',
+    ...extraEnv,
+  };
+}
+
+function expandTilde(rawPath: string): string {
+  if (/^~(?=$|[\\/])/.test(rawPath)) {
+    const rest = rawPath.slice(1).replace(/^[\\/]+/, '');
+    return rest ? join(homedir(), rest) : homedir();
+  }
+  return rawPath;
+}
+
+function isStrictlyInside(parentDir: string, targetPath: string): boolean {
+  const resolvedRoot = resolve(parentDir);
+  const resolvedTarget = resolve(targetPath);
+  const rel = relative(resolvedRoot, resolvedTarget);
+  return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel);
+}
+
+function parseExplicitPort(command: string): number | undefined {
+  const patterns = [
+    /--port(?:=|\s+)(\d{2,5})\b/i,
+    /(?:^|\s)-p(?:\s+|)(\d{2,5})\b/,
+    /\bPORT=(\d{2,5})\b/,
+    /https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0):(\d{2,5})\b/i,
+  ];
+  for (const pattern of patterns) {
+    const match = pattern.exec(command);
+    if (match?.[1]) {
+      const port = Number.parseInt(match[1], 10);
+      if (Number.isInteger(port) && port >= 1 && port <= 65535) return port;
+    }
+  }
+  return undefined;
+}
+
+function inferDevPort(cwd: string, devCommand: string): number {
+  const explicit = parseExplicitPort(devCommand);
+  if (explicit !== undefined) return explicit;
+
+  const pkgPath = join(cwd, 'package.json');
+  if (existsSync(pkgPath)) {
+    try {
+      const raw = JSON.parse(readFileSync(pkgPath, 'utf8')) as {
+        scripts?: Record<string, string>;
+        dependencies?: Record<string, string>;
+        devDependencies?: Record<string, string>;
+      };
+      const scripts = raw.scripts ?? {};
+      const scriptText = `${scripts.dev ?? ''} ${scripts.start ?? ''}`;
+      const scriptPort = parseExplicitPort(scriptText);
+      if (scriptPort !== undefined) return scriptPort;
+      const deps = { ...raw.dependencies, ...raw.devDependencies };
+      if ('vite' in deps || 'astro' in deps || /\bvite\b/i.test(scriptText) || scriptText.includes('server.mjs')) {
+        return 5173;
+      }
+      if ('@angular/core' in deps || /\bng\s+serve\b/i.test(scriptText)) return 4200;
+    } catch {
+      // Ignore malformed package.json when inferring fallback port.
+    }
+  }
+  if (
+    existsSync(join(cwd, 'server.mjs')) ||
+    existsSync(join(cwd, 'vite.config.ts')) ||
+    existsSync(join(cwd, 'vite.config.js')) ||
+    existsSync(join(cwd, 'vite.config.mjs'))
+  ) {
+    return 5173;
+  }
+  return DEFAULT_DEV_PORT;
+}
+
+export function syncDevCommandToProjectSetup(cwd: string, devCommand: string, changed = true): void {
+  const trimmed = devCommand.trim();
+  if (!trimmed) return;
+  let service: ReturnType<typeof projectSetupService>;
+  try {
+    service = projectSetupService();
+  } catch {
+    return;
+  }
+  try {
+    const current = service.read(cwd);
+    const saved = current.saved;
+    if (saved === null) {
+      const definition: ProjectSetupDefinition = {
+        prepare: '',
+        install: { script: '', inputs: [], outputs: [] },
+        servers: [{ id: 'web', cwd: '.', start: trimmed, port: inferDevPort(cwd, trimmed) }],
+      };
+      service.save(cwd, definition, null);
+      return;
+    }
+    if (!changed) return;
+
+    const existingServers = saved.definition.servers;
+    const targetIdx = Math.max(0, existingServers.findIndex((srv) => srv.cwd === '.'));
+    const existingServer = existingServers[targetIdx];
+    if (!existingServer) return;
+
+    const otherPorts = new Set(existingServers.filter((_, idx) => idx !== targetIdx).map((srv) => srv.port));
+    const explicitPort = parseExplicitPort(trimmed);
+    const nextPort = explicitPort !== undefined && !otherPorts.has(explicitPort)
+      ? explicitPort
+      : existingServer.port;
+
+    if (existingServer.start === trimmed && existingServer.port === nextPort) return;
+
+    const nextServers = existingServers.map((srv, idx) =>
+      idx === targetIdx ? { ...srv, start: trimmed, port: nextPort } : srv,
+    );
+    const nextDefinition: ProjectSetupDefinition = {
+      prepare: saved.definition.prepare,
+      install: saved.definition.install,
+      servers: nextServers,
+    };
+    service.save(cwd, nextDefinition, saved.revision);
+  } catch {
+    // Non-fatal: workbench profile remains saved even if project-setup rejects path/revision.
+  }
+}
+
+async function execGit(
   cwd: string,
   args: string[],
   timeoutMs = 20_000,
   extraEnv?: Record<string, string>,
 ): Promise<{ ok: boolean; stdout: string; stderr: string; rawStdout: string }> {
   try {
-    const { stdout, stderr } = await execFileAsync('git', args, {
+    const env = await resolveCommandEnv(extraEnv);
+    const { stdout, stderr } = await execFileAsync('git', [...GIT_SAFE_ARGS, ...args], {
       cwd,
-      env: {
-        ...runtimeEnvSync(),
-        GIT_TERMINAL_PROMPT: '0',
-        GCM_INTERACTIVE: 'never',
-        ...extraEnv,
-      },
+      env,
       timeout: timeoutMs,
       maxBuffer: 8 * 1024 * 1024,
     });
@@ -95,6 +234,8 @@ async function runGit(
     };
   }
 }
+
+const runGit = execGit;
 
 function detectPackageCommands(dir: string): { devCommand: string; verifyCommand: string } {
   const pkgPath = join(dir, 'package.json');
@@ -138,7 +279,7 @@ function detectDesignSpec(dir: string): string | undefined {
   return undefined;
 }
 
-export async function readGitBranchInfo(
+async function readGitBranchInfo(
   dir: string,
   worktreeMode: 'in-place' | 'worktree' = 'in-place',
 ): Promise<GitBranchInfo> {
@@ -169,10 +310,11 @@ export async function readGitBranchInfo(
 export async function inspectRepository(pathOrUrl: string): Promise<RepoInspectResult> {
   const trimmed = pathOrUrl.trim();
   if (!trimmed) return { ok: false, error: 'Please enter a local repository path or Git URL.' };
+  if (trimmed.startsWith('-')) return { ok: false, error: 'Invalid repository path or URL.' };
 
   const isUrl = /^(https?:\/\/|git@|ssh:\/\/)/i.test(trimmed);
   if (isUrl) {
-    const lsRemote = await runGit(homedir(), ['ls-remote', '--heads', trimmed], 25_000);
+    const lsRemote = await runGit(homedir(), ['ls-remote', '--heads', '--', trimmed], 25_000);
     if (!lsRemote.ok) {
       return { ok: false, error: `Unable to reach remote repository: ${lsRemote.stderr || 'check network and Git credentials'}` };
     }
@@ -206,7 +348,7 @@ export async function inspectRepository(pathOrUrl: string): Promise<RepoInspectR
     };
   }
 
-  const expanded = trimmed.startsWith('~/') ? join(homedir(), trimmed.slice(2)) : resolve(trimmed);
+  const expanded = resolve(expandTilde(trimmed));
   if (!existsSync(expanded)) {
     return { ok: false, error: `Directory not found: ${expanded}` };
   }
@@ -239,33 +381,46 @@ export async function inspectRepository(pathOrUrl: string): Promise<RepoInspectR
 export async function importCustomRepository(request: RepoImportCustomRequest): Promise<RepoImportCustomResult> {
   const trimmed = request.pathOrUrl.trim();
   if (!trimmed) return { ok: false, error: 'Repository path or URL cannot be empty.' };
+  if (trimmed.startsWith('-')) return { ok: false, error: 'Invalid repository path or URL.' };
+
+  let validatedBranch: string | undefined;
+  if (request.branch.trim()) {
+    const branchCheck = validateGitBranchName(request.branch);
+    if (!branchCheck.ok) {
+      return { ok: false, error: branchCheck.error };
+    }
+    validatedBranch = branchCheck.branch;
+  }
 
   let targetDir: string;
   if (request.source === 'git-url') {
+    if (!/^(https?:\/\/|git@|ssh:\/\/)/i.test(trimmed)) {
+      return { ok: false, error: 'Invalid Git repository URL. Use https://, http://, ssh://, or git@host:owner/repo.' };
+    }
     const rawName = (repoNameFromRemoteUrl(trimmed) ?? (basename(trimmed).replace(/\.git$/i, '') || 'repository'))
       .replace(/[?#].*$/, '')
       .replace(/[^A-Za-z0-9._-]+/g, '-')
       .replace(/^\.+/, '');
     const repoName = rawName && rawName !== '.' && rawName !== '..' ? rawName : 'repository';
     const parentDir = request.cloneDir?.trim()
-      ? resolve(request.cloneDir.trim().replace(/^~\//, `${homedir()}/`))
+      ? resolve(expandTilde(request.cloneDir.trim()))
       : join(homedir(), 'Projects');
     mkdirSync(parentDir, { recursive: true });
     targetDir = resolve(parentDir, repoName);
-    if (!targetDir.startsWith(`${resolve(parentDir)}${sep}`)) {
+    if (!isStrictlyInside(parentDir, targetDir)) {
       return { ok: false, error: `Invalid clone target directory derived from URL: ${repoName}` };
     }
     if (!existsSync(targetDir)) {
       const cloneArgs = ['clone'];
-      if (request.branch.trim()) cloneArgs.push('-b', request.branch.trim());
-      cloneArgs.push(trimmed, targetDir);
+      if (validatedBranch) cloneArgs.push('-b', validatedBranch);
+      cloneArgs.push('--', trimmed, targetDir);
       const cloned = await runGit(parentDir, cloneArgs, 120_000);
       if (!cloned.ok) {
         return { ok: false, error: `Failed to clone repository: ${cloned.stderr}` };
       }
     }
   } else {
-    targetDir = trimmed.startsWith('~/') ? join(homedir(), trimmed.slice(2)) : resolve(trimmed);
+    targetDir = resolve(expandTilde(trimmed));
     if (!existsSync(targetDir)) {
       return { ok: false, error: `Local directory not found: ${targetDir}` };
     }
@@ -278,7 +433,7 @@ export async function importCustomRepository(request: RepoImportCustomRequest): 
   const repoIdentity = repoIdentityFromRemoteUrl(url ?? gitRoot);
   const sourceRepoName = (url ? repoNameFromRemoteUrl(url) : undefined) ?? basename(targetDir);
   const displayName = request.displayName?.trim() || basename(targetDir);
-  const chosenBranch = request.branch.trim() || 'main';
+  const chosenBranch = validatedBranch ?? 'main';
 
   let workspace: WorkspaceCreated;
 
@@ -356,6 +511,9 @@ export async function importCustomRepository(request: RepoImportCustomRequest): 
       verifyCommand: request.verifyCommand?.trim() || commands.verifyCommand,
     }),
   );
+  if (profile.devCommand.trim()) {
+    syncDevCommandToProjectSetup(workspace.workspacePath, profile.devCommand, true);
+  }
 
   return { ok: true, workspace: existing ?? workspace, profile };
 }
@@ -391,7 +549,7 @@ export async function switchBranchInRepo(request: BranchSwitchRequest): Promise<
 
   const localCheck = await runGit(root, ['show-ref', '--verify', '--quiet', `refs/heads/${target}`]);
   if (localCheck.ok) {
-    const sw = await runGit(root, ['checkout', target]);
+    const sw = await runGit(root, ['checkout', target, '--']);
     if (!sw.ok) return { ok: false, error: sw.stderr };
     return { ok: true, branch: target };
   }
@@ -413,12 +571,28 @@ export async function switchBranchInRepo(request: BranchSwitchRequest): Promise<
 }
 
 function safeRepoRelPath(root: string, candidate: string): string | null {
-  const cleaned = candidate.trim().replace(/\\/g, '/').replace(/^\/+/, '');
-  if (!cleaned || isAbsolute(cleaned) || cleaned.includes('..')) return null;
+  const cleaned = candidate.trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+  if (!cleaned || isAbsolute(cleaned) || cleaned.includes('\0')) return null;
   const resolvedRoot = resolve(root);
   const resolvedFile = resolve(resolvedRoot, cleaned);
-  if (!resolvedFile.startsWith(`${resolvedRoot}${sep}`)) return null;
-  return relative(resolvedRoot, resolvedFile).replace(/\\/g, '/');
+  const rel = relative(resolvedRoot, resolvedFile);
+  if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) return null;
+  return rel.replace(/\\/g, '/');
+}
+
+function pruneEmptyParents(root: string, relPath: string, protectedDirs: ReadonlySet<string>): void {
+  let parent = dirname(relPath).replace(/\\/g, '/');
+  while (parent && parent !== '.' && !protectedDirs.has(parent)) {
+    const absParent = join(root, parent);
+    try {
+      if (!existsSync(absParent)) break;
+      if (readdirSync(absParent).length > 0) break;
+      rmSync(absParent, { recursive: true, force: true });
+    } catch {
+      break;
+    }
+    parent = dirname(parent).replace(/\\/g, '/');
+  }
 }
 
 export async function createTurnCheckpoint(workspacePath: string, label: string): Promise<CheckpointCreateResult> {
@@ -431,19 +605,25 @@ export async function createTurnCheckpoint(workspacePath: string, label: string)
     return { ok: false, error: 'No commits exist in this repository yet; cannot create a snapshot.' };
   }
 
-  const status = await runGit(root, ['status', '--porcelain', '-uall']);
+  const status = await runGit(root, ['status', '--porcelain', '-uall', '--', '.', ':(exclude,glob)**/node_modules/**']);
   const dirtyFiles = status.ok && status.stdout ? status.stdout.split('\n').filter(Boolean).length : 0;
 
-  // Snapshot the full working tree (including untracked non-ignored files) via an isolated temporary GIT_INDEX_FILE.
+  // Snapshot the full working tree (including untracked non-ignored files, excluding node_modules) via an isolated temporary GIT_INDEX_FILE.
   const tmpDir = mkdtempSync(join(tmpdir(), 'seaotter-cp-'));
   const tempIndex = join(tmpDir, 'index');
+  const checkpointId = randomUUID();
   let ref = '';
   try {
     const readTree = await runGit(root, ['read-tree', 'HEAD'], 20_000, { GIT_INDEX_FILE: tempIndex });
     if (!readTree.ok) {
       return { ok: false, error: `Failed to initialize checkpoint index: ${readTree.stderr}` };
     }
-    const stageAll = await runGit(root, ['add', '-A'], 30_000, { GIT_INDEX_FILE: tempIndex });
+    const stageAll = await runGit(
+      root,
+      ['add', '-A', '--', '.', ':(exclude,glob)**/node_modules/**'],
+      30_000,
+      { GIT_INDEX_FILE: tempIndex },
+    );
     if (!stageAll.ok) {
       return { ok: false, error: `Failed to stage working tree for checkpoint: ${stageAll.stderr}` };
     }
@@ -463,19 +643,30 @@ export async function createTurnCheckpoint(workspacePath: string, label: string)
       return { ok: false, error: `Failed to create checkpoint commit: ${commitTree.stderr}` };
     }
     ref = commitTree.stdout;
+    const anchor = await runGit(root, ['update-ref', `refs/onlook/checkpoints/${checkpointId}`, ref]);
+    if (!anchor.ok) {
+      return { ok: false, error: `Failed to anchor checkpoint ref: ${anchor.stderr}` };
+    }
   } finally {
     rmSync(tmpDir, { recursive: true, force: true });
   }
 
   const checkpoint: TurnCheckpoint = {
-    id: randomUUID(),
+    id: checkpointId,
     workspacePath,
     ref,
     label: label.trim() || 'Auto pre-turn checkpoint',
     createdAt: new Date().toISOString(),
     dirtyFiles,
   };
-  pushCheckpoint(checkpoint);
+  const previous = listCheckpoints(workspacePath);
+  const kept = pushCheckpoint(checkpoint);
+  const keptIds = new Set(kept.map((item) => item.id));
+  for (const old of previous) {
+    if (!keptIds.has(old.id)) {
+      await runGit(root, ['update-ref', '-d', `refs/onlook/checkpoints/${old.id}`]);
+    }
+  }
   return { ok: true, checkpoint };
 }
 
@@ -489,17 +680,51 @@ export async function revertTurnCheckpoint(request: CheckpointRevertRequest): Pr
   if (request.filePath) {
     const rel = safeRepoRelPath(root, request.filePath);
     if (!rel) return { ok: false, error: `Invalid file path: ${request.filePath}` };
-    const inSnapshot = await runGit(root, ['cat-file', '-e', `${checkpoint.ref}:${rel}`]);
-    if (inSnapshot.ok) {
+    const typeRes = await runGit(root, ['cat-file', '-t', `${checkpoint.ref}:${rel}`]);
+    if (typeRes.ok) {
+      if (typeRes.stdout === 'tree') {
+        const subTree = await runGit(root, ['ls-tree', '-r', '-z', '--name-only', checkpoint.ref, '--', rel]);
+        const subSnapshot = new Set(subTree.rawStdout.split('\0').filter(Boolean));
+        const subDirs = new Set<string>([rel]);
+        for (const sf of subSnapshot) {
+          let p = dirname(sf).replace(/\\/g, '/');
+          while (p && p !== '.' && p.startsWith(rel)) {
+            subDirs.add(p);
+            p = dirname(p).replace(/\\/g, '/');
+          }
+        }
+        const curTracked = await runGit(root, ['ls-files', '-z', '--', rel]);
+        const curUntracked = await runGit(root, ['ls-files', '--others', '--exclude-standard', '-z', '--', rel]);
+        for (const candidate of [
+          ...curTracked.rawStdout.split('\0').filter(Boolean),
+          ...curUntracked.rawStdout.split('\0').filter(Boolean),
+        ]) {
+          const safeChild = safeRepoRelPath(root, candidate);
+          if (safeChild && !subSnapshot.has(safeChild) && !subDirs.has(safeChild)) {
+            rmSync(join(root, safeChild), { recursive: true, force: true });
+            pruneEmptyParents(root, safeChild, subDirs);
+          }
+        }
+      } else {
+        const absTarget = join(root, rel);
+        try {
+          if (existsSync(absTarget) && lstatSync(absTarget).isDirectory()) {
+            rmSync(absTarget, { recursive: true, force: true });
+          }
+        } catch {
+          // Proceed to git checkout.
+        }
+      }
       const res = await runGit(root, ['checkout', checkpoint.ref, '--', rel]);
       if (!res.ok) return { ok: false, error: `Failed to restore ${rel}: ${res.stderr}` };
       await runGit(root, ['reset', 'HEAD', '--', rel]);
       return { ok: true, restored: rel };
     }
-    // File did not exist at checkpoint time (newly created by AI) — remove it safely.
-    rmSync(join(root, rel), { force: true });
-    await runGit(root, ['rm', '--cached', '-f', '--ignore-unmatch', '--', rel]);
-    return { ok: true, restored: `Removed newly added file ${rel}` };
+    // Path did not exist at checkpoint time (newly created file or directory) — remove it safely.
+    rmSync(join(root, rel), { recursive: true, force: true });
+    pruneEmptyParents(root, rel, new Set());
+    await runGit(root, ['rm', '--cached', '-r', '-f', '--ignore-unmatch', '--', rel]);
+    return { ok: true, restored: `Removed newly added path ${rel}` };
   }
 
   const lsTree = await runGit(root, ['ls-tree', '-r', '-z', '--name-only', checkpoint.ref]);
@@ -507,6 +732,63 @@ export async function revertTurnCheckpoint(request: CheckpointRevertRequest): Pr
     return { ok: false, error: `Failed to read checkpoint tree: ${lsTree.stderr}` };
   }
   const snapshotFiles = new Set(lsTree.rawStdout.split('\0').filter(Boolean));
+  const snapshotDirs = new Set<string>();
+  for (const file of snapshotFiles) {
+    let parent = dirname(file).replace(/\\/g, '/');
+    while (parent && parent !== '.') {
+      snapshotDirs.add(parent);
+      parent = dirname(parent).replace(/\\/g, '/');
+    }
+  }
+
+  // Remove any tracked or untracked non-ignored paths added after the checkpoint BEFORE `git checkout <ref> -- .`.
+  const currentTracked = await runGit(root, ['ls-files', '-z', '--', '.', ':(exclude,glob)**/node_modules/**']);
+  const currentUntracked = await runGit(root, [
+    'ls-files',
+    '--others',
+    '--exclude-standard',
+    '-z',
+    '--',
+    '.',
+    ':(exclude,glob)**/node_modules/**',
+  ]);
+  const currentEmptyDirs = await runGit(root, [
+    'ls-files',
+    '--others',
+    '--exclude-standard',
+    '--directory',
+    '-z',
+    '--',
+    '.',
+    ':(exclude,glob)**/node_modules/**',
+  ]);
+  const currentAll = [
+    ...currentTracked.rawStdout.split('\0').filter(Boolean),
+    ...currentUntracked.rawStdout.split('\0').filter(Boolean),
+    ...currentEmptyDirs.rawStdout.split('\0').filter(Boolean),
+  ];
+  for (const rawRel of currentAll) {
+    const safeRel = safeRepoRelPath(root, rawRel);
+    if (!safeRel || /(^|\/)node_modules(\/|$)/.test(safeRel)) continue;
+    if (!snapshotFiles.has(safeRel) && !snapshotDirs.has(safeRel)) {
+      rmSync(join(root, safeRel), { recursive: true, force: true });
+      pruneEmptyParents(root, safeRel, snapshotDirs);
+    }
+  }
+
+  // Clear any snapshot file path that was replaced on disk by a directory post-checkpoint.
+  for (const file of snapshotFiles) {
+    const safeFile = safeRepoRelPath(root, file);
+    if (!safeFile) continue;
+    const absPath = join(root, safeFile);
+    try {
+      if (existsSync(absPath) && lstatSync(absPath).isDirectory()) {
+        rmSync(absPath, { recursive: true, force: true });
+      }
+    } catch {
+      // Ignore stat race; checkout below reports if blocked.
+    }
+  }
 
   // Restore all files present in the checkpoint tree, then reset real index back to HEAD.
   if (snapshotFiles.size > 0) {
@@ -516,20 +798,6 @@ export async function revertTurnCheckpoint(request: CheckpointRevertRequest): Pr
     }
   }
   await runGit(root, ['reset', 'HEAD']);
-
-  // Remove any tracked or untracked non-ignored files added after the checkpoint was taken.
-  const currentTracked = await runGit(root, ['ls-files', '-z']);
-  const currentUntracked = await runGit(root, ['ls-files', '--others', '--exclude-standard', '-z']);
-  const currentAll = [
-    ...currentTracked.rawStdout.split('\0').filter(Boolean),
-    ...currentUntracked.rawStdout.split('\0').filter(Boolean),
-  ];
-  for (const rel of currentAll) {
-    if (!snapshotFiles.has(rel)) {
-      const safeRel = safeRepoRelPath(root, rel);
-      if (safeRel) rmSync(join(root, safeRel), { force: true });
-    }
-  }
 
   return { ok: true, restored: 'Full working tree (including untracked files)' };
 }
@@ -680,9 +948,10 @@ export async function runWorkspaceVerify(request: VerifyRunRequest): Promise<Ver
   }
   const started = Date.now();
   try {
+    const env = await resolveCommandEnv();
     const { stdout, stderr } = await execAsync(command, {
       cwd: request.workspacePath,
-      env: runtimeEnvSync(),
+      env,
       timeout: 90_000,
       maxBuffer: 8 * 1024 * 1024,
     });
@@ -858,9 +1127,10 @@ server.listen(PORT, '127.0.0.1', () => {
 
 async function runGh(args: string[], cwd: string, timeoutMs = 60_000): Promise<{ ok: boolean; stdout: string; stderr: string }> {
   try {
+    const env = await resolveCommandEnv();
     const { stdout, stderr } = await execFileAsync('gh', args, {
       cwd,
-      env: runtimeEnvSync(),
+      env,
       timeout: timeoutMs,
       maxBuffer: 8 * 1024 * 1024,
     });
@@ -882,14 +1152,17 @@ export async function createGithubRepository(
   const validated = validateGithubRepoName(request.name);
   if (!validated.ok) return { ok: false, error: validated.error };
   const repoName = validated.name;
-  const visibility = request.visibility === 'private' ? 'private' : 'public';
+  const visibility = request.visibility === 'public' ? 'public' : 'private';
   const description = request.description?.trim() ?? '';
   const scaffold = request.scaffold === 'empty' ? 'empty' : 'web-starter';
 
   const parentDir = request.parentDir?.trim()
-    ? resolve(request.parentDir.trim().replace(/^~\//, `${homedir()}/`))
+    ? resolve(expandTilde(request.parentDir.trim()))
     : join(homedir(), 'Projects');
-  const localPath = join(parentDir, repoName);
+  const localPath = resolve(parentDir, repoName);
+  if (!isStrictlyInside(parentDir, localPath)) {
+    return { ok: false, error: `Invalid repository target path: ${repoName}` };
+  }
 
   if (!request.localOnly) {
     const authCheck = await runGh(['auth', 'status'], homedir(), 15_000);
