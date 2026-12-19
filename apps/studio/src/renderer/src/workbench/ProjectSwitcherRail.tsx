@@ -1,3 +1,4 @@
+import { Tooltip } from '@astryxdesign/core/Tooltip';
 import { useMemo, useState } from 'react';
 import type { WorkbenchStage } from '@studio/events';
 import { GlyphArtifact, GlyphFiles, GlyphFolderAdd, GlyphProjects, GlyphSettings } from '../icons/glyphs.js';
@@ -59,76 +60,82 @@ export function UnifiedActivityRail(): React.JSX.Element {
         </div>
         <div className="wb-activity-divider" aria-hidden="true" />
 
-        <button
-          type="button"
-          className="wb-activity-btn"
-          data-active={isDrawerOpen && leftNavTab === 'projects' ? 'true' : undefined}
-          data-testid="rail-view-projects"
-          onClick={() => handleTabClick('projects')}
-          title="Projects & Tasks"
-        >
-          <span className="wb-activity-icon">
+        <Tooltip content="Projects & Tasks" placement="end">
+          <button
+            type="button"
+            className="wb-activity-icon-btn"
+            data-active={isDrawerOpen && leftNavTab === 'projects' ? 'true' : undefined}
+            data-testid="rail-view-projects"
+            onClick={() => handleTabClick('projects')}
+            aria-label="Projects & Tasks"
+          >
+            {isDrawerOpen && leftNavTab === 'projects' && (
+              <span className="wb-rail-breathe-dot" aria-hidden="true" />
+            )}
             <GlyphProjects mode="raw" size={18} color="inherit" />
-          </span>
-          <span className="wb-activity-caption">Projects</span>
-        </button>
+          </button>
+        </Tooltip>
 
-        <button
-          type="button"
-          className="wb-activity-btn"
-          data-active={isDrawerOpen && leftNavTab === 'files' && activeStage === 'design' ? 'true' : undefined}
-          data-testid="rail-view-designs"
-          onClick={() => handleTabClick('files')}
-          title="Pages & Design Files"
-        >
-          <span className="wb-activity-icon">
+        <Tooltip content="Pages & Design Files" placement="end">
+          <button
+            type="button"
+            className="wb-activity-icon-btn"
+            data-active={isDrawerOpen && leftNavTab === 'files' && activeStage === 'design' ? 'true' : undefined}
+            data-testid="rail-view-designs"
+            onClick={() => handleTabClick('files')}
+            aria-label="Pages & Design Files"
+          >
+            {isDrawerOpen && leftNavTab === 'files' && activeStage === 'design' && (
+              <span className="wb-rail-breathe-dot" aria-hidden="true" />
+            )}
             <GlyphFiles mode="raw" size={18} color="inherit" />
-          </span>
-          <span className="wb-activity-caption">Files</span>
-        </button>
+          </button>
+        </Tooltip>
 
-        <button
-          type="button"
-          className="wb-activity-btn"
-          data-active={isDrawerOpen && leftNavTab === 'samples' && activeStage === 'design' ? 'true' : undefined}
-          data-testid="rail-view-artifacts"
-          onClick={() => handleTabClick('samples')}
-          title="Design Assets & Samples"
-        >
-          <span className="wb-activity-icon">
+        <Tooltip content="Design Assets & Samples" placement="end">
+          <button
+            type="button"
+            className="wb-activity-icon-btn"
+            data-active={isDrawerOpen && leftNavTab === 'samples' && activeStage === 'design' ? 'true' : undefined}
+            data-testid="rail-view-artifacts"
+            onClick={() => handleTabClick('samples')}
+            aria-label="Design Assets & Samples"
+          >
+            {isDrawerOpen && leftNavTab === 'samples' && activeStage === 'design' && (
+              <span className="wb-rail-breathe-dot" aria-hidden="true" />
+            )}
             <GlyphArtifact mode="raw" size={18} color="inherit" />
-          </span>
-          <span className="wb-activity-caption">Samples</span>
-        </button>
+          </button>
+        </Tooltip>
 
         <div className="wb-activity-divider" aria-hidden="true" />
 
-        <button
-          type="button"
-          className="wb-activity-btn"
-          data-testid="wb-rail-import-btn"
-          onClick={openImportModal}
-          title="Import Repository / New Project"
-        >
-          <span className="wb-activity-icon">
+        <Tooltip content="Import Repository or New Project" placement="end">
+          <button
+            type="button"
+            className="wb-activity-icon-btn"
+            data-testid="wb-rail-import-btn"
+            onClick={openImportModal}
+            aria-label="Import Repository or New Project"
+          >
             <GlyphFolderAdd mode="raw" size={18} color="inherit" />
-          </span>
-          <span className="wb-activity-caption">Import</span>
-        </button>
+          </button>
+        </Tooltip>
       </div>
 
       <div className="wb-activity-foot">
-        <button
-          type="button"
-          className="wb-activity-icon-only"
-          data-testid="wb-open-settings-btn"
-          onClick={() => openSettingsModal('ai')}
-          title="AI & Project Settings"
-          aria-label="AI & Project Settings"
-        >
-          <GlyphSettings mode="raw" size={17} color="inherit" />
-          <span className="wb-activity-dot" aria-hidden="true" />
-        </button>
+        <Tooltip content="AI & Project Settings" placement="end">
+          <button
+            type="button"
+            className="wb-activity-icon-btn"
+            data-testid="wb-open-settings-btn"
+            onClick={() => openSettingsModal('ai')}
+            aria-label="AI & Project Settings"
+          >
+            <GlyphSettings mode="raw" size={18} color="inherit" />
+            <span className="wb-activity-dot" aria-hidden="true" />
+          </button>
+        </Tooltip>
         {!isInteract && <RailFoot />}
       </div>
     </nav>

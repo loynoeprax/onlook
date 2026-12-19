@@ -1,7 +1,7 @@
-/* Unified Single Vertical Activity Rail (54px) + Single Collapsible Side Panel */
+/* Unified Single Vertical Activity Rail (48px) + Single Collapsible Side Panel */
 .wb-activity-rail {
-  width: 54px;
-  flex: 0 0 54px;
+  width: 48px;
+  flex: 0 0 48px;
   height: 100%;
   display: flex;
   flex-direction: column;
@@ -27,7 +27,7 @@ html[data-theme='light'] .wb-activity-rail {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
 }
 
 .wb-activity-logo {
@@ -118,6 +118,67 @@ html[data-theme='light'] .wb-activity-btn[data-active='true'] .wb-activity-icon 
   flex-direction: column;
   align-items: center;
   gap: 6px;
+}
+
+.wb-activity-icon-btn {
+  position: relative;
+  appearance: none;
+  border: 0;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--color-text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+html[data-theme='light'] .wb-activity-icon-btn {
+  color: #71717a;
+}
+
+.wb-activity-icon-btn:hover {
+  background: var(--color-overlay-hover);
+  color: var(--color-text-primary);
+}
+
+html[data-theme='light'] .wb-activity-icon-btn:hover {
+  background: #f4f4f5;
+  color: #18181b;
+}
+
+.wb-activity-icon-btn[data-active='true'] {
+  background: transparent;
+  color: var(--color-text-primary);
+}
+
+html[data-theme='light'] .wb-activity-icon-btn[data-active='true'] {
+  background: transparent;
+  color: #18181b;
+}
+
+.wb-activity-icon-btn[data-active='true']:hover {
+  background: var(--color-overlay-hover);
+}
+
+html[data-theme='light'] .wb-activity-icon-btn[data-active='true']:hover {
+  background: #f4f4f5;
+}
+
+.wb-rail-breathe-dot {
+  position: absolute;
+  left: -5px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 5px;
+  height: 5px;
+  border-radius: 9999px;
+  background: #2563eb;
+  animation: wb-blue-breathe 2.2s ease-in-out infinite;
+  pointer-events: none;
 }
 
 .wb-activity-icon-only {
@@ -881,7 +942,7 @@ html[data-theme='light'] .wb-pipeline-owner:hover {
 .wb-stage-tabs {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: 6px;
 }
 
 /* Bottom-Right Chat Panel Code Branch Bar & Popover */
@@ -1043,42 +1104,78 @@ html[data-theme='light'] .wb-stage-strip {
 }
 
 .wb-stage-tab {
+  position: relative;
   appearance: none;
-  border: 1px solid transparent;
+  border: 0;
   box-sizing: border-box;
   margin: 0;
-  height: 22px;
-  padding: 0 10px;
-  border-radius: 6px;
+  width: 32px;
+  height: 28px;
+  padding: 0;
+  border-radius: 7px;
   background: transparent;
   color: var(--color-text-secondary);
-  font-size: 11.5px;
-  font-weight: 500;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  white-space: nowrap;
-  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
+  justify-content: center;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+html[data-theme='light'] .wb-stage-tab {
+  color: #71717a;
 }
 
 .wb-stage-tab:hover {
+  background: var(--color-overlay-hover);
   color: var(--color-text-primary);
+}
+
+html[data-theme='light'] .wb-stage-tab:hover {
+  background: #f4f4f5;
+  color: #18181b;
 }
 
 .wb-stage-tab[data-active='true'] {
   background: transparent;
-  border-color: transparent;
   color: var(--color-text-primary);
-  font-weight: 650;
-  box-shadow: none;
 }
 
 html[data-theme='light'] .wb-stage-tab[data-active='true'] {
   background: transparent;
   color: #18181b;
-  border-color: transparent;
-  box-shadow: none;
+}
+
+.wb-stage-tab[data-active='true']:hover {
+  background: var(--color-overlay-hover);
+}
+
+html[data-theme='light'] .wb-stage-tab[data-active='true']:hover {
+  background: #f4f4f5;
+}
+
+.wb-stage-breathe-dot {
+  position: absolute;
+  bottom: 1px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 5px;
+  height: 5px;
+  border-radius: 9999px;
+  background: #2563eb;
+  animation: wb-blue-breathe 2.2s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.wb-stage-status-dot {
+  position: absolute;
+  bottom: 1px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 4px;
+  height: 4px;
+  border-radius: 9999px;
+  pointer-events: none;
 }
 
 .wb-stage-dot {

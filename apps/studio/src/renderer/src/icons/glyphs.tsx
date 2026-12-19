@@ -108,6 +108,11 @@ import { IconChainLink1 } from '@central-icons-react/round-outlined-radius-1-str
 import { IconGlobe } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconGlobe';
 import { IconCodeBrackets } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconCodeBrackets';
 import { IconFiles } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconFiles';
+import { IconPageText } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconPageText';
+import { IconBezierCurve } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconBezierCurve';
+import { IconEyeOpen } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconEyeOpen';
+import { IconShieldCheck } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconShieldCheck';
+import { IconRocket2 } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconRocket2';
 
 /**
  * Per-icon deep imports only, never the package root: the family's licence forbids shipping the complete set, and a root import bundles it.
@@ -330,6 +335,12 @@ export const GlyphCompass = IconCompassRound;
 export const GlyphLayers = IconLayersThree;
 export const GlyphTable = IconTable;
 export const GlyphTextLines = IconText1;
+export const GlyphStageRequirements = IconPageText;
+export const GlyphStageDesign = IconBezierCurve;
+export const GlyphStageBuild = IconCodeBrackets;
+export const GlyphStagePreview = IconEyeOpen;
+export const GlyphStageTest = IconShieldCheck;
+export const GlyphStageRelease = IconRocket2;
 /** The machine checklist's developer-tools row. `IconCodeBrackets`, not `GlyphCode`: `IconCode` frames the `</>` in the rounded square the helper row's terminal already uses (ONL-3111). */
 export const CodeBracketsGlyph = IconCodeBrackets;
 

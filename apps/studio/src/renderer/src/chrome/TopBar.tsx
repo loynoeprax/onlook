@@ -8,6 +8,12 @@ import { GitStatusPill, type GitDropdownOption } from '@studio/git-ui';
 import { pillStateOf } from '@studio/git-ui/derive';
 
 import {
+  GlyphStageBuild,
+  GlyphStageDesign,
+  GlyphStagePreview,
+  GlyphStageRelease,
+  GlyphStageRequirements,
+  GlyphStageTest,
   NavBackIcon,
   NavForwardIcon,
   ProjectsIcon,
@@ -30,21 +36,88 @@ import { LAYER } from '../overlay/layers.js';
 import '../workbench/workbench.css';
 import './chrome.css';
 
-const WORKBENCH_STAGE_LABELS: Record<WorkbenchStage, string> = {
-  demand: 'Requirements',
-  design: 'Design',
-  develop: 'Build',
-  preview: 'Preview',
-  test: 'Test',
-  release: 'Release',
+const WORKBENCH_STAGE_META: Record<
+  WorkbenchStage,
+  { label: string; tooltip: string; Glyph: typeof GlyphStageRequirements }
+> = {
+  demand: {
+    label: 'Requirements',
+    tooltip: 'Requirements — Living spec & alignment',
+    Glyph: GlyphStageRequirements,
+  },
+  design: {
+    label: 'Design',
+    tooltip: 'Design — Live interactive canvas',
+    Glyph: GlyphStageDesign,
+  },
+  develop: {
+    label: 'Build',
+    tooltip: 'Build — Source code & Diff Guard',
+    Glyph: GlyphStageBuild,
+  },
+  preview: {
+    label: 'Preview',
+    tooltip: 'Preview — Dual-viewport live preview',
+    Glyph: GlyphStagePreview,
+  },
+  test: {
+    label: 'Test',
+    tooltip: 'Test — Automated checks & verification',
+    Glyph: GlyphStageTest,
+  },
+  release: {
+    label: 'Release',
+    tooltip: 'Release — Commit, push & design assets',
+    Glyph: GlyphStageRelease,
+  },
 };
 
-const WORKBENCH_STATUS_COLORS = {
-  idle: '#a1a1aa',
-  active: '#3b82f6',
-  passed: '#047857',
-  warning: '#be123c',
-} as const;
+function StageIconButton({
+  stageKey,
+  isActive,
+  status,
+  onSelect,
+}: {
+  stageKey: WorkbenchStage;
+  isActive: boolean;
+  status: 'idle' | 'active' | 'passed' | 'warning';
+  onSelect: () => void;
+}): React.JSX.Element {
+  const meta = WORKBENCH_STAGE_META[stageKey];
+  const hover = useHoverExpansion();
+  const Glyph = meta.Glyph;
+
+  return (
+    <Tooltip
+      content={meta.tooltip}
+      placement="below"
+      focusTrigger="always"
+      hasHoverIndication={false}
+      onOpenChange={hover.onOpenChange}
+    >
+      <button
+        type="button"
+        className="wb-stage-tab"
+        data-stage={stageKey}
+        data-active={isActive ? 'true' : undefined}
+        aria-label={meta.label}
+        aria-current={isActive ? 'page' : undefined}
+        onClick={onSelect}
+        onMouseEnter={hover.onMouseEnter}
+        onMouseLeave={hover.onMouseLeave}
+      >
+        <Glyph mode="raw" size={16} color="inherit" />
+        {isActive ? (
+          <span className="wb-stage-breathe-dot" aria-hidden="true" />
+        ) : status === 'passed' ? (
+          <span className="wb-stage-status-dot" style={{ background: '#059669' }} aria-hidden="true" />
+        ) : status === 'warning' ? (
+          <span className="wb-stage-status-dot" style={{ background: '#be123c' }} aria-hidden="true" />
+        ) : null}
+      </button>
+    </Tooltip>
+  );
+}
 
 const BAND_FILL = 'var(--studio-band)';
 /** Onboarding paints `--studio-ground` to the window's top edge; the band takes the same fill rather than capping it (ONL-2625). */
@@ -411,24 +484,13 @@ export function TopBarView({
                   const isActive = slots.workbench?.stage === stageKey;
                   const status = slots.workbench?.stageStatuses?.[stageKey] ?? (isActive ? 'active' : 'idle');
                   return (
-                    <button
+                    <StageIconButton
                       key={stageKey}
-                      type="button"
-                      className="wb-stage-tab"
-                      data-stage={stageKey}
-                      data-active={isActive ? 'true' : undefined}
-                      onClick={() => onSelectStage?.(stageKey)}
-                    >
-                      {isActive ? (
-                        <span className="wb-breathe-dot" aria-hidden="true" />
-                      ) : (
-                        <span
-                          className="wb-stage-dot"
-                          style={{ background: WORKBENCH_STATUS_COLORS[status] }}
-                        />
-                      )}
-                      <span>{WORKBENCH_STAGE_LABELS[stageKey]}</span>
-                    </button>
+                      stageKey={stageKey}
+                      isActive={isActive}
+                      status={status}
+                      onSelect={() => onSelectStage?.(stageKey)}
+                    />
                   );
                 })}
               </nav>
