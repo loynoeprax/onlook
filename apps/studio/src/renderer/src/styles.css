@@ -21,6 +21,7 @@
  * the cascade order declared above.
  */
 @import './theme/studio.css';
+@import './workbench/light-theme.css';
 @import '@xyflow/react/dist/style.css' layer(app);
 
 @layer app {

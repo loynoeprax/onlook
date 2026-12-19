@@ -25,10 +25,12 @@ import { useAgentStore } from './agent/store.js';
 import { useCanvasStore } from './canvas/store.js';
 import { frameFlowNodes } from './canvas/model.js';
 import { observePresentedFrame } from './activation/presented-frame.js';
+import { initStudioTheme } from './workbench/theme.js';
 
 // Module scope, not React context: this has to run before the first render.
 installRendererErrorHooks('tab');
 document.documentElement.lang = htmlLang();
+initStudioTheme();
 registerStudioIcons();
 trackInputModality();
 trackTooltipWarmth();

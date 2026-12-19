@@ -1,0 +1,168 @@
+/*
+ * SeaOtter × Paperclip Native Craft — Light Monochrome Theme
+ * Overrides Astryx & Onlook dark-pinned tokens cleanly inside `@layer app` when `html[data-theme="light"]`.
+ */
+@layer app {
+  html[data-theme='light'],
+  html[data-theme='light'] [data-astryx-theme='studio'] {
+    color-scheme: light;
+
+    /* Core surfaces — Cool Alabaster stage + Pure Elevated white surfaces */
+    --studio-ground: #f1f3f5;
+    --studio-band: #ffffff;
+    --color-background-body: #f8f9fa;
+    --color-background-surface: #ffffff;
+    --color-background-card: #ffffff;
+    --color-background-popover: #ffffff;
+    --color-background-muted: #f4f4f5;
+    --color-background-gray: #f4f4f5;
+    --color-background-inverted: #18181b;
+    --color-track: #e4e4e7;
+    --color-skeleton: #e4e4e7;
+
+    /* Typography & icons — Obsidian ink hierarchy */
+    --color-text-primary: #18181b;
+    --color-text-secondary: #52525b;
+    --color-text-disabled: #a1a1aa;
+    --color-text-gray: #71717a;
+    --color-text-accent: #18181b;
+    --color-icon-primary: #18181b;
+    --color-icon-secondary: #52525b;
+    --color-icon-disabled: #a1a1aa;
+    --color-icon-gray: #71717a;
+    --color-icon-accent: #18181b;
+
+    /* Focal Obsidian accent */
+    --color-accent: #18181b;
+    --color-accent-muted: #f4f4f5;
+    --color-on-dark: #ffffff;
+    --color-on-light: #18181b;
+    --color-on-accent: #fafafa;
+    --studio-on-accent-muted: #18181b;
+    --studio-accent-dim: #f4f4f5;
+    --studio-on-accent-dim: #52525b;
+
+    /* Crisp Zinc hairlines & overlays */
+    --color-border: #e4e4e7;
+    --color-border-emphasized: #d4d4d8;
+    --color-border-gray: #e4e4e7;
+    --border-width: 1px;
+    --color-neutral: rgba(24, 24, 27, 0.045);
+    --color-overlay: rgba(24, 24, 27, 0.36);
+    --color-overlay-hover: rgba(24, 24, 27, 0.05);
+    --color-overlay-pressed: rgba(24, 24, 27, 0.09);
+    --color-tint-hover: rgba(24, 24, 27, 0.04);
+
+    /* Semantic jewel accents */
+    --color-background-blue: #eff6ff;
+    --color-border-blue: #3b82f6;
+    --color-icon-blue: #1d4ed8;
+    --color-text-blue: #1d4ed8;
+    --studio-blue-hue: #1d4ed8;
+    --studio-blue-fill: #eff6ff;
+    --studio-blue-ink: #1e40af;
+    --studio-blue-fill-dim: #eff6ff;
+    --studio-blue-ink-dim: #1d4ed8;
+
+    --color-background-teal: #ecfdf5;
+    --color-border-teal: #059669;
+    --color-icon-teal: #047857;
+    --color-text-teal: #047857;
+    --studio-teal-hue: #059669;
+    --studio-teal-fill: #ecfdf5;
+    --studio-teal-ink: #065f46;
+    --studio-teal-fill-dim: #ecfdf5;
+    --studio-teal-ink-dim: #047857;
+
+    --color-error: #be123c;
+    --color-success: #047857;
+    --color-warning: #b45309;
+
+    /* Whisper-soft ambient elevation shadows */
+    --color-shadow: rgba(24, 24, 27, 0.12);
+    --shadow-low: 0 1px 2px rgba(24, 24, 27, 0.05);
+    --shadow-med: 0 4px 14px rgba(24, 24, 27, 0.08), 0 1px 2px rgba(24, 24, 27, 0.04);
+    --shadow-high: 0 14px 36px rgba(24, 24, 27, 0.12), 0 2px 8px rgba(24, 24, 27, 0.06);
+
+    /* Canvas empty-state illustrations in light mode */
+    --studio-illo-card: #ffffff;
+    --studio-illo-surface: #f8f9fa;
+    --studio-illo-surface-sunken: #f4f4f5;
+    --studio-illo-photo: linear-gradient(180deg, #e4e4e7 0%, #f4f4f5 100%);
+    --studio-illo-photo-raised: linear-gradient(180deg, #d4d4d8 0%, #e4e4e7 100%);
+    --studio-illo-highlight: rgba(24, 24, 27, 0.04);
+    --studio-illo-hairline: #e4e4e7;
+    --studio-illo-ink-soft: rgba(24, 24, 27, 0.08);
+    --studio-illo-ink: rgba(24, 24, 27, 0.14);
+    --studio-illo-ink-label: #52525b;
+    --studio-illo-shadow: rgba(24, 24, 27, 0.08);
+    --studio-illo-dash: rgba(24, 24, 27, 0.25);
+    --studio-illo-fill: rgba(24, 24, 27, 0.14);
+    --studio-illo-fill-ink: rgba(24, 24, 27, 0.22);
+    --studio-illo-scan: #18181b;
+    --studio-illo-scan-glow: rgba(24, 24, 27, 0.1);
+    --studio-illo-scan-halo: rgba(24, 24, 27, 0.14);
+    --studio-illo-lit: #18181b;
+    --studio-illo-frost-top: rgba(255, 255, 255, 0.9);
+    --studio-illo-frost-bottom: rgba(248, 249, 250, 0.85);
+    --studio-illo-frost-edge: #e4e4e7;
+    --studio-illo-frost-shadow: rgba(24, 24, 27, 0.1);
+
+    /* Rounded 8px geometry per Native Craft */
+    --radius-element: 6px;
+    --radius-container: 10px;
+    --radius-page: 12px;
+  }
+
+  /* Ensure Onlook's dark-pinned text overrides stay legible in light mode */
+  html[data-theme='light'] [data-testid='sidebar'],
+  html[data-theme='light'] [data-testid='chat-region'] {
+    background: #ffffff;
+  }
+
+  html[data-theme='light'] [data-testid='canvas-rail'] {
+    background: #f9fafb !important;
+  }
+
+  html[data-theme='light'] .canvas-toolbar {
+    background: rgba(255, 255, 255, 0.96) !important;
+    border: 1px solid #e4e4e7 !important;
+    box-shadow: 0 6px 20px rgba(24, 24, 27, 0.09), 0 1px 3px rgba(24, 24, 27, 0.05) !important;
+  }
+
+  html[data-theme='light'] .react-flow {
+    background-color: #f1f3f5 !important;
+  }
+
+  /* Fix hardcoded dark-only white text rules in styles.css */
+  html[data-theme='light'] [role='menuitem'],
+  html[data-theme='light'] [role='option'],
+  html[data-theme='light'] .menu-surface {
+    --color-text-primary: #18181b;
+    --menu-detail-color: #52525b;
+    color: #18181b;
+  }
+
+  html[data-theme='light'] [data-testid='chat-region'] textarea,
+  html[data-theme='light'] [data-testid='chat-region'] [contenteditable='true'] {
+    color: #18181b;
+  }
+
+  /* Elevated frame chrome shadows in light canvas */
+  html[data-theme='light'] .react-flow__node-frame > div {
+    box-shadow: 0 10px 28px rgba(24, 24, 27, 0.08), 0 1px 3px rgba(24, 24, 27, 0.05);
+  }
+
+  /* Subtle, clean scrollbars */
+  html[data-theme='light'] ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  html[data-theme='light'] ::-webkit-scrollbar-thumb {
+    background: #d4d4d8;
+    border-radius: 9999px;
+  }
+  html[data-theme='light'] ::-webkit-scrollbar-thumb:hover {
+    background: #a1a1aa;
+  }
+}

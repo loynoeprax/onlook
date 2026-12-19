@@ -6,9 +6,9 @@ export const BOOT_GROUND_ID = 'boot-ground';
 const RAIL = 60;
 
 /** Literal fallbacks because the dev server injects `styles.css` from the bundle this runs ahead of; the tokens are `theme/studio.css`. */
-const GROUND = 'var(--studio-ground, #262626)';
-const SURFACE = 'var(--color-background-surface, #000000D9)';
-const EDGE = 'var(--border-width, 0.5px) solid var(--color-border, #494949)';
+const GROUND = 'var(--studio-ground, #f1f3f5)';
+const SURFACE = 'var(--color-background-surface, #ffffff)';
+const EDGE = 'var(--border-width, 1px) solid var(--color-border, #e4e4e7)';
 
 function element(document: Document, testId: string, css: string): HTMLElement {
   const node = document.createElement('div');

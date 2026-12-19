@@ -133,6 +133,8 @@ export interface TopBarProps {
   onToggleProjectsRail?: () => void;
   onOpenSettings?: (area?: 'ai' | 'mcp' | 'project') => void;
   onOpenImport?: () => void;
+  themeMode?: 'light' | 'dark';
+  onToggleTheme?: () => void;
 }
 
 export function BandIconButton({
@@ -334,7 +336,7 @@ function WindowEnd({ appMenu, hasRule }: { appMenu: ReactNode; hasRule: boolean 
 
 export function TopBarView({
   tabs, activeTabId, onSelectTab, onCloseTab, onNewTab, onNewDraft, canReopen = false, onReopenTab, onRenameTab, onReloadTab, onPreviewTab, onPreviewMenu,
-  onReorderTab, canCreate, isHome, isCreatingDraft = false, isWindowFocused = true, isChordHintHeld = false, canGoBack = false, canGoForward = false, onBack = () => {}, onForward = () => {}, windowControls = 'leading', slots, onFolder, onToggleRail, onGitAction, onGitPick, onSelectStage, onToggleProjectsRail, onOpenSettings, update,
+  onReorderTab, canCreate, isHome, isCreatingDraft = false, isWindowFocused = true, isChordHintHeld = false, canGoBack = false, canGoForward = false, onBack = () => {}, onForward = () => {}, windowControls = 'leading', slots, onFolder, onToggleRail, onGitAction, onGitPick, onSelectStage, onToggleProjectsRail, onOpenSettings, themeMode = 'light', onToggleTheme, update,
   appMenu = null,
 }: TopBarProps & { update: ReactNode; appMenu?: ReactNode }): React.JSX.Element {
   const [isTabDragging, setIsTabDragging] = useState(false);
@@ -387,26 +389,18 @@ export function TopBarView({
               )}
               <button
                 type="button"
-                className="region-no-drag"
+                className="region-no-drag wb-top-pill"
                 data-testid="topbar-branch-pill"
                 onClick={() => onOpenSettings?.('project')}
                 title="管理绑定分支与仓库配置"
-                style={{
-                  appearance: 'none',
-                  border: '1px solid var(--color-border)',
-                  borderRadius: 7,
-                  height: 24,
-                  padding: '0 8px',
-                  background: 'transparent',
-                  color: 'var(--color-text-primary)',
-                  fontSize: 11.5,
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  cursor: 'pointer',
-                  maxWidth: 280,
-                }}
+                style={{ maxWidth: 280 }}
               >
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0, opacity: 0.72 }} aria-hidden="true">
+                  <line x1="6" y1="3" x2="6" y2="15" />
+                  <circle cx="18" cy="6" r="3" />
+                  <circle cx="6" cy="18" r="3" />
+                  <path d="M18 9a9 9 0 0 1-9 9" />
+                </svg>
                 <span style={{ fontWeight: 600, flexShrink: 0, maxWidth: 140, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                   {slots.workbench.projectName}
                 </span>
@@ -510,27 +504,34 @@ export function TopBarView({
         {slots.workbench !== undefined && (
           <button
             type="button"
-            className="region-no-drag"
+            className="region-no-drag wb-top-pill"
             data-testid="topbar-ai-pill"
             onClick={() => onOpenSettings?.('ai')}
             title="配置 AI 引擎、模型与 MCP"
-            style={{
-              appearance: 'none',
-              border: '1px solid var(--color-border)',
-              borderRadius: 7,
-              height: 24,
-              padding: '0 8px',
-              background: 'transparent',
-              color: 'var(--color-text-primary)',
-              fontSize: 11.5,
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 5,
-              cursor: 'pointer',
-            }}
           >
-            <span className="wb-stage-dot" style={{ background: '#047857' }} />
+            <span className="wb-stage-dot" style={{ background: '#059669' }} />
             <span className="wb-mono">{slots.workbench.aiLabel}</span>
+          </button>
+        )}
+        {onToggleTheme !== undefined && (
+          <button
+            type="button"
+            className="region-no-drag wb-top-pill"
+            data-testid="topbar-theme-toggle"
+            onClick={onToggleTheme}
+            title={themeMode === 'light' ? '切换到深色外观' : '切换到白色极简外观'}
+            style={{ width: 26, padding: 0, justifyContent: 'center' }}
+          >
+            {themeMode === 'light' ? (
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+              </svg>
+            ) : (
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="4" />
+                <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+              </svg>
+            )}
           </button>
         )}
         {slots.showFolder === undefined || slots.rails?.hasRight === false ? null : <RailToggle

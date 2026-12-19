@@ -19,10 +19,12 @@ import { TabRecovery } from './TabRecovery.js';
 import { sendsSlotAction } from './slots.js';
 import { activeTabId, updateChromeState, type ChromeState } from './state.js';
 import type { StudioTab } from './tabs/Tab.js';
+import { initStudioTheme, readStudioTheme, toggleStudioTheme, type StudioThemeMode } from '../workbench/theme.js';
 
 // Module scope: runs before the first render.
 installRendererErrorHooks('chrome');
 document.documentElement.lang = htmlLang();
+initStudioTheme();
 registerStudioIcons();
 trackInputModality();
 trackTooltipWarmth();
@@ -35,6 +37,7 @@ const EMPTY: TabsState = { tabs: [], canCreate: false, isHome: true };
 
 function Chrome(): React.JSX.Element {
   const [state, setState] = useState<TabsState>(EMPTY);
+  const [themeMode, setThemeMode] = useState<StudioThemeMode>(() => readStudioTheme());
   // Starting blurred would flash the stand-in lights under the real ones.
   const [isWindowFocused, setIsWindowFocused] = useState(true);
   const [isChordHintHeld, setIsChordHintHeld] = useState(false);
@@ -121,6 +124,8 @@ function Chrome(): React.JSX.Element {
       onToggleProjectsRail={() => act({ tabId: activeId, slot: 'projectsRail' })}
       onOpenSettings={(area) => act({ tabId: activeId, slot: 'openSettings', ...(area ? { area } : {}) })}
       onOpenImport={() => act({ tabId: activeId, slot: 'openImport' })}
+      themeMode={themeMode}
+      onToggleTheme={() => setThemeMode(toggleStudioTheme())}
     />
     {recovery !== undefined && (
       <div style={{ position: 'fixed', inset: `${String(WINDOW_BAR_HEIGHT)}px 0 0` }}>
