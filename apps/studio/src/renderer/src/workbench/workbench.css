@@ -4011,3 +4011,40 @@ html:not([data-theme='light']) .wb-rel-run-row[data-active='true'] {
   border-color: #60a5fa;
   background: rgba(59, 130, 246, 0.14);
 }
+
+.wb-deploy-log {
+  padding: 8px 0;
+}
+
+.wb-deploy-log-line {
+  padding: 1px 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  border-left: 2px solid transparent;
+}
+
+.wb-deploy-log-line[data-severity='error'] {
+  background: #fff1f2;
+  color: #9f1239;
+  border-left-color: #e11d48;
+  font-weight: 600;
+}
+
+html:not([data-theme='light']) .wb-deploy-log-line[data-severity='error'] {
+  background: rgba(244, 63, 94, 0.16);
+  color: #fda4af;
+  border-left-color: #f43f5e;
+}
+
+.wb-deploy-log-line[data-severity='warning'] {
+  color: #b45309;
+}
+
+html:not([data-theme='light']) .wb-deploy-log-line[data-severity='warning'] {
+  color: #fbbf24;
+}
+
+.wb-rf-handle-back {
+  opacity: 0;
+  pointer-events: none;
+}

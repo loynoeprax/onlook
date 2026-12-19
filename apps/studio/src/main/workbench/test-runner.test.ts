@@ -6,6 +6,7 @@ import {
   discoverWorkspaceTests,
   parseTestCasesFromSource,
   parseTestOutputLine,
+  resolveEffectiveVerifyCommand,
 } from './test-runner.js';
 
 const tempDirs: string[] = [];
@@ -82,5 +83,20 @@ describe('test-runner discovery & output parsing', () => {
     expect(result.files).toHaveLength(1);
     expect(result.totalCases).toBe(1);
     expect(result.suggestedCommand).toBe('npm run typecheck');
+  });
+
+  it('upgrades stale scaffold verify commands while preserving custom commands', () => {
+    expect(resolveEffectiveVerifyCommand('node --check server.mjs', 'npm run typecheck')).toEqual({
+      command: 'npm run typecheck',
+      upgraded: true,
+    });
+    expect(resolveEffectiveVerifyCommand('pnpm tsc --noEmit', 'npm test', false)).toEqual({
+      command: 'npm test',
+      upgraded: true,
+    });
+    expect(resolveEffectiveVerifyCommand('npm run check:all', 'npm test', false)).toEqual({
+      command: 'npm run check:all',
+      upgraded: false,
+    });
   });
 });

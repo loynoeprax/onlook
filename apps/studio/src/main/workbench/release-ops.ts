@@ -460,6 +460,18 @@ export function startDeployLogStream(
       shell: false,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
+  } else if (kind === 'gh-run-rerun') {
+    if (!request.repoSlug || !request.runId || !Number.isFinite(request.runId)) {
+      return { ok: false, streamId, error: 'Missing repository slug or workflow run ID.' };
+    }
+    const args = ['run', 'rerun', String(request.runId), '-R', request.repoSlug];
+    label = `gh run rerun ${request.runId}`;
+    child = spawn('gh', args, {
+      cwd: workspacePath,
+      env: userEnvSync() ?? process.env,
+      shell: false,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
   } else {
     const cmd = request.command?.trim() ?? '';
     if (!cmd) {
@@ -477,6 +489,7 @@ export function startDeployLogStream(
   runningDeployStreams.set(key, child);
   const started = Date.now();
   let settled = false;
+  let hasOutput = false;
 
   emitDeploy({
     streamId,
@@ -503,6 +516,18 @@ export function startDeployLogStream(
     clearTimeout(timeoutTimer);
     if (runningDeployStreams.get(key) === child) {
       runningDeployStreams.delete(key);
+    }
+    if (kind === 'gh-run-rerun' && exitCode === 0 && !hasOutput && request.runId && request.repoSlug) {
+      emitDeploy({
+        streamId,
+        workspacePath,
+        kind: 'chunk',
+        source: kind,
+        stream: 'stdout',
+        chunk: `Requested re-run of workflow #${request.runId} on ${request.repoSlug}. Refreshing status...\n`,
+        runId: request.runId,
+        ts: new Date().toISOString(),
+      });
     }
     if (tail) {
       emitDeploy({
@@ -531,6 +556,7 @@ export function startDeployLogStream(
   };
 
   child.stdout?.on('data', (buf: Buffer) => {
+    hasOutput = true;
     emitDeploy({
       streamId,
       workspacePath,
@@ -544,6 +570,7 @@ export function startDeployLogStream(
   });
 
   child.stderr?.on('data', (buf: Buffer) => {
+    hasOutput = true;
     emitDeploy({
       streamId,
       workspacePath,

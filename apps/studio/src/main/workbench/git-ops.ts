@@ -841,7 +841,7 @@ export async function createGithubRepository(request: CreateGithubRepoRequest): 
     mode: 'in-place',
     displayName: repoName,
     designWritePolicy: 'free',
-    ...(scaffold === 'web-starter' ? { devCommand: 'node server.mjs', verifyCommand: 'node --check server.mjs' } : {}),
+    ...(scaffold === 'web-starter' ? { devCommand: 'node server.mjs', verifyCommand: 'npm run typecheck' } : {}),
   });
   if (!imported.ok) {
     return { ok: false, error: `GitHub repo created at ${repoUrl}, but failed to import into Onlook: ${imported.error}` };

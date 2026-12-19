@@ -471,7 +471,7 @@ export type ReleaseTagResult =
 
 export interface DeployLogRequest {
   workspacePath: string;
-  kind: 'command' | 'gh-run-watch' | 'gh-run-log';
+  kind: 'command' | 'gh-run-watch' | 'gh-run-log' | 'gh-run-rerun';
   command?: string;
   repoSlug?: string;
   runId?: number;
@@ -482,7 +482,7 @@ export interface DeployStreamEvent {
   streamId: string;
   workspacePath: string;
   kind: 'start' | 'chunk' | 'done';
-  source: 'command' | 'gh-run-watch' | 'gh-run-log';
+  source: 'command' | 'gh-run-watch' | 'gh-run-log' | 'gh-run-rerun';
   label?: string;
   runId?: number;
   chunk?: string;

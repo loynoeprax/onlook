@@ -52,6 +52,13 @@ import './workbench.css';
 
 type TestLens = 'cases' | 'live' | 'env';
 
+const STALE_SCAFFOLD_VERIFY = new Set([
+  '',
+  'node --check server.mjs',
+  'node --check index.mjs',
+  'node --check index.js',
+]);
+
 interface StreamCaseRow {
   title: string;
   status: 'passed' | 'failed' | 'skipped';
@@ -166,6 +173,9 @@ export function TestWorkbenchStudio({
     }
   }, [workspacePath, taskId, taskTitle, profile?.requirementSummary]);
 
+  const savedVerifyCommand = (profile?.verifyCommand ?? '').trim();
+  const hasProfile = Boolean(profile);
+
   const loadDiscovery = useCallback(async () => {
     if (!workspacePath) {
       setDiscovery(null);
@@ -175,12 +185,22 @@ export function TestWorkbenchStudio({
     try {
       const res = await studio().workbenchDiscoverTests({ workspacePath });
       setDiscovery(res);
+      const suggested = res.suggestedCommand.trim();
+      if (
+        hasProfile &&
+        suggested &&
+        suggested !== savedVerifyCommand &&
+        STALE_SCAFFOLD_VERIFY.has(savedVerifyCommand)
+      ) {
+        setVerifyDraft(suggested);
+        void saveProfile({ verifyCommand: suggested });
+      }
     } catch {
       // Non-fatal.
     } finally {
       setDiscovering(false);
     }
-  }, [workspacePath]);
+  }, [workspacePath, hasProfile, savedVerifyCommand, saveProfile]);
 
   useEffect(() => {
     setVerifyDraft(profile?.verifyCommand ?? '');

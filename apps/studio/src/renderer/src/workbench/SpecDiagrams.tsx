@@ -39,6 +39,17 @@ type SchemaNodeData = {
   onSelect: (payload: MarkupSelectPayload) => void;
 };
 
+export function isBackEdge(
+  source: string,
+  target: string,
+  orderMap: ReadonlyMap<string, number>,
+): boolean {
+  const fromIdx = orderMap.get(source);
+  const toIdx = orderMap.get(target);
+  if (fromIdx === undefined || toIdx === undefined) return false;
+  return fromIdx >= toIdx;
+}
+
 const SpecFlowNode = memo(function SpecFlowNode({ data }: NodeProps<Node<FlowNodeData>>) {
   const { spec, stepIndex, onSelect } = data;
   const handleClick = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -78,6 +89,8 @@ const SpecFlowNode = memo(function SpecFlowNode({ data }: NodeProps<Node<FlowNod
         </div>
       )}
       <Handle type="source" position={Position.Right} className="wb-rf-handle" />
+      <Handle type="source" position={Position.Bottom} id="back-source" className="wb-rf-handle wb-rf-handle-back" />
+      <Handle type="target" position={Position.Bottom} id="back-target" className="wb-rf-handle wb-rf-handle-back" />
     </div>
   );
 });
@@ -121,6 +134,8 @@ const SpecArchNode = memo(function SpecArchNode({ data }: NodeProps<Node<ArchNod
         </div>
       )}
       <Handle type="source" position={Position.Right} className="wb-rf-handle" />
+      <Handle type="source" position={Position.Bottom} id="back-source" className="wb-rf-handle wb-rf-handle-back" />
+      <Handle type="target" position={Position.Bottom} id="back-target" className="wb-rf-handle wb-rf-handle-back" />
     </div>
   );
 });
@@ -223,6 +238,8 @@ const SpecCrossAppNode = memo(function SpecCrossAppNode({ data }: NodeProps<Node
         </div>
       )}
       <Handle type="source" position={Position.Right} className="wb-rf-handle" />
+      <Handle type="source" position={Position.Bottom} id="back-source" className="wb-rf-handle wb-rf-handle-back" />
+      <Handle type="target" position={Position.Bottom} id="back-target" className="wb-rf-handle wb-rf-handle-back" />
     </div>
   );
 });
@@ -237,20 +254,29 @@ async function runElkLayout<T extends Record<string, unknown>>(
   edges: Edge[],
   dimsFor: (node: Node<T>) => { width: number; height: number },
   spacingBetweenLayers = 68,
+  preserveOrder = false,
 ): Promise<Node<T>[]> {
   if (nodes.length === 0) return nodes;
+  const orderMap = new Map(nodes.map((n, idx) => [n.id, idx]));
+  const layoutEdges = preserveOrder
+    ? edges.filter((e) => !isBackEdge(e.source, e.target, orderMap))
+    : edges;
   try {
     const graph = {
       id: 'root',
       layoutOptions: {
         'elk.algorithm': 'layered',
         'elk.direction': 'RIGHT',
+        'elk.layered.cycleBreaking.strategy': 'MODEL_ORDER',
+        'elk.layered.considerModelOrder.strategy': 'NODES_AND_EDGES',
         'elk.layered.spacing.nodeNodeBetweenLayers': String(spacingBetweenLayers),
-        'elk.spacing.nodeNode': '40',
-        'elk.padding': '[top=18,left=20,bottom=18,right=20]',
+        'elk.layered.spacing.edgeNodeBetweenLayers': '28',
+        'elk.spacing.nodeNode': '48',
+        'elk.spacing.edgeEdge': '22',
+        'elk.padding': '[top=18,left=20,bottom=28,right=20]',
       },
       children: nodes.map((n) => ({ id: n.id, ...dimsFor(n) })),
-      edges: edges.map((e) => ({ id: e.id, sources: [e.source], targets: [e.target] })),
+      edges: layoutEdges.map((e) => ({ id: e.id, sources: [e.source], targets: [e.target] })),
     };
     const laid = await elk.layout(graph);
     const coords = new Map<string, { x: number; y: number }>();
@@ -269,20 +295,30 @@ async function runElkLayout<T extends Record<string, unknown>>(
   }
 }
 
-function styledEdges(raw: SpecGraphEdge[]): Edge[] {
+function styledEdges(
+  raw: SpecGraphEdge[],
+  orderMap?: ReadonlyMap<string, number>,
+  routeBackEdgesBottom = false,
+): Edge[] {
   return raw.map((e) => {
     const isAsync = e.protocol ? /event|webhook|queue|mq|ws|stream/i.test(e.protocol) : false;
+    const isReturn = Boolean(routeBackEdgesBottom && orderMap && isBackEdge(e.source, e.target, orderMap));
     const labelText = [e.protocol?.toUpperCase(), e.label].filter(Boolean).join(' · ');
     return {
       id: e.id,
       source: e.source,
       target: e.target,
-      ...(e.sourceHandle ? { sourceHandle: e.sourceHandle } : {}),
-      ...(e.targetHandle ? { targetHandle: e.targetHandle } : {}),
+      ...(e.sourceHandle ? { sourceHandle: e.sourceHandle } : isReturn ? { sourceHandle: 'back-source' } : {}),
+      ...(e.targetHandle ? { targetHandle: e.targetHandle } : isReturn ? { targetHandle: 'back-target' } : {}),
       ...(labelText ? { label: labelText } : {}),
       type: 'smoothstep',
+      ...(isReturn ? { pathOptions: { borderRadius: 12, offset: 28 } } : {}),
       animated: isAsync,
-      style: { stroke: isAsync ? '#60a5fa' : '#cbd5e1', strokeWidth: 1.5 },
+      style: {
+        stroke: isAsync ? '#60a5fa' : isReturn ? '#94a3b8' : '#cbd5e1',
+        strokeWidth: isReturn ? 1.4 : 1.5,
+        ...(isReturn ? { strokeDasharray: '4 3' } : {}),
+      },
       markerEnd: { type: MarkerType.ArrowClosed, width: 14, height: 14, color: isAsync ? '#3b82f6' : '#94a3b8' },
       labelStyle: { fontSize: 9.5, fontFamily: 'JetBrains Mono Variable, JetBrains Mono, monospace', fill: isAsync ? '#1d4ed8' : '#64748b', fontWeight: 550 },
       labelBgStyle: { fill: isAsync ? '#eff6ff' : '#ffffff', stroke: isAsync ? '#bfdbfe' : '#e4e4e7', strokeWidth: 1 },
@@ -299,6 +335,7 @@ function FlowCanvasInner<T extends Record<string, unknown>>({
   dimsFor,
   spacing,
   height,
+  preserveOrder = false,
 }: {
   nodes: Node<T>[];
   edges: Edge[];
@@ -306,6 +343,7 @@ function FlowCanvasInner<T extends Record<string, unknown>>({
   dimsFor: (node: Node<T>) => { width: number; height: number };
   spacing: number;
   height: number;
+  preserveOrder?: boolean;
 }): React.JSX.Element {
   const { fitView } = useReactFlow();
   const [layouted, setLayouted] = useState<Node<T>[]>(rawNodes);
@@ -316,13 +354,13 @@ function FlowCanvasInner<T extends Record<string, unknown>>({
   const lastLayoutKeyRef = useRef('');
 
   const doLayout = useCallback(async () => {
-    const next = await runElkLayout(rawNodes, edges, dimsFor, spacing);
+    const next = await runElkLayout(rawNodes, edges, dimsFor, spacing, preserveOrder);
     setLayouted(next);
     lastLayoutKeyRef.current = structureKey;
     requestAnimationFrame(() => {
       void fitView({ padding: 0.16, duration: 180 });
     });
-  }, [rawNodes, edges, dimsFor, spacing, structureKey, fitView]);
+  }, [rawNodes, edges, dimsFor, spacing, preserveOrder, structureKey, fitView]);
 
   useEffect(() => {
     if (lastLayoutKeyRef.current !== structureKey) {
@@ -393,7 +431,12 @@ export function SpecFlowDiagram({
       })),
     [nodes, onSelect],
   );
-  const rfEdges = useMemo(() => styledEdges(edges), [edges]);
+  const orderMap = useMemo(() => new Map(nodes.map((spec, idx) => [spec.id, idx])), [nodes]);
+  const hasBackEdges = useMemo(
+    () => edges.some((e) => isBackEdge(e.source, e.target, orderMap)),
+    [edges, orderMap],
+  );
+  const rfEdges = useMemo(() => styledEdges(edges, orderMap, true), [edges, orderMap]);
   const dimsFor = useCallback(() => ({ width: 172, height: 82 }), []);
 
   return (
@@ -403,8 +446,9 @@ export function SpecFlowDiagram({
         edges={rfEdges}
         nodeTypes={FLOW_NODE_TYPES as Record<string, React.ComponentType<NodeProps<Node<FlowNodeData>>>>}
         dimsFor={dimsFor}
-        spacing={84}
-        height={172}
+        spacing={112}
+        height={hasBackEdges ? 214 : 176}
+        preserveOrder
       />
     </ReactFlowProvider>
   );

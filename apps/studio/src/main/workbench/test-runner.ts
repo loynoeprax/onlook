@@ -12,7 +12,7 @@ import type {
   VerifyRunResult,
 } from '@studio/events';
 import { userEnvSync } from '../env/shell-env.js';
-import { getWorkbenchProfile } from './store.js';
+import { getWorkbenchProfile, saveWorkbenchProfile } from './store.js';
 
 type TestStreamListener = (event: TestStreamEvent) => void;
 
@@ -46,22 +46,26 @@ function detectProjectRunner(workspacePath: string): { runner: TestFrameworkKind
     const scripts = raw.scripts ?? {};
     const deps = { ...(raw.dependencies ?? {}), ...(raw.devDependencies ?? {}) };
     const testScript = scripts.test ?? '';
+    const hasRealTestScript = Boolean(testScript.trim()) && !/no test specified/i.test(testScript);
     if ('@playwright/test' in deps || 'playwright' in deps || /\bplaywright\b/i.test(testScript)) {
-      return { runner: 'playwright', ...(scripts.test ? { typecheckOrTestScript: 'npm test' } : {}) };
+      return { runner: 'playwright', ...(hasRealTestScript ? { typecheckOrTestScript: 'npm test' } : {}) };
     }
     if ('vitest' in deps || /\bvitest\b/i.test(testScript)) {
-      return { runner: 'vitest', ...(scripts.test ? { typecheckOrTestScript: 'npm test' } : {}) };
+      return { runner: 'vitest', ...(hasRealTestScript ? { typecheckOrTestScript: 'npm test' } : {}) };
     }
     if (/\bbun\s+test\b/i.test(testScript) || existsSync(join(workspacePath, 'bun.lock')) || existsSync(join(workspacePath, 'bun.lockb'))) {
-      return { runner: 'bun', ...(scripts.test ? { typecheckOrTestScript: scripts.test } : {}) };
+      return { runner: 'bun', ...(hasRealTestScript ? { typecheckOrTestScript: testScript } : {}) };
     }
     if ('jest' in deps || /\bjest\b/i.test(testScript)) {
-      return { runner: 'jest', ...(scripts.test ? { typecheckOrTestScript: 'npm test' } : {}) };
+      return { runner: 'jest', ...(hasRealTestScript ? { typecheckOrTestScript: 'npm test' } : {}) };
     }
     if (/node\s+--test/.test(testScript)) {
       return { runner: 'node-test', typecheckOrTestScript: 'npm test' };
     }
-    if (scripts.typecheck) {
+    if (hasRealTestScript) {
+      return { runner: 'node-script', typecheckOrTestScript: 'npm test' };
+    }
+    if (scripts.typecheck && scripts.typecheck.trim() !== 'node --check server.mjs') {
       return { runner: 'node-script', typecheckOrTestScript: 'npm run typecheck' };
     }
     return { runner: 'node-script' };
@@ -361,6 +365,40 @@ export function stopAllTests(): void {
   }
 }
 
+const SCAFFOLD_DEFAULT_VERIFY_COMMANDS = new Set([
+  '',
+  'node --check server.mjs',
+  'node --check index.mjs',
+  'node --check index.js',
+]);
+
+export function isScaffoldDefaultVerifyCommand(cmd: string): boolean {
+  return SCAFFOLD_DEFAULT_VERIFY_COMMANDS.has(cmd.trim());
+}
+
+export function resolveEffectiveVerifyCommand(
+  savedCmd: string,
+  suggestedCmd: string,
+  hasTsConfig = true,
+): { command: string; upgraded: boolean } {
+  const saved = savedCmd.trim();
+  const suggested = suggestedCmd.trim();
+  if (!saved) {
+    return {
+      command: suggested || 'npx tsc --noEmit',
+      upgraded: Boolean(suggested),
+    };
+  }
+  if (
+    suggested &&
+    suggested !== saved &&
+    (isScaffoldDefaultVerifyCommand(saved) || (saved === 'pnpm tsc --noEmit' && !hasTsConfig))
+  ) {
+    return { command: suggested, upgraded: true };
+  }
+  return { command: saved, upgraded: false };
+}
+
 export async function runWorkspaceTestStream(request: TestRunRequest): Promise<VerifyRunResult> {
   const { workspacePath } = request;
   const key = resolve(workspacePath);
@@ -392,7 +430,15 @@ export async function runWorkspaceTestStream(request: TestRunRequest): Promise<V
 
   if (!command) {
     const discovered = discoverWorkspaceTests(workspacePath);
-    command = profile.verifyCommand.trim() || discovered.suggestedCommand || 'npx tsc --noEmit';
+    const resolved = resolveEffectiveVerifyCommand(
+      profile.verifyCommand,
+      discovered.suggestedCommand,
+      existsSync(join(workspacePath, 'tsconfig.json')),
+    );
+    command = resolved.command;
+    if (resolved.upgraded) {
+      saveWorkbenchProfile({ ...profile, verifyCommand: command });
+    }
   }
 
   const started = Date.now();

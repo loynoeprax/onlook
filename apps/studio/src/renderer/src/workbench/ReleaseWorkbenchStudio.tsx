@@ -26,6 +26,11 @@ import {
 import { submitChatPrompt } from '../chat/submitRegistry.js';
 import { studio } from '../bridge.js';
 import { RailActivityGlyph, RailComponentsGlyph } from './RailGlyphs.js';
+import {
+  buildDeployErrorContext,
+  findFirstErrorLineIndex,
+  parseDeployLogLines,
+} from './releaseLogs.js';
 import { useWorkbenchStore } from './store.js';
 import './workbench.css';
 
@@ -98,11 +103,12 @@ export function ReleaseWorkbenchStudio({
   const [deployDraft, setDeployDraft] = useState(profile?.deployCommand ?? '');
   const [isStreamingLog, setIsStreamingLog] = useState(false);
   const [streamLabel, setStreamLabel] = useState('');
-  const [streamSource, setStreamSource] = useState<'command' | 'gh-run-watch' | 'gh-run-log' | null>(null);
+  const [streamSource, setStreamSource] = useState<'command' | 'gh-run-watch' | 'gh-run-log' | 'gh-run-rerun' | null>(null);
   const [streamRunId, setStreamRunId] = useState<number | null>(null);
   const [streamLog, setStreamLog] = useState('');
   const [streamDone, setStreamDone] = useState<{ ok: boolean; exitCode: number; durationMs: number } | null>(null);
-  const logRef = useRef<HTMLPreElement | null>(null);
+  const logRef = useRef<HTMLDivElement | null>(null);
+  const rerunPollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Assets state
   const [assetTitle, setAssetTitle] = useState('');
@@ -163,12 +169,28 @@ export function ReleaseWorkbenchStudio({
           exitCode: ev.exitCode ?? (ev.ok ? 0 : 1),
           durationMs: ev.durationMs ?? 0,
         });
-        if (ev.source === 'gh-run-watch') {
+        if (ev.source === 'gh-run-watch' || ev.source === 'gh-run-rerun') {
           void loadOverview();
+          if (ev.source === 'gh-run-rerun') {
+            if (rerunPollTimerRef.current) clearTimeout(rerunPollTimerRef.current);
+            rerunPollTimerRef.current = setTimeout(() => {
+              rerunPollTimerRef.current = null;
+              void loadOverview();
+            }, 2500);
+          }
         }
       }
     });
   }, [workspacePath, loadOverview]);
+
+  useEffect(() => {
+    return () => {
+      if (rerunPollTimerRef.current) {
+        clearTimeout(rerunPollTimerRef.current);
+        rerunPollTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const hasActiveWorkflow = useMemo(
     () => (overview?.workflows ?? []).some((w) => w.status === 'in_progress' || w.status === 'queued'),
@@ -184,11 +206,30 @@ export function ReleaseWorkbenchStudio({
     return () => clearInterval(timer);
   }, [hasActiveWorkflow, workspacePath, loadOverview]);
 
+  const parsedLogLines = useMemo(() => parseDeployLogLines(streamLog), [streamLog]);
+  const errorLinesCount = useMemo(
+    () => parsedLogLines.reduce((acc, line) => acc + (line.severity === 'error' ? 1 : 0), 0),
+    [parsedLogLines],
+  );
+  const firstErrorIndex = useMemo(() => findFirstErrorLineIndex(parsedLogLines), [parsedLogLines]);
+
+  const scrollToFirstError = useCallback(() => {
+    const container = logRef.current;
+    if (!container) return;
+    const target = container.querySelector<HTMLElement>('[data-first-error="true"]');
+    if (!target) return;
+    container.scrollTop = Math.max(0, target.offsetTop - Math.round(container.clientHeight * 0.35));
+  }, []);
+
   useEffect(() => {
     if (isStreamingLog && logRef.current) {
       logRef.current.scrollTop = logRef.current.scrollHeight;
+    } else if (!isStreamingLog && streamDone && firstErrorIndex >= 0) {
+      const raf = requestAnimationFrame(() => scrollToFirstError());
+      return () => cancelAnimationFrame(raf);
     }
-  }, [streamLog, isStreamingLog]);
+    return undefined;
+  }, [streamLog, isStreamingLog, streamDone, firstErrorIndex, scrollToFirstError]);
 
   const branchLabel = overview?.branch || gitRow?.measurement.branch || diffReport?.branch || workspace?.branchName || 'main';
   const ahead = overview?.ahead ?? gitRow?.measurement.ahead ?? 0;
@@ -268,12 +309,24 @@ export function ReleaseWorkbenchStudio({
     });
   };
 
-  const startGhStream = async (kind: 'gh-run-watch' | 'gh-run-log', run: ReleaseWorkflowRun, failedOnly = false): Promise<void> => {
+  const startGhStream = async (
+    kind: 'gh-run-watch' | 'gh-run-log' | 'gh-run-rerun',
+    run: ReleaseWorkflowRun,
+    failedOnly = false,
+  ): Promise<void> => {
     if (!workspacePath || !repoSlug) return;
     setLens('deployments');
     setStreamDone(null);
     setStreamLog('');
-    setStreamLabel(kind === 'gh-run-watch' ? `gh run watch ${run.id}` : failedOnly ? `Failed logs · run ${run.id}` : `Deployment logs · run ${run.id}`);
+    setStreamLabel(
+      kind === 'gh-run-watch'
+        ? `gh run watch ${run.id}`
+        : kind === 'gh-run-rerun'
+          ? `gh run rerun ${run.id}`
+          : failedOnly
+            ? `Failed logs · run ${run.id}`
+            : `Deployment logs · run ${run.id}`,
+    );
     setStreamSource(kind);
     setStreamRunId(run.id);
     setIsStreamingLog(true);
@@ -323,11 +376,21 @@ export function ReleaseWorkbenchStudio({
   };
 
   const handleSendDeployErrorToAi = (): void => {
-    const tail = streamLog.slice(-3000) || 'No log output captured.';
+    const context = buildDeployErrorContext(streamLog, 3000) || 'No log output captured.';
     void submitChatPrompt({
-      text: `Deployment log stream "${streamLabel || 'deploy'}" failed${streamRunId ? ` (run #${streamRunId})` : ''}. Diagnose and fix the failure:\n\n\`\`\`\n${tail}\n\`\`\``,
+      text: `Deployment log stream "${streamLabel || 'deploy'}" failed${streamRunId ? ` (run #${streamRunId})` : ''}. Diagnose and fix the failure:\n\n\`\`\`\n${context}\n\`\`\``,
     });
   };
+
+  const activeStreamRun = overview?.workflows.find((w) => w.id === streamRunId);
+  const hasDeployFailure =
+    !isStreamingLog &&
+    Boolean(streamLog) &&
+    (streamDone?.ok === false ||
+      activeStreamRun?.conclusion === 'failure' ||
+      activeStreamRun?.conclusion === 'timed_out' ||
+      streamLabel.startsWith('Failed logs') ||
+      errorLinesCount > 0);
 
   const handleSaveAsset = async (): Promise<void> => {
     if (!workspace) return;
@@ -765,6 +828,17 @@ export function ReleaseWorkbenchStudio({
                                 Watch Live
                               </button>
                             )}
+                            {(isFailed || run.conclusion === 'cancelled') && (
+                              <button
+                                type="button"
+                                className="wb-btn-secondary"
+                                style={{ height: 26, fontSize: 11, padding: '0 9px' }}
+                                disabled={isStreamingLog}
+                                onClick={() => void startGhStream('gh-run-rerun', run)}
+                              >
+                                Rerun
+                              </button>
+                            )}
                             {isFailed && (
                               <button
                                 type="button"
@@ -824,6 +898,16 @@ export function ReleaseWorkbenchStudio({
                         Stop
                       </button>
                     )}
+                    {!isStreamingLog && firstErrorIndex >= 0 && (
+                      <button
+                        type="button"
+                        className="wb-btn-secondary"
+                        style={{ height: 26, fontSize: 11, color: '#be123c' }}
+                        onClick={scrollToFirstError}
+                      >
+                        Jump to Error ({errorLinesCount})
+                      </button>
+                    )}
                     {streamLog && !isStreamingLog && (
                       <button
                         type="button"
@@ -839,7 +923,7 @@ export function ReleaseWorkbenchStudio({
                         Clear
                       </button>
                     )}
-                    {streamDone && !streamDone.ok && !isStreamingLog && (
+                    {hasDeployFailure && (
                       <button type="button" className="wb-btn-primary" style={{ height: 26, fontSize: 11 }} onClick={handleSendDeployErrorToAi}>
                         Send Error to AI
                       </button>
@@ -851,9 +935,22 @@ export function ReleaseWorkbenchStudio({
                     Select &ldquo;Watch Live&rdquo; or &ldquo;View Logs&rdquo; on any workflow run above, or execute a custom deploy command below to stream real-time logs here.
                   </div>
                 ) : (
-                  <pre ref={logRef} className="wb-mono wb-test-log" style={{ maxHeight: 340 }}>
-                    {streamLog || 'Waiting for live deployment log output…'}
-                  </pre>
+                  <div ref={logRef} className="wb-mono wb-test-log wb-deploy-log" style={{ maxHeight: 340 }}>
+                    {parsedLogLines.length > 0 ? (
+                      parsedLogLines.map((line) => (
+                        <div
+                          key={line.index}
+                          className="wb-deploy-log-line"
+                          data-severity={line.severity}
+                          data-first-error={line.index === firstErrorIndex ? 'true' : undefined}
+                        >
+                          {line.text || '\u00A0'}
+                        </div>
+                      ))
+                    ) : (
+                      <div className="wb-deploy-log-line">Waiting for live deployment log output…</div>
+                    )}
+                  </div>
                 )}
               </div>
 
