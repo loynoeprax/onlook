@@ -25,7 +25,8 @@ export function NoConnection({
   remedyBusy,
   onDismiss,
 }: NoConnectionProps): ReactNode {
-  // `unknown` is pre-probe, not broken.
+  // `unknown` is pre-probe, not broken; Antigravity renders its dedicated CLI/auth setup card in ChatRegion.
+  if (connection.harness === 'antigravity') return null;
   if (remedyBusy === undefined && (connection.status === 'ok' || connection.status === 'unknown')) return null;
 
   const { title, body, remedy, remedyLabel } = copyFor(

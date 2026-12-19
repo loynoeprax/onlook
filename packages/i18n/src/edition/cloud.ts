@@ -8,6 +8,7 @@ import zhTeams from '../locales/zh-CN/teams.json' with { type: 'json' };
 export type EditionKey =
   | keyof typeof account
   | keyof typeof teams
+  | 'chat.connection.missing.body'
   | 'chat.tipsPill.label'
   | 'menu.resetStudio'
   | 'rail.logoMenu.label'

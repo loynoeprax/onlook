@@ -146,9 +146,23 @@ function scheduleAutoDevServerStart(): void {
   }, 450);
 }
 
+function scheduleAutoSendRetry(
+  timerSlot: { current: ReturnType<typeof setTimeout> | null },
+  onFire: () => void,
+): void {
+  if (timerSlot.current !== null) {
+    clearTimeout(timerSlot.current);
+  }
+  timerSlot.current = setTimeout(() => {
+    timerSlot.current = null;
+    onFire();
+  }, 250);
+}
+
 async function rollbackChatTurnCheckpoint(
   checkpointId: string,
   notify: (opts: { body: string; type: 'info' | 'error' }) => void,
+  onDone: () => void,
 ): Promise<void> {
   try {
     const res = await useWorkbenchStore.getState().revertCheckpoint(checkpointId);
@@ -159,6 +173,7 @@ async function rollbackChatTurnCheckpoint(
   } catch {
     notify({ body: 'Rollback failed.', type: 'error' });
   }
+  onDone();
 }
 
 function wrapInArtifactPreview(attachment: Pick<ArtifactAttachment, 'artifactId' | 'pagePath' | 'title'>, pill: ReactNode): ReactNode {
@@ -1360,13 +1375,9 @@ export function ChatRegion({
             attempts: latest.attempts + 1,
             inFlight: false,
           };
-          if (autoSendRetryTimerRef.current !== null) {
-            clearTimeout(autoSendRetryTimerRef.current);
-          }
-          autoSendRetryTimerRef.current = setTimeout(() => {
-            autoSendRetryTimerRef.current = null;
+          scheduleAutoSendRetry(autoSendRetryTimerRef, () => {
             setAutoSendRetryTick((n) => n + 1);
-          }, 250);
+          });
         } else {
           if (autoSendFallbackTimerRef.current !== null) {
             clearTimeout(autoSendFallbackTimerRef.current);
@@ -1582,7 +1593,7 @@ export function ChatRegion({
               onClick={() => {
                 const targetId = latestTurnCheckpoint.id;
                 setUndoingCheckpointId(targetId);
-                void rollbackChatTurnCheckpoint(targetId, showToast).then(() => {
+                void rollbackChatTurnCheckpoint(targetId, showToast, () => {
                   setUndoingCheckpointId(null);
                 });
               }}

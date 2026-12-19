@@ -3,6 +3,7 @@ import type { Edition } from './cloud.js';
 export const edition: Edition = {
   brand: { 'app.name': 'SeaOtter' },
   en: {
+    'chat.connection.missing.body': 'Claude comes with {app}. Download {app} again and replace your installed copy, then reopen it. If Claude still won’t start, contact support.',
     'chat.tipsPill.label': 'Tips on how to prompt in {app}',
     'menu.resetStudio': 'Reset {app}…',
     'rail.logoMenu.label': '{app} menu',
@@ -21,6 +22,7 @@ export const edition: Edition = {
     'update.move.detail': "{app} is running from the disk image or Downloads, where it can't update itself. Your projects and settings come with it.",
   },
   ja: {
+    'chat.connection.missing.body': 'Claude は {app} に同梱されています。{app} を再度ダウンロードして置き換えてから開き直してください。それでも起動しない場合はサポートにお問い合わせください。',
     'chat.tipsPill.label': '{app} でのプロンプトのコツ',
     'menu.resetStudio': '{app} をリセット…',
     'rail.logoMenu.label': '{app} メニュー',
@@ -39,6 +41,7 @@ export const edition: Edition = {
     'update.move.detail': '{app} はディスクイメージまたはダウンロードフォルダから起動しているため自動更新できません。プロジェクトと設定は引き継がれます。',
   },
   'zh-CN': {
+    'chat.connection.missing.body': 'Claude 随附于 {app}。请重新下载 {app} 并替换当前安装副本后重新打开。如果 Claude 仍无法启动，请联系支持人员。',
     'chat.tipsPill.label': '{app} 提示词使用技巧',
     'menu.resetStudio': '重置 {app}…',
     'rail.logoMenu.label': '{app} 菜单',

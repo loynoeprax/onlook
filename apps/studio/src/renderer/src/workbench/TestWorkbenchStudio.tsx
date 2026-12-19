@@ -925,7 +925,7 @@ export function TestWorkbenchStudio({
                 </div>
 
                 <div style={{ fontSize: 11.5, color: 'var(--color-text-secondary)' }}>
-                  Synced live from locked invariants in Requirements and Build Blueprint. Sign-off status is stored locally in Onlook.
+                  Synced live from locked invariants in Requirements and Build Blueprint. Sign-off status is stored locally in SeaOtter.
                 </div>
 
                 {visibleChecklist.length === 0 ? (
