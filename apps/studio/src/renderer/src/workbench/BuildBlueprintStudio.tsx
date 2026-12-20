@@ -620,12 +620,9 @@ export function BuildBlueprintStudio({
                         data-testid="bp-lock-all-recommended"
                         onClick={handleLockAllRecommended}
                       >
-                        Lock All Recommended
+                        Lock All Recommended ({decisions.length - lockedDecisionsCount})
                       </button>
                     )}
-                    <span className="wb-spec-facet-meta">
-                      {lockedDecisionsCount} / {decisions.length} locked
-                    </span>
                   </div>
                 </div>
                 <div className="wb-bp-decision-list">
@@ -643,7 +640,8 @@ export function BuildBlueprintStudio({
                         </div>
                         <button
                           type="button"
-                          className="wb-spec-prose-toggle"
+                          className="wb-btn-secondary"
+                          style={{ height: 22, padding: '0 8px', fontSize: 10.5 }}
                           onClick={(e) => {
                             e.stopPropagation();
                             openMarkupAt({ kind: 'decision', id: dec.id }, e.currentTarget.getBoundingClientRect());

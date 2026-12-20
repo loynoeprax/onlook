@@ -3482,12 +3482,13 @@ html:not([data-theme='light']) .wb-spec-item[data-revised='true'] {
   font-weight: 600;
   letter-spacing: 0.05em;
   text-transform: uppercase;
-  color: var(--color-text-disabled);
+  color: var(--color-text-secondary);
 }
 
 .wb-spec-excluded-line {
   font-size: 11.5px;
-  color: var(--color-text-secondary);
+  color: var(--color-text-primary);
+  opacity: 0.72;
   text-decoration: line-through;
 }
 

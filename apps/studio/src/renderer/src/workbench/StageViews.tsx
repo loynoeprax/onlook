@@ -339,7 +339,6 @@ function DevelopStageView(): React.JSX.Element {
             <button
               type="button"
               className="wb-stage-icon-btn"
-              data-tone="primary"
               aria-label="Open Preview"
               onClick={() => void setStage('preview')}
             >

@@ -412,8 +412,14 @@ export function WorkbenchProjectSettings(): React.JSX.Element {
     <div data-testid="workbench-project-settings" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
       <div className="wb-card">
         <div style={{ fontWeight: 600 }}>Bound Branch Management (switch main or any branch)</div>
-        <div className="wb-mono" style={{ fontSize: 11.5, color: 'var(--color-text-secondary)' }}>
-          {workspace?.workspacePath}
+        <div
+          className="wb-mono"
+          title={workspace?.workspacePath}
+          style={{ fontSize: 11.5, color: 'var(--color-text-secondary)' }}
+        >
+          {workspace?.workspacePath?.includes('/workspaces/blank-')
+            ? `Blank Sandbox · ${workspace.workspaceName}`
+            : workspace?.workspacePath}
         </div>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
           <select
@@ -489,6 +495,7 @@ export function WorkbenchProjectSettings(): React.JSX.Element {
               className="wb-input wb-mono"
               value={devCommand}
               onChange={(e) => setDevCommand(e.target.value)}
+              placeholder="e.g. node server.mjs (auto-detected)"
             />
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>

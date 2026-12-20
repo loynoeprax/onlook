@@ -843,10 +843,14 @@ export function ReleaseWorkbenchStudio({
                         : 'Pending'}
                   </span>
                 </button>
-                <div className="wb-rel-gate-tile">
+                <div className="wb-rel-gate-tile" title={branchLabel}>
                   <span className="wb-test-kpi-label">Branch Sync</span>
                   <span className="wb-rel-gate-val wb-mono">
-                    {branchLabel} · ↑{ahead} ↓{behind}
+                    {!hasRemote
+                      ? 'Local only'
+                      : ahead === 0 && behind === 0
+                        ? 'Synced'
+                        : `↑${ahead} ↓${behind}`}
                   </span>
                 </div>
                 <button
@@ -863,8 +867,9 @@ export function ReleaseWorkbenchStudio({
                           ? 'wb-rel-gate-val wb-rel-tone-danger'
                           : 'wb-rel-gate-val'
                     }
+                    style={!latestWorkflow && !hasRemote ? { color: 'var(--color-text-secondary)' } : undefined}
                   >
-                    {latestWorkflow ? runStatusLabel(latestWorkflow) : 'None'}
+                    {latestWorkflow ? runStatusLabel(latestWorkflow) : !hasRemote ? 'Local (no CI)' : 'None'}
                   </span>
                 </button>
               </div>
@@ -995,7 +1000,6 @@ export function ReleaseWorkbenchStudio({
                         {selectedChangedPaths.length === changedCount ? 'Uncheck All' : 'Select All'}
                       </button>
                     )}
-                    <span className="wb-badge wb-badge-neutral wb-mono">{branchLabel}</span>
                   </div>
                 </div>
                 {changedCount === 0 ? (
@@ -1153,7 +1157,6 @@ export function ReleaseWorkbenchStudio({
               <div className="wb-card" data-testid="release-pr-card">
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                   <span style={{ fontWeight: 650 }}>Pull Request</span>
-                  <span className="wb-badge wb-badge-neutral wb-mono">{branchLabel}</span>
                 </div>
                 {!hasRemote ? (
                   <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', lineHeight: 1.45 }}>
