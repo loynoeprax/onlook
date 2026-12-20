@@ -2898,6 +2898,18 @@ html:not([data-theme='light']) .wb-spec-table th {
   box-sizing: content-box;
 }
 
+.wb-spec-spine-filled {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 5px;
+  height: 5px;
+  border-radius: 9999px;
+  background: #047857;
+  border: 1.5px solid var(--color-background-surface);
+  box-sizing: content-box;
+}
+
 .wb-spec-spine-tip {
   position: absolute;
   left: 44px;

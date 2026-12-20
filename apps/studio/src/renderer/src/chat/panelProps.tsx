@@ -112,9 +112,10 @@ export function chatPanelProps({ transcript, composer, setup = {}, notices = {} 
 }
 
 function permissionModeSlot(control: ComposerPermissionControl, isInModelMenu: boolean): ReactNode {
-  return !isInModelMenu && control.label !== undefined
+  if (isInModelMenu) return undefined;
+  return control.label !== undefined
     ? <PermissionModeMenu label={control.label} rows={control.rows} isDisabled={control.isDisabled} buttonStyle={COMPOSER_TRIGGER_STYLE} />
-    : undefined;
+    : <PermissionModeMenu label="Connecting…" rows={[]} isDisabled buttonStyle={COMPOSER_TRIGGER_STYLE} />;
 }
 
 /** `permission` and `agentAction` reach the menu only when the caller names them. */

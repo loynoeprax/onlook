@@ -185,6 +185,17 @@ function countPending(spec: LivingSpec, facet?: SpecFacetId): number {
   return n;
 }
 
+function countFacetEntries(spec: LivingSpec, facet: SpecFacetId): number {
+  let n = 0;
+  if (spec.thesis.facet === facet && spec.thesis.text.trim().length > 0) n += 1;
+  spec.items.forEach((x) => { if (x.facet === facet) n += 1; });
+  (spec.blocks ?? []).forEach((b) => { if (b.facet === facet) n += 1; });
+  spec.flowNodes.forEach((x) => { if (x.facet === facet) n += 1; });
+  spec.archNodes.forEach((x) => { if (x.facet === facet) n += 1; });
+  if (facet === 'data') n += spec.entities.length;
+  return n;
+}
+
 function countLocked(spec: LivingSpec, facet: SpecFacetId): number {
   let n = 0;
   if (spec.thesis.facet === facet && spec.thesis.locked) n += 1;
@@ -939,6 +950,7 @@ export function LivingSpecStudio(): React.JSX.Element {
                 const isDormant = f.id === 'sec' && !spec.activeFacets.includes('sec');
                 const isActive = activeFacet === f.id;
                 const marks = countPending(spec, f.id);
+                const entries = countFacetEntries(spec, f.id);
                 return (
                   <button
                     key={f.id}
@@ -947,7 +959,8 @@ export function LivingSpecStudio(): React.JSX.Element {
                     data-facet={f.id}
                     data-active={isActive ? 'true' : undefined}
                     data-dormant={isDormant ? 'true' : undefined}
-                    aria-label={f.label}
+                    data-populated={entries > 0 ? 'true' : undefined}
+                    aria-label={entries > 0 ? `${f.label} (${entries})` : f.label}
                     onClick={() => {
                       if (isDormant) handleActivateSec();
                       else setActiveFacet(f.id);
@@ -955,9 +968,13 @@ export function LivingSpecStudio(): React.JSX.Element {
                   >
                     {isActive && <span className="wb-spec-spine-dot" aria-hidden="true" />}
                     {renderFacetIcon(f.id)}
-                    {marks > 0 && <span className="wb-spec-spine-mark" aria-hidden="true" />}
+                    {marks > 0 ? (
+                      <span className="wb-spec-spine-mark" aria-hidden="true" />
+                    ) : entries > 0 ? (
+                      <span className="wb-spec-spine-filled" aria-hidden="true" />
+                    ) : null}
                     <span className="wb-spec-spine-tip">
-                      <span>{isDormant ? `Draft ${f.label}` : f.label}</span>
+                      <span>{isDormant ? `Draft ${f.label}` : entries > 0 ? `${f.label} · ${entries}` : f.label}</span>
                     </span>
                   </button>
                 );

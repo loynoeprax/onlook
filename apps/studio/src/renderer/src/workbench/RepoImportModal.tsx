@@ -131,6 +131,7 @@ export function RepoImportModal({
   const [designSpecPath, setDesignSpecPath] = useState('');
   const [policy, setPolicy] = useState<DesignWritePolicy>(defaults.defaultWritePolicy);
   const [newRepoName, setNewRepoName] = useState('');
+  const [blankName, setBlankName] = useState('');
   const [newRepoVisibility, setNewRepoVisibility] = useState<'public' | 'private'>(defaults.defaultVisibility);
   const [newRepoDescription, setNewRepoDescription] = useState('');
   const [newRepoScaffold, setNewRepoScaffold] = useState<'web-starter' | 'empty'>(defaults.defaultScaffold);
@@ -196,6 +197,7 @@ export function RepoImportModal({
       setDesignSpecPath('');
       setPolicy(defaults.defaultWritePolicy);
       setNewRepoName('');
+      setBlankName('');
       setNewRepoVisibility(defaults.defaultVisibility);
       setNewRepoDescription('');
       setNewRepoScaffold(defaults.defaultScaffold);
@@ -259,13 +261,29 @@ export function RepoImportModal({
   const handleConfirmImport = async (): Promise<void> => {
     if (importing) return;
     if (tab === 'blank') {
+      const requestedName = blankName.trim();
       setImporting(true);
       setInspectError(null);
       startBlankCreate('projects', (workspace: WorkspaceCreated) => {
         void openCreated(workspace).then(async (opened) => {
           if (opened.kind === 'ready') {
-            onImported?.(opened.workspace);
-            await landProject(opened.workspace);
+            let finalWorkspace = opened.workspace;
+            if (requestedName) {
+              await studio()
+                .rename({
+                  target: 'project',
+                  workspacePath: opened.workspace.workspacePath,
+                  name: requestedName,
+                })
+                .then(() => {
+                  finalWorkspace = { ...opened.workspace, displayName: requestedName };
+                })
+                .catch(() => undefined);
+              await refreshProjects().catch(() => undefined);
+            }
+            onImported?.(finalWorkspace);
+            await landProject(finalWorkspace);
+            setBlankName('');
             setImporting(false);
             closeImportModal();
           } else {
@@ -302,6 +320,7 @@ export function RepoImportModal({
         return;
       }
       setNewRepoName('');
+      setBlankName('');
       setNewRepoDescription('');
       setImporting(false);
       closeImportModal();
@@ -436,10 +455,26 @@ export function RepoImportModal({
 
           <div className="wb-modal-body" style={{ gap: 14 }}>
             {tab === 'blank' ? (
-              <div className="wb-card" style={{ padding: 14, gap: 6 }}>
-                <div style={{ fontWeight: 600 }}>Blank Interactive Demo</div>
-                <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', lineHeight: 1.5 }}>
-                  Initialize a standalone web sandbox with a live dev server on the SeaOtter canvas without touching any existing repository.
+              <div className="wb-card" style={{ padding: 14, gap: 10 }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  <div style={{ fontWeight: 600 }}>Blank Interactive Demo</div>
+                  <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', lineHeight: 1.5 }}>
+                    Initialize a standalone web sandbox with a live dev server on the SeaOtter canvas without touching any existing repository.
+                  </div>
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                  <label htmlFor="wb-imp-blank-name" style={{ fontWeight: 600, fontSize: 12 }}>
+                    Project Name <span style={{ fontWeight: 400, color: 'var(--color-text-secondary)' }}>(optional)</span>
+                  </label>
+                  <input
+                    id="wb-imp-blank-name"
+                    data-testid="import-blank-name"
+                    className="wb-input"
+                    value={blankName}
+                    onChange={(e) => setBlankName(e.target.value)}
+                    placeholder="Leave blank for a random name"
+                    disabled={importing}
+                  />
                 </div>
               </div>
             ) : tab === 'new-github' ? (

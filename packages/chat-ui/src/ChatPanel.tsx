@@ -1016,6 +1016,8 @@ export function ChatPanel({
               handleRef={composerHandleRef}
               onFiles={onComposerFiles}
               hasHistory={false}
+              // Keep long pastes as editable text instead of collapsing into an uneditable badge chip.
+              pasteAsToken={false}
               onKeyDown={(event) => {
                 // First: an open skill popover owns the arrows and Enter, so neither starts a walk (ONL-2047).
                 if (onComposerKeyDown?.(event)) { event.preventDefault(); event.stopPropagation(); return; }

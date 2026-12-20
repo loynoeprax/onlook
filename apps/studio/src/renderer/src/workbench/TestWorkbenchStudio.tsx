@@ -675,7 +675,7 @@ export function TestWorkbenchStudio({
       </div>
 
       {/* Main Scrollable Lens Surface */}
-      <div className="wb-stage-scroll">
+      <div className="wb-stage-scroll" style={{ paddingBottom: 96 }}>
         <div className="wb-stage-inner">
           {diffBanner}
 
