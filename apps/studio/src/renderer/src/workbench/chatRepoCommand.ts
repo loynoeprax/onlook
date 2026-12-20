@@ -12,13 +12,22 @@ function tokenize(raw: string): string[] {
   return tokens;
 }
 
+export interface ChatCreateRepoDefaults {
+  visibility?: 'public' | 'private';
+  scaffold?: 'web-starter' | 'empty';
+  parentDir?: string;
+}
+
 /**
  * Parses slash commands typed directly in Project Chat, e.g.:
  *   /new-repo cal-demo2 --private --desc "Calculator v2"
  *   /new-repo my-app --empty
  * Returns null for normal chat prompts so they continue to the AI agent.
  */
-export function parseChatCreateRepoCommand(input: string): CreateGithubRepoRequest | null {
+export function parseChatCreateRepoCommand(
+  input: string,
+  defaults?: ChatCreateRepoDefaults,
+): CreateGithubRepoRequest | null {
   const trimmed = input.trim();
   if (!COMMAND_PREFIX.test(trimmed)) return null;
   const rest = trimmed.replace(COMMAND_PREFIX, '').trim();
@@ -28,10 +37,10 @@ export function parseChatCreateRepoCommand(input: string): CreateGithubRepoReque
   const name = tokens[0]?.trim();
   if (!name || name.startsWith('-')) return null;
 
-  let visibility: 'public' | 'private' = 'public';
-  let scaffold: 'web-starter' | 'empty' = 'web-starter';
+  let visibility: 'public' | 'private' = defaults?.visibility ?? 'public';
+  let scaffold: 'web-starter' | 'empty' = defaults?.scaffold ?? 'web-starter';
   let description = '';
-  let parentDir = '';
+  let parentDir = defaults?.parentDir ?? '';
 
   for (let i = 1; i < tokens.length; i += 1) {
     const token = tokens[i] ?? '';

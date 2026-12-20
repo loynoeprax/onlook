@@ -131,6 +131,32 @@ describe('specCriteria & chatRepoCommand', () => {
       description: 'Calculator v2',
       openInStudio: true,
     });
+    expect(
+      parseChatCreateRepoCommand('/new-repo demo', {
+        visibility: 'private',
+        scaffold: 'empty',
+        parentDir: '/test-home/code',
+      }),
+    ).toEqual({
+      name: 'demo',
+      visibility: 'private',
+      scaffold: 'empty',
+      parentDir: '/test-home/code',
+      openInStudio: true,
+    });
+    expect(
+      parseChatCreateRepoCommand('/new-repo demo --public --dir /test-home/other', {
+        visibility: 'private',
+        scaffold: 'empty',
+        parentDir: '/test-home/code',
+      }),
+    ).toEqual({
+      name: 'demo',
+      visibility: 'public',
+      scaffold: 'empty',
+      parentDir: '/test-home/other',
+      openInStudio: true,
+    });
     expect(parseChatCreateRepoCommand('Help me design a settings screen')).toBeNull();
   });
 });

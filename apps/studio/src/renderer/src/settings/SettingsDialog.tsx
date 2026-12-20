@@ -1,7 +1,7 @@
 import { Dialog } from '../overlay/Dialog.js';
 import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { t, type StringKey } from '@studio/i18n';
 import { CloseIcon, Folder2Icon, SettingsIcon } from '../icons/glyphs.js';
 import { PANEL_HREF, PANEL_RULES } from '../panel/panelStyles.js';
@@ -33,15 +33,26 @@ const AREA_TESTID: Record<SettingsArea, string> = {
   global: SETTINGS_DIALOG_TESTIDS.areaGlobal,
 };
 
-export function SettingsDialog(): React.JSX.Element {
+export function SettingsDialog({
+  globalExtra,
+  projectExtra,
+}: {
+  globalExtra?: ReactNode;
+  projectExtra?: ReactNode;
+} = {}): React.JSX.Element {
   const isOpen = useSettingsDialogStore((s) => s.isOpen);
   const area = useSettingsDialogStore((s) => s.area);
-  const hasProjectSetup = useWorkspaceStore((s) => s.workspace !== null && !isInPlaceWorkspace(s.workspace));
+  const workspace = useWorkspaceStore((s) => s.workspace);
+  const hasProject = workspace !== null;
+  const showNativeSetup = workspace !== null && !isInPlaceWorkspace(workspace);
   return (
     <SettingsDialogView
       isOpen={isOpen}
       area={area}
-      hasProject={hasProjectSetup}
+      hasProject={hasProject}
+      showNativeSetup={showNativeSetup}
+      globalExtra={globalExtra}
+      projectExtra={projectExtra}
       onClose={closeSettings}
       onArea={setSettingsArea}
     />
@@ -53,6 +64,9 @@ export interface SettingsDialogViewProps {
   area: SettingsArea;
   /** The Project area goes with the project: without one, the modal stays on Global and keeps the stored area for the return. */
   hasProject: boolean;
+  showNativeSetup?: boolean;
+  globalExtra?: ReactNode;
+  projectExtra?: ReactNode;
   onClose: () => void;
   onArea: (area: SettingsArea) => void;
   /** Showroom and tests only: renders without `showModal()` and its focus trap. */
@@ -63,6 +77,9 @@ export function SettingsDialogView({
   isOpen,
   area,
   hasProject,
+  showNativeSetup = true,
+  globalExtra,
+  projectExtra,
   onClose,
   onArea,
   isInline,
@@ -144,8 +161,21 @@ export function SettingsDialogView({
             />
           </div>
           <div className="panel-content">
-            {shown === 'global' ? <SettingsSurface />
-              : <section data-testid={SETTINGS_DIALOG_TESTIDS.projectArea}><ProjectSetupSection /></section>}
+            {shown === 'global' ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
+                <SettingsSurface />
+                {globalExtra}
+              </div>
+            )
+              : (
+                <section
+                  data-testid={SETTINGS_DIALOG_TESTIDS.projectArea}
+                  style={{ display: 'flex', flexDirection: 'column', gap: 16 }}
+                >
+                  {showNativeSetup && <ProjectSetupSection />}
+                  {projectExtra}
+                </section>
+              )}
           </div>
         </div>
       </div>

@@ -20,6 +20,7 @@ import { projectChatOff, sessionCovered, useIsInPlace, useWorkspaceStore } from 
 import { useFlag } from '../flags/store.js';
 import { folderDecision } from './folderAction.js';
 import { useFillWindowBar } from './slots.js';
+import { openSettings, setSettingsArea } from '../settings/settingsDialogStore.js';
 import { useSettingsStore } from '../settings/store.js';
 import { useWorkbenchStore } from '../workbench/store.js';
 import { studio } from '../bridge.js';
@@ -169,7 +170,8 @@ export function EditorBarSlot({
         return;
       }
       if (action.slot === 'openSettings') {
-        useWorkbenchStore.getState().openSettingsModal(action.area === 'project' ? 'project' : 'ai');
+        openSettings('menu');
+        setSettingsArea(action.area === 'project' ? 'project' : 'global');
         return;
       }
       if (action.slot === 'openImport') {

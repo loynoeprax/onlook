@@ -15,10 +15,27 @@ import { studio } from '../bridge.js';
 import { startBlankCreate } from '../create/store.js';
 import { landProject, openCreated } from '../workspace/session.js';
 import { refreshProjects } from '../projects/store.js';
+import { openSettings, setSettingsArea } from '../settings/settingsDialogStore.js';
 import { useWorkbenchStore } from './store.js';
 import './workbench.css';
 
 type ImportSourceTab = 'local' | 'git-url' | 'new-github' | 'blank';
+
+const MODE_LABEL: Record<'in-place' | 'worktree', string> = {
+  'in-place': 'In-Place',
+  worktree: 'Worktree',
+};
+
+const POLICY_LABEL: Record<DesignWritePolicy, string> = {
+  sandbox: 'Sandbox',
+  targeted: 'Targeted',
+  free: 'Free',
+};
+
+const SCAFFOLD_LABEL: Record<'web-starter' | 'empty', string> = {
+  'web-starter': 'Web Starter',
+  empty: 'Empty Repo',
+};
 
 async function safeInspectRepository(pathOrUrl: string): Promise<RepoInspectResult> {
   try {
@@ -28,13 +45,13 @@ async function safeInspectRepository(pathOrUrl: string): Promise<RepoInspectResu
   }
 }
 
-async function safePickLocalFolder(): Promise<
+async function safePickLocalFolder(title = 'Select Local Repository'): Promise<
   | { ok: true; canceled: boolean; folderPath?: string }
   | { ok: false; error: string }
 > {
   try {
     const picked = await studio().pickFolder({
-      title: 'Select Local Repository',
+      title,
       buttonLabel: 'Select Folder',
     });
     const folderPath = picked.folder?.path;
@@ -97,31 +114,33 @@ export function RepoImportModal({
   const isOpen = useWorkbenchStore((s) => s.importModalOpen);
   const initialTab = useWorkbenchStore((s) => s.importModalInitialTab);
   const closeImportModal = useWorkbenchStore((s) => s.closeImportModal);
+  const defaults = useWorkbenchStore((s) => s.defaults);
 
   const [tab, setTab] = useState<ImportSourceTab>(initialTab);
   const [pathOrUrl, setPathOrUrl] = useState('');
-  const [cloneDir, setCloneDir] = useState('~/Projects');
+  const [cloneDir, setCloneDir] = useState(defaults.workspaceRootDir);
   const [inspecting, setInspecting] = useState(false);
   const [inspected, setInspected] = useState<RepoInspectResultOk | null>(null);
   const [inspectError, setInspectError] = useState<string | null>(null);
 
-  const [branch, setBranch] = useState('main');
-  const [mode, setMode] = useState<'in-place' | 'worktree'>('in-place');
+  const [branch, setBranch] = useState('');
+  const [mode, setMode] = useState<'in-place' | 'worktree'>(defaults.defaultWorkspaceMode);
   const [displayName, setDisplayName] = useState('');
   const [devCommand, setDevCommand] = useState('');
-  const [verifyCommand, setVerifyCommand] = useState('pnpm tsc --noEmit');
+  const [verifyCommand, setVerifyCommand] = useState('');
   const [designSpecPath, setDesignSpecPath] = useState('');
-  const [policy, setPolicy] = useState<DesignWritePolicy>('sandbox');
+  const [policy, setPolicy] = useState<DesignWritePolicy>(defaults.defaultWritePolicy);
   const [newRepoName, setNewRepoName] = useState('');
-  const [newRepoVisibility, setNewRepoVisibility] = useState<'public' | 'private'>('public');
+  const [newRepoVisibility, setNewRepoVisibility] = useState<'public' | 'private'>(defaults.defaultVisibility);
   const [newRepoDescription, setNewRepoDescription] = useState('');
-  const [newRepoScaffold, setNewRepoScaffold] = useState<'web-starter' | 'empty'>('web-starter');
+  const [newRepoScaffold, setNewRepoScaffold] = useState<'web-starter' | 'empty'>(defaults.defaultScaffold);
+  const [showAdvanced, setShowAdvanced] = useState(false);
   const [importing, setImporting] = useState(false);
   const [ghStatus, setGhStatus] = useState<GhCliStatusResult | null>(null);
   const [checkingGh, setCheckingGh] = useState(false);
   const [copiedGhCmd, setCopiedGhCmd] = useState(false);
   const copyResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
+  const lastInspectedRef = useRef('');
   const wasOpenRef = useRef(false);
 
   useEffect(
@@ -162,30 +181,43 @@ export function RepoImportModal({
     }
     if (!wasOpenRef.current) {
       wasOpenRef.current = true;
+      lastInspectedRef.current = '';
       setTab(initialTab);
       setPathOrUrl('');
+      setCloneDir(defaults.workspaceRootDir);
       setInspected(null);
       setInspecting(false);
       setImporting(false);
-      setBranch('main');
-      setMode('in-place');
+      setBranch('');
+      setMode(defaults.defaultWorkspaceMode);
       setDisplayName('');
       setDevCommand('');
-      setVerifyCommand('pnpm tsc --noEmit');
+      setVerifyCommand('');
       setDesignSpecPath('');
-      setPolicy('sandbox');
+      setPolicy(defaults.defaultWritePolicy);
       setNewRepoName('');
+      setNewRepoVisibility(defaults.defaultVisibility);
       setNewRepoDescription('');
+      setNewRepoScaffold(defaults.defaultScaffold);
+      setShowAdvanced(false);
       setInspectError(null);
       return;
     }
     setTab(initialTab);
+    setShowAdvanced(false);
     setInspectError(null);
-  }, [isOpen, initialTab]);
+  }, [isOpen, initialTab, defaults]);
+
+  const openGlobalDefaults = (): void => {
+    closeImportModal();
+    openSettings('sidebar');
+    setSettingsArea('global');
+  };
 
   const handleInspect = async (target?: string): Promise<void> => {
     const query = (target ?? pathOrUrl).trim();
-    if (!query) return;
+    if (!query || query === lastInspectedRef.current) return;
+    lastInspectedRef.current = query;
     setInspecting(true);
     setInspectError(null);
     const res = await safeInspectRepository(query);
@@ -196,26 +228,36 @@ export function RepoImportModal({
       return;
     }
     setInspected(res);
-    setBranch(res.branches.current || 'main');
-    setDisplayName(res.repoName);
-    if (res.suggestedDevCommand) setDevCommand(res.suggestedDevCommand);
-    if (res.suggestedVerifyCommand) setVerifyCommand(res.suggestedVerifyCommand);
-    if (res.detectedDesignSpec) setDesignSpecPath(res.detectedDesignSpec);
-    setPolicy(res.isGitRepo ? 'sandbox' : 'free');
+    setDisplayName((prev) => prev || res.repoName);
+    if (res.suggestedDevCommand) setDevCommand((prev) => prev || res.suggestedDevCommand || '');
+    if (res.suggestedVerifyCommand) setVerifyCommand((prev) => prev || res.suggestedVerifyCommand || '');
+    if (res.detectedDesignSpec) setDesignSpecPath((prev) => prev || res.detectedDesignSpec || '');
   };
 
   const handleBrowseFolder = async (): Promise<void> => {
-    const picked = await safePickLocalFolder();
+    const picked = await safePickLocalFolder('Select Local Repository');
     if (!picked.ok) {
       setInspectError(picked.error);
       return;
     }
     if (picked.canceled || !picked.folderPath) return;
     setPathOrUrl(picked.folderPath);
+    lastInspectedRef.current = '';
     await handleInspect(picked.folderPath);
   };
 
+  const handleBrowseParentDir = async (): Promise<void> => {
+    const picked = await safePickLocalFolder('Select Parent Workspace Directory');
+    if (!picked.ok) {
+      setInspectError(picked.error);
+      return;
+    }
+    if (picked.canceled || !picked.folderPath) return;
+    setCloneDir(picked.folderPath);
+  };
+
   const handleConfirmImport = async (): Promise<void> => {
+    if (importing) return;
     if (tab === 'blank') {
       closeImportModal();
       startBlankCreate('projects', (workspace: WorkspaceCreated) => {
@@ -258,13 +300,19 @@ export function RepoImportModal({
       return;
     }
 
+    const trimmedTarget = pathOrUrl.trim();
+    if (!trimmedTarget) {
+      setInspectError(tab === 'local' ? 'Please select or enter a local folder path.' : 'Please enter a repository URL.');
+      return;
+    }
+
     setImporting(true);
     setInspectError(null);
     const res = await safeImportCustomRepo({
       source: tab === 'git-url' ? 'git-url' : 'local',
-      pathOrUrl,
-      ...(tab === 'git-url' ? { cloneDir } : {}),
-      branch,
+      pathOrUrl: trimmedTarget,
+      ...(tab === 'git-url' && cloneDir.trim() ? { cloneDir: cloneDir.trim() } : {}),
+      branch: branch.trim(),
       mode,
       ...(displayName.trim() ? { displayName: displayName.trim() } : {}),
       ...(devCommand.trim() ? { devCommand: devCommand.trim() } : {}),
@@ -282,9 +330,20 @@ export function RepoImportModal({
     await safeOpenImportedWorkspace(res.workspace, onImported);
   };
 
+  const canSubmit =
+    !importing &&
+    (tab === 'blank' || (tab === 'new-github' ? newRepoName.trim().length > 0 : pathOrUrl.trim().length > 0));
+
   const branchOptions = inspected
-    ? Array.from(new Set([inspected.branches.current, ...inspected.branches.local, 'main'].filter(Boolean)))
-    : ['main'];
+    ? Array.from(new Set([inspected.branches.current, ...inspected.branches.local].filter(Boolean)))
+    : [];
+
+  const summaryText =
+    tab === 'new-github'
+      ? `Creates ${newRepoVisibility} ${SCAFFOLD_LABEL[newRepoScaffold]} repo in ${cloneDir.trim() || defaults.workspaceRootDir}`
+      : tab === 'git-url'
+        ? `Clones into ${cloneDir.trim() || defaults.workspaceRootDir} · ${MODE_LABEL[mode]} · ${POLICY_LABEL[policy]}`
+        : `Using defaults: ${MODE_LABEL[mode]} · ${POLICY_LABEL[policy]}`;
 
   return (
     <Dialog
@@ -293,20 +352,19 @@ export function RepoImportModal({
         if (!open) closeImportModal();
       }}
       purpose="form"
-      width="min(660px, 90vw)"
+      width="min(560px, 90vw)"
       maxHeight="84vh"
       padding={0}
-      style={{ height: 590 }}
-      aria-label="Import Repository or New Project"
+      aria-label="Open or Create Project"
       data-testid="workbench-import-modal"
     >
       {isOpen && (
         <div className="wb-modal-shell">
           <div className="wb-modal-head">
             <div>
-              <div style={{ fontSize: 14, fontWeight: 650 }}>Import Repository / New Project</div>
+              <div style={{ fontSize: 14, fontWeight: 650 }}>Open or Create Project</div>
               <div style={{ fontSize: 11.5, color: 'var(--color-text-secondary)', marginTop: 2 }}>
-                Mount a local repo, clone via Git, bind a branch, and configure code-protection guardrails.
+                Shared defaults live once in Global Settings — only enter what changes here.
               </div>
             </div>
             <button type="button" className="wb-btn-secondary" onClick={closeImportModal}>
@@ -326,17 +384,19 @@ export function RepoImportModal({
           >
             {(
               [
-                ['local', 'Local Repository'],
-                ['git-url', 'GitHub / Git Remote'],
+                ['local', 'Local Folder'],
+                ['git-url', 'Git Remote'],
                 ['new-github', 'New GitHub Repo'],
-                ['blank', 'Blank Interactive Demo'],
+                ['blank', 'Blank Demo'],
               ] as const
             ).map(([key, label]) => (
               <button
                 key={key}
                 type="button"
+                data-testid={`import-tab-${key}`}
                 onClick={() => {
                   setTab(key);
+                  setShowAdvanced(false);
                   setInspectError(null);
                 }}
                 style={{
@@ -349,6 +409,7 @@ export function RepoImportModal({
                   fontSize: 12,
                   padding: '6px 2px 9px',
                   cursor: 'pointer',
+                  whiteSpace: 'nowrap',
                 }}
               >
                 {label}
@@ -356,11 +417,11 @@ export function RepoImportModal({
             ))}
           </div>
 
-          <div className="wb-modal-body">
+          <div className="wb-modal-body" style={{ gap: 14 }}>
             {tab === 'blank' ? (
-              <div className="wb-card">
-                <div style={{ fontWeight: 600 }}>Create Blank Interactive Demo</div>
-                <div style={{ color: 'var(--color-text-secondary)', lineHeight: 1.55 }}>
+              <div className="wb-card" style={{ padding: 14, gap: 6 }}>
+                <div style={{ fontWeight: 600 }}>Blank Interactive Demo</div>
+                <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', lineHeight: 1.5 }}>
                   Initialize a standalone React + Vite sandbox with a live dev server on the SeaOtter canvas without touching any existing repository.
                 </div>
               </div>
@@ -435,84 +496,171 @@ export function RepoImportModal({
                   </div>
                 )}
 
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 160px', gap: 12 }}>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                    <label htmlFor="wb-imp-repo-name" style={{ fontWeight: 600 }}>Repository Name</label>
-                    <input
-                      id="wb-imp-repo-name"
-                      className="wb-input wb-mono"
-                      value={newRepoName}
-                      onChange={(e) => setNewRepoName(e.target.value)}
-                      placeholder="e.g. my-new-app"
-                    />
-                  </div>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                    <label htmlFor="wb-imp-repo-vis" style={{ fontWeight: 600 }}>Visibility</label>
-                    <select
-                      id="wb-imp-repo-vis"
-                      className="wb-select"
-                      value={newRepoVisibility}
-                      onChange={(e) => setNewRepoVisibility(e.target.value as 'public' | 'private')}
-                    >
-                      <option value="public">Public</option>
-                      <option value="private">Private</option>
-                    </select>
-                  </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                  <label htmlFor="wb-imp-repo-name" style={{ fontWeight: 600 }}>Repository Name</label>
+                  <input
+                    id="wb-imp-repo-name"
+                    className="wb-input wb-mono"
+                    autoFocus
+                    value={newRepoName}
+                    onChange={(e) => setNewRepoName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && canSubmit) void handleConfirmImport();
+                    }}
+                    placeholder="e.g. my-new-app"
+                  />
                 </div>
 
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                  <label htmlFor="wb-imp-repo-desc" style={{ fontWeight: 600 }}>Description (optional)</label>
+                  <label htmlFor="wb-imp-repo-desc" style={{ fontWeight: 600 }}>
+                    Description <span style={{ fontWeight: 400, color: 'var(--color-text-secondary)' }}>(optional)</span>
+                  </label>
                   <input
                     id="wb-imp-repo-desc"
                     className="wb-input"
                     value={newRepoDescription}
                     onChange={(e) => setNewRepoDescription(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && canSubmit) void handleConfirmImport();
+                    }}
                     placeholder="Short summary of the repository"
                   />
                 </div>
 
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                    <label htmlFor="wb-imp-parent-dir" style={{ fontWeight: 600 }}>Local Parent Directory</label>
-                    <input
-                      id="wb-imp-parent-dir"
-                      className="wb-input wb-mono"
-                      value={cloneDir}
-                      onChange={(e) => setCloneDir(e.target.value)}
-                    />
-                  </div>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                    <label htmlFor="wb-imp-scaffold" style={{ fontWeight: 600 }}>Starter Template</label>
-                    <select
-                      id="wb-imp-scaffold"
-                      className="wb-select"
-                      value={newRepoScaffold}
-                      onChange={(e) => setNewRepoScaffold(e.target.value as 'web-starter' | 'empty')}
-                    >
-                      <option value="web-starter">Interactive Web Starter (runnable locally)</option>
-                      <option value="empty">Empty Repository (README + .gitignore)</option>
-                    </select>
-                  </div>
+                <div
+                  data-testid="import-defaults-summary"
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 10,
+                    padding: '8px 10px',
+                    borderRadius: 8,
+                    background: 'var(--color-background-secondary, #f4f4f5)',
+                    fontSize: 11.5,
+                    color: 'var(--color-text-secondary)',
+                  }}
+                >
+                  <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {summaryText}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={openGlobalDefaults}
+                    style={{
+                      appearance: 'none',
+                      border: 0,
+                      background: 'transparent',
+                      color: 'var(--color-text-primary, #18181b)',
+                      fontWeight: 600,
+                      fontSize: 11.5,
+                      padding: 0,
+                      cursor: 'pointer',
+                      flexShrink: 0,
+                      textDecoration: 'underline',
+                      textUnderlineOffset: 2,
+                    }}
+                  >
+                    Edit defaults
+                  </button>
                 </div>
 
-                <div className="wb-card" style={{ padding: '10px 12px' }}>
-                  <div style={{ fontSize: 11.5, color: 'var(--color-text-secondary)', lineHeight: 1.5 }}>
-                    Creates the remote repository via your authenticated <span className="wb-mono">gh</span> CLI, initializes branch <span className="wb-mono">main</span>, pushes the initial commit, and opens it directly in SeaOtter. You can also type <span className="wb-mono">/new-repo name</span> in Project Chat.
-                  </div>
+                <div>
+                  <button
+                    type="button"
+                    data-testid="import-advanced-toggle"
+                    onClick={() => setShowAdvanced((v) => !v)}
+                    style={{
+                      appearance: 'none',
+                      border: 0,
+                      background: 'transparent',
+                      color: 'var(--color-text-secondary)',
+                      fontSize: 11.5,
+                      fontWeight: 550,
+                      padding: '2px 0',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {showAdvanced ? '▾ Hide overrides' : '▸ Override defaults'}
+                  </button>
+
+                  {showAdvanced && (
+                    <div
+                      style={{
+                        marginTop: 8,
+                        padding: 12,
+                        borderRadius: 8,
+                        border: '1px solid var(--color-border, #e4e4e7)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 10,
+                      }}
+                    >
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                          <label htmlFor="wb-imp-repo-vis" style={{ fontWeight: 600, fontSize: 11.5 }}>Visibility</label>
+                          <select
+                            id="wb-imp-repo-vis"
+                            className="wb-select"
+                            value={newRepoVisibility}
+                            onChange={(e) => setNewRepoVisibility(e.target.value as 'public' | 'private')}
+                          >
+                            <option value="public">Public</option>
+                            <option value="private">Private</option>
+                          </select>
+                        </div>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                          <label htmlFor="wb-imp-scaffold" style={{ fontWeight: 600, fontSize: 11.5 }}>Starter Template</label>
+                          <select
+                            id="wb-imp-scaffold"
+                            className="wb-select"
+                            value={newRepoScaffold}
+                            onChange={(e) => setNewRepoScaffold(e.target.value as 'web-starter' | 'empty')}
+                          >
+                            <option value="web-starter">Interactive Web Starter</option>
+                            <option value="empty">Empty Repository</option>
+                          </select>
+                        </div>
+                      </div>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                        <label htmlFor="wb-imp-parent-dir" style={{ fontWeight: 600, fontSize: 11.5 }}>Local Parent Directory</label>
+                        <div style={{ display: 'flex', gap: 8 }}>
+                          <input
+                            id="wb-imp-parent-dir"
+                            className="wb-input wb-mono"
+                            value={cloneDir}
+                            onChange={(e) => setCloneDir(e.target.value)}
+                          />
+                          <button type="button" className="wb-btn-secondary" onClick={() => void handleBrowseParentDir()}>
+                            Browse
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
                 </div>
               </>
             ) : (
               <>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                   <label htmlFor="wb-imp-path-url" style={{ fontWeight: 600 }}>
-                    {tab === 'local' ? 'Local Repository Path' : 'Git / GitHub Repository URL'}
+                    {tab === 'local' ? 'Local Folder' : 'Repository URL'}
                   </label>
                   <div style={{ display: 'flex', gap: 8 }}>
                     <input
                       id="wb-imp-path-url"
                       className="wb-input wb-mono"
+                      autoFocus
                       value={pathOrUrl}
                       onChange={(e) => setPathOrUrl(e.target.value)}
+                      onBlur={() => {
+                        if (tab === 'local' && pathOrUrl.trim()) {
+                          void handleInspect();
+                        }
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && canSubmit) void handleConfirmImport();
+                      }}
                       placeholder={tab === 'local' ? '~/Projects/my-app' : 'https://github.com/owner/repo.git'}
                     />
                     {tab === 'local' && (
@@ -520,117 +668,208 @@ export function RepoImportModal({
                         Browse
                       </button>
                     )}
-                    <button
-                      type="button"
-                      className="wb-btn-secondary"
-                      disabled={inspecting}
-                      onClick={() => void handleInspect()}
-                    >
-                      {inspecting ? 'Inspecting…' : 'Detect Branches'}
-                    </button>
                   </div>
-                  {inspected && (
+                  {inspecting && (
+                    <div style={{ fontSize: 11.5, color: 'var(--color-text-secondary)' }}>
+                      Inspecting folder…
+                    </div>
+                  )}
+                  {!inspecting && inspected && (
                     <div style={{ fontSize: 11.5, color: '#047857' }}>
-                      Detected {inspected.repoName} (current branch: {inspected.branches.current}, {inspected.branches.local.length} local branches)
+                      Detected <span className="wb-mono">{inspected.repoName}</span> · branch <span className="wb-mono">{inspected.branches.current}</span>
+                      {inspected.suggestedDevCommand ? ` · ${inspected.suggestedDevCommand}` : ''}
                     </div>
                   )}
                 </div>
 
-                {tab === 'git-url' && (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                    <label htmlFor="wb-imp-clone-dir" style={{ fontWeight: 600 }}>Clone Target Directory</label>
-                    <input
-                      id="wb-imp-clone-dir"
-                      className="wb-input wb-mono"
-                      value={cloneDir}
-                      onChange={(e) => setCloneDir(e.target.value)}
-                    />
-                  </div>
-                )}
+                <div
+                  data-testid="import-defaults-summary"
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 10,
+                    padding: '8px 10px',
+                    borderRadius: 8,
+                    background: 'var(--color-background-secondary, #f4f4f5)',
+                    fontSize: 11.5,
+                    color: 'var(--color-text-secondary)',
+                  }}
+                >
+                  <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {summaryText}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={openGlobalDefaults}
+                    style={{
+                      appearance: 'none',
+                      border: 0,
+                      background: 'transparent',
+                      color: 'var(--color-text-primary, #18181b)',
+                      fontWeight: 600,
+                      fontSize: 11.5,
+                      padding: 0,
+                      cursor: 'pointer',
+                      flexShrink: 0,
+                      textDecoration: 'underline',
+                      textUnderlineOffset: 2,
+                    }}
+                  >
+                    Edit defaults
+                  </button>
+                </div>
 
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                    <label htmlFor="wb-imp-branch" style={{ fontWeight: 600 }}>Bound Branch</label>
-                    <select id="wb-imp-branch" className="wb-select wb-mono" value={branch} onChange={(e) => setBranch(e.target.value)}>
-                      {branchOptions.map((item) => (
-                        <option key={item} value={item}>
-                          {item}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                    <label htmlFor="wb-imp-mode" style={{ fontWeight: 600 }}>Workspace Mode</label>
-                    <select
-                      id="wb-imp-mode"
-                      className="wb-select"
-                      value={mode}
-                      onChange={(e) => setMode(e.target.value as 'in-place' | 'worktree')}
+                <div>
+                  <button
+                    type="button"
+                    data-testid="import-advanced-toggle"
+                    onClick={() => setShowAdvanced((v) => !v)}
+                    style={{
+                      appearance: 'none',
+                      border: 0,
+                      background: 'transparent',
+                      color: 'var(--color-text-secondary)',
+                      fontSize: 11.5,
+                      fontWeight: 550,
+                      padding: '2px 0',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {showAdvanced ? '▾ Hide advanced overrides' : '▸ Advanced overrides'}
+                  </button>
+
+                  {showAdvanced && (
+                    <div
+                      style={{
+                        marginTop: 8,
+                        padding: 12,
+                        borderRadius: 8,
+                        border: '1px solid var(--color-border, #e4e4e7)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 10,
+                      }}
                     >
-                      <option value="in-place">In-Place Branch (switch main / any branch directly)</option>
-                      <option value="worktree">Isolated Worktree Sandbox (separate copy)</option>
-                    </select>
-                  </div>
-                </div>
+                      {tab === 'git-url' && (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                          <label htmlFor="wb-imp-clone-dir" style={{ fontWeight: 600, fontSize: 11.5 }}>Clone Parent Directory</label>
+                          <div style={{ display: 'flex', gap: 8 }}>
+                            <input
+                              id="wb-imp-clone-dir"
+                              className="wb-input wb-mono"
+                              value={cloneDir}
+                              onChange={(e) => setCloneDir(e.target.value)}
+                            />
+                            <button type="button" className="wb-btn-secondary" onClick={() => void handleBrowseParentDir()}>
+                              Browse
+                            </button>
+                          </div>
+                        </div>
+                      )}
 
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                    <label htmlFor="wb-imp-policy" style={{ fontWeight: 600 }}>Code Protection Policy</label>
-                    <select
-                      id="wb-imp-policy"
-                      className="wb-select"
-                      value={policy}
-                      onChange={(e) => setPolicy(e.target.value as DesignWritePolicy)}
-                    >
-                      <option value="sandbox">Sandbox Preview Isolation (Recommended: never overwrite existing pages)</option>
-                      <option value="targeted">Targeted Edits (modify selected components only)</option>
-                      <option value="free">Free Rewrite (best for blank projects)</option>
-                    </select>
-                  </div>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                    <label htmlFor="wb-imp-display-name" style={{ fontWeight: 600 }}>Project Display Name</label>
-                    <input
-                      id="wb-imp-display-name"
-                      className="wb-input"
-                      value={displayName}
-                      onChange={(e) => setDisplayName(e.target.value)}
-                      placeholder="Defaults to folder name"
-                    />
-                  </div>
-                </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                          <label htmlFor="wb-imp-branch" style={{ fontWeight: 600, fontSize: 11.5 }}>Branch Override</label>
+                          {tab === 'local' && branchOptions.length > 0 ? (
+                            <select
+                              id="wb-imp-branch"
+                              className="wb-select wb-mono"
+                              value={branch}
+                              onChange={(e) => setBranch(e.target.value)}
+                            >
+                              <option value="">Auto-detect ({inspected?.branches.current})</option>
+                              {branchOptions.map((item) => (
+                                <option key={item} value={item}>
+                                  {item}
+                                </option>
+                              ))}
+                            </select>
+                          ) : (
+                            <input
+                              id="wb-imp-branch"
+                              className="wb-input wb-mono"
+                              value={branch}
+                              onChange={(e) => setBranch(e.target.value)}
+                              placeholder="Auto-detect default branch"
+                            />
+                          )}
+                        </div>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                          <label htmlFor="wb-imp-mode" style={{ fontWeight: 600, fontSize: 11.5 }}>Workspace Mode</label>
+                          <select
+                            id="wb-imp-mode"
+                            className="wb-select"
+                            value={mode}
+                            onChange={(e) => setMode(e.target.value as 'in-place' | 'worktree')}
+                          >
+                            <option value="in-place">In-Place Branch</option>
+                            <option value="worktree">Isolated Worktree</option>
+                          </select>
+                        </div>
+                      </div>
 
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                    <label htmlFor="wb-imp-dev-cmd" style={{ fontWeight: 600 }}>Dev Server Command</label>
-                    <input
-                      id="wb-imp-dev-cmd"
-                      className="wb-input wb-mono"
-                      value={devCommand}
-                      onChange={(e) => setDevCommand(e.target.value)}
-                      placeholder="pnpm dev"
-                    />
-                  </div>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                    <label htmlFor="wb-imp-verify-cmd" style={{ fontWeight: 600 }}>Verification Command (Test Stage)</label>
-                    <input
-                      id="wb-imp-verify-cmd"
-                      className="wb-input wb-mono"
-                      value={verifyCommand}
-                      onChange={(e) => setVerifyCommand(e.target.value)}
-                      placeholder="pnpm tsc --noEmit"
-                    />
-                  </div>
-                </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                          <label htmlFor="wb-imp-policy" style={{ fontWeight: 600, fontSize: 11.5 }}>Code Protection Policy</label>
+                          <select
+                            id="wb-imp-policy"
+                            className="wb-select"
+                            value={policy}
+                            onChange={(e) => setPolicy(e.target.value as DesignWritePolicy)}
+                          >
+                            <option value="sandbox">Sandbox Isolation</option>
+                            <option value="targeted">Targeted Edits</option>
+                            <option value="free">Free Rewrite</option>
+                          </select>
+                        </div>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                          <label htmlFor="wb-imp-display-name" style={{ fontWeight: 600, fontSize: 11.5 }}>Display Name</label>
+                          <input
+                            id="wb-imp-display-name"
+                            className="wb-input"
+                            value={displayName}
+                            onChange={(e) => setDisplayName(e.target.value)}
+                            placeholder="Defaults to folder name"
+                          />
+                        </div>
+                      </div>
 
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                  <label htmlFor="wb-imp-design-spec" style={{ fontWeight: 600 }}>Design System Spec (auto-injected into AI chat)</label>
-                  <input
-                    id="wb-imp-design-spec"
-                    className="wb-input wb-mono"
-                    value={designSpecPath}
-                    onChange={(e) => setDesignSpecPath(e.target.value)}
-                    placeholder="DESIGN.md or .stitch/DESIGN.md (optional)"
-                  />
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                          <label htmlFor="wb-imp-dev-cmd" style={{ fontWeight: 600, fontSize: 11.5 }}>Dev Server Command</label>
+                          <input
+                            id="wb-imp-dev-cmd"
+                            className="wb-input wb-mono"
+                            value={devCommand}
+                            onChange={(e) => setDevCommand(e.target.value)}
+                            placeholder="Auto-detect"
+                          />
+                        </div>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                          <label htmlFor="wb-imp-verify-cmd" style={{ fontWeight: 600, fontSize: 11.5 }}>Verification Command</label>
+                          <input
+                            id="wb-imp-verify-cmd"
+                            className="wb-input wb-mono"
+                            value={verifyCommand}
+                            onChange={(e) => setVerifyCommand(e.target.value)}
+                            placeholder="Auto-detect"
+                          />
+                        </div>
+                      </div>
+
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                        <label htmlFor="wb-imp-design-spec" style={{ fontWeight: 600, fontSize: 11.5 }}>Design System Spec</label>
+                        <input
+                          id="wb-imp-design-spec"
+                          className="wb-input wb-mono"
+                          value={designSpecPath}
+                          onChange={(e) => setDesignSpecPath(e.target.value)}
+                          placeholder="Auto-detect DESIGN.md"
+                        />
+                      </div>
+                    </div>
+                  )}
                 </div>
               </>
             )}
@@ -642,10 +881,7 @@ export function RepoImportModal({
             )}
           </div>
 
-          <div className="wb-modal-foot">
-            <span style={{ fontSize: 11.5, color: 'var(--color-text-secondary)' }}>
-              Auto-snapshots before every AI prompt are enabled on import
-            </span>
+          <div className="wb-modal-foot" style={{ justifyContent: 'flex-end' }}>
             <div style={{ display: 'flex', gap: 8 }}>
               <button type="button" className="wb-btn-secondary" onClick={closeImportModal}>
                 Cancel
@@ -653,16 +889,18 @@ export function RepoImportModal({
               <button
                 type="button"
                 className="wb-btn-primary"
-                disabled={importing}
+                disabled={!canSubmit}
                 onClick={() => void handleConfirmImport()}
               >
                 {importing
-                  ? tab === 'new-github' ? 'Creating…' : 'Importing…'
+                  ? tab === 'new-github' ? 'Creating…' : 'Opening…'
                   : tab === 'blank'
                     ? 'Create Blank Demo'
                     : tab === 'new-github'
                       ? 'Create & Open'
-                      : 'Import & Open'}
+                      : tab === 'git-url'
+                        ? 'Clone & Open'
+                        : 'Open Folder'}
               </button>
             </div>
           </div>

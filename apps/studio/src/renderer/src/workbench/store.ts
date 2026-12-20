@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type {
+  DesignWritePolicy,
   DiffGuardReport,
   ProjectWorkbenchProfile,
   TurnCheckpoint,
@@ -9,19 +10,76 @@ import type {
 } from '@studio/events';
 import { studio } from '../bridge.js';
 
-export type WorkbenchSettingsTab = 'ai' | 'project';
 export type WorkbenchLeftTab = 'projects' | 'files' | 'samples';
 type WorkbenchBuildView = 'blueprint' | 'production' | 'code';
 type WorkbenchImportTab = 'local' | 'git-url' | 'new-github' | 'blank';
 
+export interface WorkbenchGlobalDefaults {
+  workspaceRootDir: string;
+  defaultVisibility: 'public' | 'private';
+  defaultScaffold: 'web-starter' | 'empty';
+  defaultWorkspaceMode: 'in-place' | 'worktree';
+  defaultWritePolicy: DesignWritePolicy;
+}
+
+const WORKBENCH_DEFAULTS_STORAGE_KEY = 'seaotter.workbench.defaults.v1';
+
+const DEFAULT_WORKBENCH_DEFAULTS: WorkbenchGlobalDefaults = {
+  workspaceRootDir: '~/Projects',
+  defaultVisibility: 'public',
+  defaultScaffold: 'web-starter',
+  defaultWorkspaceMode: 'in-place',
+  defaultWritePolicy: 'sandbox',
+};
+
+function sanitizeWorkbenchDefaults(raw: unknown): WorkbenchGlobalDefaults {
+  if (!raw || typeof raw !== 'object') return DEFAULT_WORKBENCH_DEFAULTS;
+  const obj = raw as Record<string, unknown>;
+  const rootRaw = typeof obj.workspaceRootDir === 'string' ? obj.workspaceRootDir.trim() : '';
+  const visibility = obj.defaultVisibility === 'private' ? 'private' : 'public';
+  const scaffold = obj.defaultScaffold === 'empty' ? 'empty' : 'web-starter';
+  const workspaceMode = obj.defaultWorkspaceMode === 'worktree' ? 'worktree' : 'in-place';
+  const writePolicy: DesignWritePolicy =
+    obj.defaultWritePolicy === 'targeted' || obj.defaultWritePolicy === 'free'
+      ? obj.defaultWritePolicy
+      : 'sandbox';
+  return {
+    workspaceRootDir: rootRaw || DEFAULT_WORKBENCH_DEFAULTS.workspaceRootDir,
+    defaultVisibility: visibility,
+    defaultScaffold: scaffold,
+    defaultWorkspaceMode: workspaceMode,
+    defaultWritePolicy: writePolicy,
+  };
+}
+
+function loadWorkbenchDefaults(): WorkbenchGlobalDefaults {
+  if (typeof window === 'undefined') return DEFAULT_WORKBENCH_DEFAULTS;
+  try {
+    const raw = window.localStorage.getItem(WORKBENCH_DEFAULTS_STORAGE_KEY);
+    if (!raw) return DEFAULT_WORKBENCH_DEFAULTS;
+    return sanitizeWorkbenchDefaults(JSON.parse(raw));
+  } catch {
+    return DEFAULT_WORKBENCH_DEFAULTS;
+  }
+}
+
+function saveWorkbenchDefaults(next: WorkbenchGlobalDefaults): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(WORKBENCH_DEFAULTS_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage quota or sandbox errors
+  }
+}
+
 interface WorkbenchStoreState {
   profile: ProjectWorkbenchProfile | null;
+  defaults: WorkbenchGlobalDefaults;
   projectsRailOpen: boolean;
   leftNavTab: WorkbenchLeftTab;
   buildView: WorkbenchBuildView;
   importModalOpen: boolean;
   importModalInitialTab: WorkbenchImportTab;
-  settingsModalTab: WorkbenchSettingsTab | null;
   checkpoints: TurnCheckpoint[];
   diffReport: DiffGuardReport | null;
   verifyResult: VerifyRunResult | null;
@@ -37,14 +95,13 @@ interface WorkbenchStoreState {
   renameTask: (taskId: string, title: string) => Promise<void>;
   deleteTask: (taskId: string) => Promise<void>;
   saveProfile: (patch: Partial<ProjectWorkbenchProfile>) => Promise<void>;
+  updateDefaults: (patch: Partial<WorkbenchGlobalDefaults>) => void;
   toggleProjectsRail: () => void;
   setProjectsRailOpen: (open: boolean) => void;
   selectLeftNavTab: (tab: WorkbenchLeftTab) => void;
   setBuildView: (view: WorkbenchBuildView) => void;
   openImportModal: (tab?: WorkbenchImportTab) => void;
   closeImportModal: () => void;
-  openSettingsModal: (tab?: WorkbenchSettingsTab) => void;
-  closeSettingsModal: () => void;
   refreshCheckpoints: (workspacePath?: string) => Promise<void>;
   refreshDiff: (workspacePath?: string) => Promise<void>;
   createCheckpoint: (label: string) => Promise<boolean>;
@@ -61,12 +118,12 @@ export const useWorkbenchStore = create<WorkbenchStoreState>()((set, get) => {
 
   return {
     profile: null,
+    defaults: loadWorkbenchDefaults(),
     projectsRailOpen: true,
     leftNavTab: 'projects',
     buildView: 'blueprint',
     importModalOpen: false,
     importModalInitialTab: 'local',
-    settingsModalTab: null,
     checkpoints: [],
     diffReport: null,
     verifyResult: null,
@@ -299,6 +356,12 @@ export const useWorkbenchStore = create<WorkbenchStoreState>()((set, get) => {
       }
     },
 
+    updateDefaults: (patch) => {
+      const merged = sanitizeWorkbenchDefaults({ ...get().defaults, ...patch });
+      saveWorkbenchDefaults(merged);
+      set({ defaults: merged });
+    },
+
     toggleProjectsRail: () => set((state) => ({ projectsRailOpen: !state.projectsRailOpen })),
     setProjectsRailOpen: (open) => set({ projectsRailOpen: open }),
     selectLeftNavTab: (tab) =>
@@ -311,8 +374,6 @@ export const useWorkbenchStore = create<WorkbenchStoreState>()((set, get) => {
     setBuildView: (buildView) => set({ buildView }),
     openImportModal: (tab = 'local') => set({ importModalOpen: true, importModalInitialTab: tab }),
     closeImportModal: () => set({ importModalOpen: false }),
-    openSettingsModal: (tab = 'ai') => set({ settingsModalTab: tab }),
-    closeSettingsModal: () => set({ settingsModalTab: null }),
 
     refreshCheckpoints: async (workspacePath) => {
       const expectedPath = workspacePath ?? get().profile?.workspacePath;
@@ -419,3 +480,11 @@ export const useWorkbenchStore = create<WorkbenchStoreState>()((set, get) => {
     clearError: () => set({ lastError: null }),
   };
 });
+
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('storage', (event) => {
+    if (event.key === WORKBENCH_DEFAULTS_STORAGE_KEY) {
+      useWorkbenchStore.setState({ defaults: loadWorkbenchDefaults() });
+    }
+  });
+}

@@ -28,7 +28,7 @@ import { primeArtifactListing } from './canvas/sample/listing.js';
 import { ReportDialog } from './report/ReportDialog.js';
 import { SettingsDialog } from './settings/SettingsDialog.js';
 import { RepoImportModal } from './workbench/RepoImportModal.js';
-import { WorkbenchSettingsModal } from './workbench/WorkbenchSettingsModal.js';
+import { WorkbenchGlobalDefaults, WorkbenchProjectSettings } from './workbench/WorkbenchSettingsModal.js';
 import { useWorkbenchStore } from './workbench/store.js';
 import { openSettings, useSettingsDialogStore } from './settings/settingsDialogStore.js';
 import { primeSettings, useSettingsStore } from './settings/store.js';
@@ -425,13 +425,15 @@ export function Root(): React.JSX.Element {
       {/* One mount for every surface and gate: the Help item is always enabled (ONL-2350). */}
       <ReportDialog />
       {/* Here, not in `App`: this returns the Projects Screen before `App` renders, so a mount there has no door on Projects. */}
-      <SettingsDialog />
+      <SettingsDialog
+        globalExtra={<WorkbenchGlobalDefaults />}
+        projectExtra={<WorkbenchProjectSettings />}
+      />
       <RepoImportModal
         onImported={(workspace) => {
           setScreen({ kind: 'editor', restored: workspace });
         }}
       />
-      <WorkbenchSettingsModal />
       <AgentAppsSubscription />
     </>
   );

@@ -436,7 +436,10 @@ export async function importCustomRepository(request: RepoImportCustomRequest): 
   const repoIdentity = repoIdentityFromRemoteUrl(url ?? gitRoot);
   const sourceRepoName = (url ? repoNameFromRemoteUrl(url) : undefined) ?? basename(targetDir);
   const displayName = request.displayName?.trim() || basename(targetDir);
-  const chosenBranch = validatedBranch ?? 'main';
+  const currentInfo = detectedRoot
+    ? await readGitBranchInfo(gitRoot, request.mode === 'worktree' ? 'worktree' : 'in-place')
+    : null;
+  const chosenBranch = validatedBranch ?? currentInfo?.current ?? 'main';
 
   let workspace: WorkspaceCreated;
 
@@ -468,19 +471,14 @@ export async function importCustomRepository(request: RepoImportCustomRequest): 
       copiedEnvFiles: [],
     };
   } else {
-    // In-place mode: switch to chosen branch if needed (only when clean or already on it)
-    let activeBranch = chosenBranch;
-    if (detectedRoot) {
-      const info = await readGitBranchInfo(gitRoot, 'in-place');
-      if (info.current !== chosenBranch) {
-        const sw = await switchBranchInRepo({ workspacePath: targetDir, branch: chosenBranch });
-        if (!sw.ok) {
-          return { ok: false, error: `Failed to switch to branch ${chosenBranch}: ${sw.error}` };
-        }
-        activeBranch = sw.branch;
-      } else {
-        activeBranch = info.current;
+    // In-place mode: switch only when the caller explicitly requested a different branch.
+    let activeBranch = currentInfo?.current ?? chosenBranch;
+    if (detectedRoot && validatedBranch !== undefined && currentInfo && currentInfo.current !== validatedBranch) {
+      const sw = await switchBranchInRepo({ workspacePath: targetDir, branch: validatedBranch });
+      if (!sw.ok) {
+        return { ok: false, error: `Failed to switch to branch ${validatedBranch}: ${sw.error}` };
       }
+      activeBranch = sw.branch;
     }
     workspace = {
       workspacePath: targetDir,

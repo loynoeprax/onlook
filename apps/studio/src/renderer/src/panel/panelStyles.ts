@@ -8,6 +8,20 @@ export const PANEL_RULES = `
   display: grid; grid-template-columns: 220px 1fr; width: 100%; height: min(680px, 86vh);
   font-family: "Inter Variable", Inter, -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif; font-size: 13px; line-height: normal;
   color: var(--panel-ink); -webkit-font-smoothing: antialiased; user-select: none; -webkit-user-select: none; }
+html[data-theme='light'] .panel-shell {
+  --panel-surface: #ffffff;
+  --panel-side: #fafafa;
+  --panel-raised: #f4f4f5;
+  --panel-line: #e4e4e7;
+  --panel-line-strong: #d4d4d8;
+  --panel-ink: #18181b;
+  --panel-ink-2: #52525b;
+  --panel-ink-3: #71717a;
+  --panel-hover: rgba(24, 24, 27, 0.045);
+  --panel-selected: rgba(24, 24, 27, 0.08);
+}
+html[data-theme='light'] .panel-nav-item[aria-current='page'] { font-weight: 550; }
+html[data-theme='light'] .panel-content { scrollbar-color: rgba(24, 24, 27, 0.2) transparent; }
 .panel-shell input { user-select: text; -webkit-user-select: text; }
 .panel-shell:focus { outline: none; }
 .panel-side { background: var(--panel-side); border-inline-end: var(--border-width) solid var(--panel-line); padding: 16px 8px; display: flex; flex-direction: column; }

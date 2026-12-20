@@ -26,6 +26,7 @@ import { LogoMenu } from '../rail/LogoMenu.js';
 import { RailFoot } from '../rail/RailFoot.js';
 import { useProjectsStore } from '../projects/store.js';
 import { useWorkspaceStore } from '../workspace/store.js';
+import { openSettings, setSettingsArea } from '../settings/settingsDialogStore.js';
 import { landProject, openProject } from '../workspace/session.js';
 import { useCanvasStore } from '../canvas/store.js';
 import { useWorkbenchStore, type WorkbenchLeftTab } from './store.js';
@@ -51,7 +52,6 @@ export function UnifiedActivityRail(): React.JSX.Element {
   const leftNavTab = useWorkbenchStore((s) => s.leftNavTab);
   const selectLeftNavTab = useWorkbenchStore((s) => s.selectLeftNavTab);
   const openImportModal = useWorkbenchStore((s) => s.openImportModal);
-  const openSettingsModal = useWorkbenchStore((s) => s.openSettingsModal);
   const setStage = useWorkbenchStore((s) => s.setStage);
   const activeStage = useWorkbenchStore((s) => s.profile?.stage ?? 'design');
   const isInteract = useCanvasStore((s) => s.mode === 'interact');
@@ -175,13 +175,16 @@ export function UnifiedActivityRail(): React.JSX.Element {
             {themeMode === 'light' ? <RailMoonGlyph size={17} /> : <RailSunGlyph size={17} />}
           </button>
         </Tooltip>
-        <Tooltip content="Workspace & Project Settings" placement="end">
+        <Tooltip content="Settings" placement="end">
           <button
             type="button"
             className="wb-activity-icon-btn"
             data-testid="wb-open-settings-btn"
-            onClick={() => openSettingsModal('project')}
-            aria-label="Workspace & Project Settings"
+            onClick={() => {
+              openSettings('sidebar');
+              setSettingsArea(useWorkspaceStore.getState().workspace !== null ? 'project' : 'global');
+            }}
+            aria-label="Settings"
           >
             <RailSlidersGlyph size={17} />
           </button>

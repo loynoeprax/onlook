@@ -42,6 +42,7 @@ import type { ArtifactAttachment, MessageAction, MessageActionRole, PromptAttach
 import { parseChatCreateRepoCommand } from '../workbench/chatRepoCommand.js';
 import { syncSessionToProductionStore } from '../workbench/productionStore.js';
 import { useWorkbenchStore } from '../workbench/store.js';
+import { openSettings, setSettingsArea } from '../settings/settingsDialogStore.js';
 import { refreshProjects } from '../projects/store.js';
 import { landProject, openCreated } from '../workspace/session.js';
 import { ChatPanelFrame } from './ChatPanelFrame.js';
@@ -619,6 +620,7 @@ export function ChatRegion({
   const configuredHarness = useSettingsStore((s) => s.harness);
   const setGlobalHarness = useSettingsStore((s) => s.setHarness);
   const hasWorkbenchProfile = useWorkbenchStore((s) => s.profile !== null);
+  const wbDefaults = useWorkbenchStore((s) => s.defaults);
   const [localPickedHarness, setLocalPickedHarness] = useState<HarnessId | null>(null);
   const needsEnginePick =
     !hasChosenHarness &&
@@ -1446,9 +1448,19 @@ export function ChatRegion({
           }}
         >
           <span style={{ color: 'var(--color-text-secondary, #52525b)', lineHeight: 1.4 }}>
-            No workspace open — send a prompt to auto-create a local project in <code>~/Projects</code>, or open one:
+            No workspace open — send a prompt to auto-create in <code>{wbDefaults.workspaceRootDir}</code>, or open one:
           </span>
           <div style={{ display: 'flex', gap: 5, flexShrink: 0 }}>
+            <button
+              type="button"
+              onClick={() => {
+                openSettings('sidebar');
+                setSettingsArea('global');
+              }}
+              style={{ border: 0, background: 'transparent', color: '#52525b', padding: '3px 6px', fontSize: 11, fontWeight: 500, cursor: 'pointer', textDecoration: 'underline', textUnderlineOffset: 2 }}
+            >
+              Defaults
+            </button>
             <button
               type="button"
               onClick={() => useWorkbenchStore.getState().openImportModal('new-github')}
@@ -2094,7 +2106,12 @@ export function ChatRegion({
           isImageDropActive,
           composerStatus,
           onSend: async (text, onSubmitting) => {
-            const createRepoReq = parseChatCreateRepoCommand(text);
+            const activeDefaults = useWorkbenchStore.getState().defaults;
+            const createRepoReq = parseChatCreateRepoCommand(text, {
+              visibility: activeDefaults.defaultVisibility,
+              scaffold: activeDefaults.defaultScaffold,
+              parentDir: activeDefaults.workspaceRootDir,
+            });
             if (createRepoReq) {
               if (creatingRepoRef.current) return;
               creatingRepoRef.current = true;
@@ -2148,13 +2165,15 @@ export function ChatRegion({
                 .replace(/-+$/g, '');
               const suffix = Date.now().toString(36).slice(-4);
               const autoName = `${asciiWords.length >= 3 ? asciiWords : 'seaotter-project'}-${suffix}`;
-              setRepoCommandStatus({ type: 'warning', message: `Initializing local workspace ~/Projects/${autoName}…` });
+              const rootDir = activeDefaults.workspaceRootDir;
+              setRepoCommandStatus({ type: 'warning', message: `Initializing local workspace ${rootDir}/${autoName}…` });
               onSubmitting?.();
               try {
                 const res = await studio().workbenchCreateGithubRepo({
                   name: autoName,
                   description: trimmed.slice(0, 140),
-                  scaffold: 'web-starter',
+                  parentDir: rootDir,
+                  scaffold: activeDefaults.defaultScaffold,
                   localOnly: true,
                   openInStudio: false,
                 });

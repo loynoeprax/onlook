@@ -14,6 +14,7 @@ import { studio } from '../bridge.js';
 import { landProject, openCreated } from '../workspace/session.js';
 import { refreshProjects } from '../projects/store.js';
 import { useWorkspaceStore } from '../workspace/store.js';
+import { openSettings, setSettingsArea } from '../settings/settingsDialogStore.js';
 import { useWorkbenchStore } from './store.js';
 import { RailAiGlyph, RailMoreGlyph, RailRepoPlusGlyph } from './RailGlyphs.js';
 import './workbench.css';
@@ -62,13 +63,13 @@ export function ComposerMoreMenu(): React.JSX.Element {
   const workspace = useWorkspaceStore((s) => s.workspace);
   const diffReport = useWorkbenchStore((s) => s.diffReport);
   const refreshDiff = useWorkbenchStore((s) => s.refreshDiff);
-  const openSettingsModal = useWorkbenchStore((s) => s.openSettingsModal);
+  const wbDefaults = useWorkbenchStore((s) => s.defaults);
 
   const [open, setOpen] = useState(false);
   const [branchExpanded, setBranchExpanded] = useState(false);
   const [newRepoExpanded, setNewRepoExpanded] = useState(false);
   const [repoName, setRepoName] = useState('');
-  const [repoVisibility, setRepoVisibility] = useState<'public' | 'private'>('public');
+  const [repoVisibility, setRepoVisibility] = useState<'public' | 'private'>(wbDefaults.defaultVisibility);
   const [repoDescription, setRepoDescription] = useState('');
   const [repoBusy, setRepoBusy] = useState(false);
   const [repoError, setRepoError] = useState<string | null>(null);
@@ -195,7 +196,8 @@ export function ComposerMoreMenu(): React.JSX.Element {
       name: trimmed,
       visibility: repoVisibility,
       ...(repoDescription.trim() ? { description: repoDescription.trim() } : {}),
-      scaffold: 'web-starter',
+      parentDir: wbDefaults.workspaceRootDir,
+      scaffold: wbDefaults.defaultScaffold,
       openInStudio: false,
     });
     if (!res.ok) {
@@ -265,7 +267,8 @@ export function ComposerMoreMenu(): React.JSX.Element {
             data-testid="composer-more-ai"
             onClick={() => {
               setOpen(false);
-              openSettingsModal('ai');
+              openSettings('sidebar');
+              setSettingsArea('global');
             }}
           >
             <span className="wb-composer-more-icon" style={{ position: 'relative' }}>
@@ -281,8 +284,10 @@ export function ComposerMoreMenu(): React.JSX.Element {
             role="menuitem"
             data-testid="composer-more-new-repo"
             onClick={() => {
+              const next = !newRepoExpanded;
               setRepoError(null);
-              setNewRepoExpanded((v) => !v);
+              if (next) setRepoVisibility(wbDefaults.defaultVisibility);
+              setNewRepoExpanded(next);
             }}
           >
             <span className="wb-composer-more-icon">
@@ -316,6 +321,9 @@ export function ComposerMoreMenu(): React.JSX.Element {
                   if (e.key === 'Enter') void handleCreateRepo();
                 }}
               />
+              <div style={{ fontSize: 10.5, color: 'var(--color-text-secondary)', fontFamily: 'JetBrains Mono, monospace', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                Target: {wbDefaults.workspaceRootDir}
+              </div>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
                 <div style={{ display: 'inline-flex', gap: 4 }}>
                   {(['public', 'private'] as const).map((vis) => (
