@@ -21,7 +21,7 @@ import { useConnectorsMenuMaxHeight } from './connectors/useConnectorsMenuMaxHei
 import { ChatComposerDrawer, type ChatComposerInputHandle } from '@astryxdesign/core/Chat';
 import { useToast } from '@astryxdesign/core/Toast';
 import { ChatPanel, isComposerConnected, isOfferingNextTasks, placeNextTasks, isSignInShaped, signInLineTurn, signInPlacement, type ChatStrings, type ComposerFacts, type ComposerSlots, type ComposerStatus, type ConnectionRemedy, type NextTaskPick, type ToolFrameLinks } from '@studio/chat-ui';
-import { askedSetupFailure, emptyState, isInPlaceWorkspace, localPort, matchServerPort, notificationInvitationAsks, frameLinkMarkdown, parseFrameLink, parseTabLink, latestSetupTurnSteps, resendOfLastPrompt, retriesAsSetupAsk, selectedModel, setupTurnCards, type AntigravitySetupState, type SetupStepsLive, type EffortLevel, type ResumeMethod, type HarnessId, type ModelRefusal, type QuestionAnswers, type RetryPrompt } from '@studio/events';
+import { askedSetupFailure, emptyState, isInPlaceWorkspace, localPort, matchServerPort, notificationInvitationAsks, frameLinkMarkdown, parseFrameLink, parseTabLink, latestSetupTurnSteps, resendOfLastPrompt, retriesAsSetupAsk, selectedModel, setupTurnCards, type AntigravitySetupState, type SetupStepsLive, type EffortLevel, type ResumeMethod, type HarnessId, type ModelRefusal, type QuestionAnswers, type RetryPrompt, type TurnCheckpoint } from '@studio/events';
 import { useLatestRef } from '../useLatestRef.js';
 import { failedSetupLineKey, narrationFor, usePaintedCreateState } from '../create/projectCreate.js';
 import { hasLiveEntry, useServerStore } from '../server/store.js';
@@ -136,6 +136,7 @@ function artifactRefsOf(objects: readonly { sampleId?: string; name: string; pag
 }
 
 const RESEND_STOP_BOUND_MS = 10_000;
+const EMPTY_CHECKPOINTS: readonly TurnCheckpoint[] = [];
 
 function scheduleAutoDevServerStart(): void {
   setTimeout(() => {
@@ -1219,10 +1220,12 @@ export function ChatRegion({
     syncSessionToProductionStore(hasWorkbenchProfile ? workspacePath : undefined, session.state);
   }, [hasWorkbenchProfile, workspacePath, session.state]);
 
-  const latestTurnCheckpoint = useWorkbenchStore((s) =>
-    workspacePath && s.profile?.workspacePath === workspacePath ? (s.checkpoints[0] ?? null) : null,
+  const turnCheckpoints = useWorkbenchStore((s) =>
+    workspacePath && s.profile?.workspacePath === workspacePath ? s.checkpoints : EMPTY_CHECKPOINTS,
   );
+  const latestTurnCheckpoint = turnCheckpoints[0] ?? null;
   const [undoingCheckpointId, setUndoingCheckpointId] = useState<string | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
 
   useEffect(() => {
     if (!hasWorkbenchProfile || !workspacePath || session.state.isStreaming) return;
@@ -1543,73 +1546,181 @@ export function ChatRegion({
       <AppRunNotice />
       {latestTurnCheckpoint !== null && !session.state.isStreaming && (
         <div
-          data-testid="chat-turn-checkpoint-bar"
           style={{
+            position: 'relative',
             width: '100%',
-            padding: '5px 8px',
-            borderRadius: 7,
-            border: '1px solid var(--color-border, #e4e4e7)',
-            background: 'var(--color-background-secondary, #f4f4f5)',
             display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 8,
-            fontSize: 11,
+            flexDirection: 'column',
+            gap: 4,
           }}
         >
-          <span
+          {historyOpen && turnCheckpoints.length > 1 && (
+            <div
+              data-testid="chat-turn-history-popover"
+              style={{
+                width: '100%',
+                maxHeight: 200,
+                overflowY: 'auto',
+                padding: '6px',
+                borderRadius: 8,
+                border: '1px solid var(--color-border, #e4e4e7)',
+                background: '#ffffff',
+                boxShadow: '0 8px 24px rgba(24, 24, 27, 0.08)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 4,
+              }}
+            >
+              {turnCheckpoints.slice(0, 8).map((cp, idx) => (
+                <div
+                  key={cp.id}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 8,
+                    padding: '4px 6px',
+                    borderRadius: 6,
+                    background: idx === 0 ? '#f4f4f5' : 'transparent',
+                    fontSize: 11,
+                  }}
+                >
+                  <div style={{ minWidth: 0, display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <code
+                      style={{ fontFamily: 'JetBrains Mono, monospace', fontSize: 10.5, color: '#71717a', flexShrink: 0 }}
+                    >
+                      {cp.ref.slice(0, 7)}
+                    </code>
+                    <span
+                      style={{
+                        color: '#18181b',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                      }}
+                      title={cp.label}
+                    >
+                      {cp.label}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid={`chat-turn-rollback-${cp.id}`}
+                    disabled={undoingCheckpointId === cp.id}
+                    onClick={() => {
+                      setHistoryOpen(false);
+                      setUndoingCheckpointId(cp.id);
+                      void rollbackChatTurnCheckpoint(cp.id, showToast, () => {
+                        setUndoingCheckpointId(null);
+                      });
+                    }}
+                    style={{
+                      border: '1px solid var(--color-border, #e4e4e7)',
+                      background: '#ffffff',
+                      color: '#18181b',
+                      borderRadius: 5,
+                      padding: '2px 7px',
+                      fontSize: 10.5,
+                      fontWeight: 550,
+                      flexShrink: 0,
+                      cursor: undoingCheckpointId === cp.id ? 'default' : 'pointer',
+                    }}
+                  >
+                    {undoingCheckpointId === cp.id ? 'Rolling back…' : 'Rollback'}
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+          <div
+            data-testid="chat-turn-checkpoint-bar"
             style={{
-              color: 'var(--color-text-secondary, #52525b)',
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              whiteSpace: 'nowrap',
+              width: '100%',
+              padding: '5px 8px',
+              borderRadius: 7,
+              border: '1px solid var(--color-border, #e4e4e7)',
+              background: 'var(--color-background-secondary, #f4f4f5)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 8,
+              fontSize: 11,
             }}
-            title={latestTurnCheckpoint.label}
           >
-            {`Checkpoint · ${latestTurnCheckpoint.label}`}
-          </span>
-          <div style={{ display: 'flex', gap: 5, flexShrink: 0 }}>
-            <button
-              type="button"
-              data-testid="chat-turn-view-diff"
-              onClick={() => void useWorkbenchStore.getState().setStage('release')}
+            <span
               style={{
-                border: '1px solid var(--color-border, #e4e4e7)',
-                background: '#ffffff',
-                color: '#18181b',
-                borderRadius: 5,
-                padding: '2px 7px',
-                fontSize: 11,
-                fontWeight: 500,
-                cursor: 'pointer',
+                color: 'var(--color-text-secondary, #52525b)',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
               }}
+              title={latestTurnCheckpoint.label}
             >
-              View Diff
-            </button>
-            <button
-              type="button"
-              data-testid="chat-turn-undo"
-              disabled={undoingCheckpointId === latestTurnCheckpoint.id}
-              onClick={() => {
-                const targetId = latestTurnCheckpoint.id;
-                setUndoingCheckpointId(targetId);
-                void rollbackChatTurnCheckpoint(targetId, showToast, () => {
-                  setUndoingCheckpointId(null);
-                });
-              }}
-              style={{
-                border: '1px solid var(--color-border, #e4e4e7)',
-                background: '#ffffff',
-                color: '#18181b',
-                borderRadius: 5,
-                padding: '2px 7px',
-                fontSize: 11,
-                fontWeight: 550,
-                cursor: undoingCheckpointId === latestTurnCheckpoint.id ? 'default' : 'pointer',
-              }}
-            >
-              {undoingCheckpointId === latestTurnCheckpoint.id ? 'Rolling back…' : 'Undo Turn'}
-            </button>
+              {`Checkpoint · ${latestTurnCheckpoint.label}`}
+            </span>
+            <div style={{ display: 'flex', gap: 5, flexShrink: 0 }}>
+              {turnCheckpoints.length > 1 && (
+                <button
+                  type="button"
+                  data-testid="chat-turn-history-toggle"
+                  onClick={() => setHistoryOpen((open) => !open)}
+                  style={{
+                    border: '1px solid var(--color-border, #e4e4e7)',
+                    background: historyOpen ? '#18181b' : '#ffffff',
+                    color: historyOpen ? '#ffffff' : '#18181b',
+                    borderRadius: 5,
+                    padding: '2px 7px',
+                    fontSize: 11,
+                    fontWeight: 500,
+                    cursor: 'pointer',
+                  }}
+                >
+                  {`History (${String(turnCheckpoints.length)})`}
+                </button>
+              )}
+              <button
+                type="button"
+                data-testid="chat-turn-view-diff"
+                onClick={() => void useWorkbenchStore.getState().setStage('release')}
+                style={{
+                  border: '1px solid var(--color-border, #e4e4e7)',
+                  background: '#ffffff',
+                  color: '#18181b',
+                  borderRadius: 5,
+                  padding: '2px 7px',
+                  fontSize: 11,
+                  fontWeight: 500,
+                  cursor: 'pointer',
+                }}
+              >
+                View Diff
+              </button>
+              <button
+                type="button"
+                data-testid="chat-turn-undo"
+                disabled={undoingCheckpointId === latestTurnCheckpoint.id}
+                onClick={() => {
+                  const targetId = latestTurnCheckpoint.id;
+                  setHistoryOpen(false);
+                  setUndoingCheckpointId(targetId);
+                  void rollbackChatTurnCheckpoint(targetId, showToast, () => {
+                    setUndoingCheckpointId(null);
+                  });
+                }}
+                style={{
+                  border: '1px solid var(--color-border, #e4e4e7)',
+                  background: '#ffffff',
+                  color: '#18181b',
+                  borderRadius: 5,
+                  padding: '2px 7px',
+                  fontSize: 11,
+                  fontWeight: 550,
+                  cursor: undoingCheckpointId === latestTurnCheckpoint.id ? 'default' : 'pointer',
+                }}
+              >
+                {undoingCheckpointId === latestTurnCheckpoint.id ? 'Rolling back…' : 'Undo Turn'}
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -1617,7 +1728,7 @@ export function ChatRegion({
       {showsComposerTipsPill({ isDismissed: isTipsPillDismissed, isHidden: isFootOn, isComposerEmpty, hasStatus: hasComposerStatus, isSkillUnsettled, isComposerHeld, isQuestionOpen }) && <TipsPill />}
     </div>,
     ...(showsDesignToolsNotice ? { overChat: <ConnectorsNotice onOpen={() => openConnectors('notice')} onDismiss={() => { studio().telemetryEvent({ event: 'connector_action', properties: { action: 'dismiss-notice' } }); retireConnectorsNotice(); }} /> } : {}) }),
-    [antigravityIssue, setupAntigravity.status, handleRecheckAntigravity, handleSelectEngine, setupCodex, setupClaude, showToast, workspacePath, latestTurnCheckpoint, undoingCheckpointId, session.state.sessionId, session.state.latestTurnId, session.state.isStreaming, session.state.touchedFiles, isTipsPillDismissed, isFootOn, isComposerEmpty, hasComposerStatus, isSkillUnsettled, showsDesignToolsNotice, composerSlots, openConnectors, retireConnectorsNotice],
+    [antigravityIssue, setupAntigravity.status, handleRecheckAntigravity, handleSelectEngine, setupCodex, setupClaude, showToast, workspacePath, turnCheckpoints, latestTurnCheckpoint, historyOpen, undoingCheckpointId, session.state.sessionId, session.state.latestTurnId, session.state.isStreaming, session.state.touchedFiles, isTipsPillDismissed, isFootOn, isComposerEmpty, hasComposerStatus, isSkillUnsettled, showsDesignToolsNotice, composerSlots, openConnectors, retireConnectorsNotice],
   );
 
   const hasSetupCard = useMemo(() => setupTurnCards(transcriptStructure).length > 0, [transcriptStructure]);

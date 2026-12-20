@@ -1822,6 +1822,15 @@ html[data-theme='light'] .wb-stage-tab:hover {
   color: #18181b;
 }
 
+.wb-stage-tab[data-quiet='true'] {
+  opacity: 0.48;
+  transition: opacity 150ms ease, background-color 120ms ease, color 120ms ease;
+}
+
+.wb-stage-tab[data-quiet='true']:hover {
+  opacity: 1;
+}
+
 .wb-stage-tab[data-active='true'] {
   background: transparent;
   color: var(--color-text-primary);

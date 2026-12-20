@@ -17,6 +17,7 @@ import {
   DELETE_PROJECT_FILE_TOOL_NAME,
   DELETE_PAGE_TOOL_NAME,
   GET_LIVING_SPEC_TOOL_NAME,
+  GET_PREVIEW_ERRORS_TOOL_NAME,
   REMOVE_FRAME_TOOL_NAME,
   SET_FRAME_URL_TOOL_NAME,
   REMOVE_FRAMES_TOOL_NAME,
@@ -312,16 +313,19 @@ describe('get_living_spec and save_living_spec parity across Claude and Codex', 
           return { ...args.spec, version: 2, updatedAt: '2026-12-19T02:00:00.000Z' };
         },
       },
+      previewErrors: () => JSON.stringify({ status: 'healthy', desktop: null, mobile: null }),
     });
 
     const claudeNames = studioToolDefinitions(configured).map((d) => d.name);
     const codexSpecs = appServerToolSpecs(configured);
     expect(claudeNames).toContain(GET_LIVING_SPEC_TOOL_NAME);
     expect(claudeNames).toContain(SAVE_LIVING_SPEC_TOOL_NAME);
+    expect(claudeNames).toContain(GET_PREVIEW_ERRORS_TOOL_NAME);
     expect(codexSpecs.map((s) => s.name)).toContain(GET_LIVING_SPEC_TOOL_NAME);
     expect(codexSpecs.map((s) => s.name)).toContain(SAVE_LIVING_SPEC_TOOL_NAME);
+    expect(codexSpecs.map((s) => s.name)).toContain(GET_PREVIEW_ERRORS_TOOL_NAME);
 
-    for (const toolName of [GET_LIVING_SPEC_TOOL_NAME, SAVE_LIVING_SPEC_TOOL_NAME]) {
+    for (const toolName of [GET_LIVING_SPEC_TOOL_NAME, SAVE_LIVING_SPEC_TOOL_NAME, GET_PREVIEW_ERRORS_TOOL_NAME]) {
       const spec = codexSpecs.find((s) => s.name === toolName);
       expect(spec?.inputSchema['type']).toBe('object');
       expect(spec?.inputSchema['additionalProperties']).toBe(false);
@@ -340,5 +344,9 @@ describe('get_living_spec and save_living_spec parity across Claude and Codex', 
       { op: 'get', args: { taskId: 'task-default' } },
       { op: 'save', taskId: 'task-default' },
     ]);
+
+    const previewHealth = await runner(GET_PREVIEW_ERRORS_TOOL_NAME, {});
+    expect(previewHealth.success).toBe(true);
+    expect(JSON.stringify(previewHealth.contentItems)).toContain('healthy');
   });
 });

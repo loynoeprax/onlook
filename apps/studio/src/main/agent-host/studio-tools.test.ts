@@ -13,6 +13,7 @@ import {
   DELETE_PROJECT_FILE_TOOL_NAME,
   DELETE_PAGE_TOOL_NAME,
   GET_LIVING_SPEC_TOOL_NAME,
+  GET_PREVIEW_ERRORS_TOOL_NAME,
   LIST_FRAMES_TOOL_NAME,
   LIST_PAGES_TOOL_NAME,
   MOVE_NODES_TO_PAGE_TOOL_NAME,
@@ -47,6 +48,7 @@ import {
   createProjectTabTool,
   type CreateProjectTabOutcome,
   getLivingSpecTool,
+  getPreviewErrorsTool,
   saveLivingSpecTool,
 } from './studio-tools.js';
 
@@ -672,5 +674,18 @@ describe('the get_living_spec and save_living_spec tools', () => {
 
     const badSave = await saveDef.handler({ task_id: undefined, spec: { invalid: true } as never }, {});
     expect(badSave.isError).toBe(true);
+  });
+
+  it('auto-approves get_preview_errors and returns structured health JSON', async () => {
+    expect(STUDIO_AUTO_APPROVED_TOOLS).toContain(`mcp__${STUDIO_MCP_SERVER}__${GET_PREVIEW_ERRORS_TOOL_NAME}`);
+    expect(APPSERVER_APPROVAL_TOOLS).not.toContain(GET_PREVIEW_ERRORS_TOOL_NAME);
+
+    const def = getPreviewErrorsTool(() => JSON.stringify({ status: 'runtime-error', errors: ['boom'] }));
+    const res = await def.handler({}, {});
+    expect(res.isError).not.toBe(true);
+    expect(JSON.stringify(res.content)).toContain('runtime-error');
+
+    const unavailable = await getPreviewErrorsTool(undefined).handler({}, {});
+    expect(unavailable.isError).toBe(true);
   });
 });

@@ -507,7 +507,7 @@ export async function importCustomRepository(request: RepoImportCustomRequest): 
   const commands = detectPackageCommands(workspace.workspacePath);
   const profile = saveWorkbenchProfile(
     defaultProfileFor(workspace.workspacePath, {
-      stage: 'demand',
+      stage: 'design',
       designWritePolicy: request.designWritePolicy ?? (detectedRoot ? 'sandbox' : 'free'),
       designSpecPath: request.designSpecPath?.trim() || detectDesignSpec(workspace.workspacePath) || '',
       devCommand: request.devCommand?.trim() || commands.devCommand,

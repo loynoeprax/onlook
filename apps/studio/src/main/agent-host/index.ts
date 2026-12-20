@@ -127,6 +127,7 @@ import { connectorInventoryProperties, connectorMenuProperties, connectorToolPro
 import { knownProject, noteWorkspaceOpened } from '../workspace/index.js';
 import { createTurnCheckpoint } from '../workbench/git-ops.js';
 import { formatSpecContextForTurn, getLivingSpec, saveLivingSpec } from '../workbench/spec-store.js';
+import { formatPreviewHealthForTool } from '../workbench/preview-health.js';
 import { activeTaskScopeFor, getWorkbenchProfile, hasWorkbenchProfile } from '../workbench/store.js';
 import { renameProjectByAgent } from '../workspace/rename.js';
 import { createProjectTabByAgent } from '../workspace/agent-tab.js';
@@ -1752,6 +1753,7 @@ export class AgentHost {
           return saveLivingSpec(cwd, { ...args.spec, taskId } as unknown as LivingSpec);
         },
       },
+      previewErrors: () => formatPreviewHealthForTool(cwd),
       onSaveAttachment: (id, path) => saveAttachment(cwd, this.sessions.get(cwd)?.events ?? [], id, path),
       onDeleteProjectFile: (paths, signal) => deleteProjectFiles(projectKey(cwd), paths, signal),
       onArtifact: createArtifactAccess({

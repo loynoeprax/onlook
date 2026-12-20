@@ -19,6 +19,7 @@ export const PROJECT_SETUP_TOOL_NAMES = {
 export const SERVER_RUNNING_TOOL_NAME = 'server_running';
 export const GET_LIVING_SPEC_TOOL_NAME = 'get_living_spec';
 export const SAVE_LIVING_SPEC_TOOL_NAME = 'save_living_spec';
+export const GET_PREVIEW_ERRORS_TOOL_NAME = 'get_preview_errors';
 
 const RENAMED_PROJECT = /^Renamed to "(.+)"$/;
 

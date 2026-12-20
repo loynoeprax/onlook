@@ -17,6 +17,7 @@ const RUNS_WITHOUT_A_CARD = [
   'fork_sample',
   'frame_working',
   'get_living_spec',
+  'get_preview_errors',
   'get_project_setup',
   'import_sample',
   'list_frames',

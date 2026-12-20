@@ -150,6 +150,8 @@ import type {
   RepoImportCustomResult,
   RepoInspectResult,
   LivingSpec,
+  PreviewHealthReport,
+  PreviewHealthUpdateRequest,
   SpecChangedEvent,
   SpecLoadRequest,
   SpecSaveRequest,
@@ -417,6 +419,8 @@ export const CHANNELS = {
     workbenchCheckGh: { name: 'workbench:checkGh', from: TAB, request: none, response: of<GhCliStatusResult>(), tab: 'workbenchCheckGh' },
     workbenchFileDiff: { name: 'workbench:fileDiff', from: TAB, request: one<WorkbenchFileDiffRequest>(), response: of<WorkbenchFileDiffResult>(), tab: 'workbenchFileDiff' },
     workbenchCreatePr: { name: 'workbench:createPr', from: TAB, request: one<WorkbenchCreatePrRequest>(), response: of<WorkbenchCreatePrResult>(), tab: 'workbenchCreatePr' },
+    workbenchReportPreviewHealth: { name: 'workbench:reportPreviewHealth', from: TAB, request: one<PreviewHealthUpdateRequest>(), response: of<{ ok: true }>(), tab: 'workbenchReportPreviewHealth' },
+    workbenchGetPreviewHealth: { name: 'workbench:getPreviewHealth', from: TAB, request: one<{ workspacePath: string }>(), response: of<PreviewHealthReport | null>(), tab: 'workbenchGetPreviewHealth' },
   },
   send: {
     previewAction: { name: 'preview:action', from: PREVIEW, request: one<PreviewAction>(), preview: 'act' },

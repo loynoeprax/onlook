@@ -2,6 +2,7 @@
 
 import {
   GET_LIVING_SPEC_TOOL_NAME,
+  GET_PREVIEW_ERRORS_TOOL_NAME,
   PROJECT_SETUP_TOOL_NAMES,
   RENAME_PROJECT_TOOL_NAME,
   SAVE_LIVING_SPEC_TOOL_NAME,
@@ -29,6 +30,7 @@ export const ARTIFACT_TOOL_NAMES = {
 /** Defined in `@studio/events`: the chat's row classifier reads it by name (ONL-2181). */
 export {
   GET_LIVING_SPEC_TOOL_NAME,
+  GET_PREVIEW_ERRORS_TOOL_NAME,
   PROJECT_SETUP_TOOL_NAMES,
   RENAME_PROJECT_TOOL_NAME,
   SAVE_LIVING_SPEC_TOOL_NAME,
@@ -132,6 +134,7 @@ export const STUDIO_TOOLS = {
   [MOVE_NODES_TO_PAGE_TOOL_NAME]: { approval: 'auto', turnKind: 'canvas_edit', codexRow: false },
   [GET_LIVING_SPEC_TOOL_NAME]: { approval: 'auto', turnKind: 'read', codexRow: true },
   [SAVE_LIVING_SPEC_TOOL_NAME]: { approval: 'auto', turnKind: 'other', codexRow: true },
+  [GET_PREVIEW_ERRORS_TOOL_NAME]: { approval: 'auto', turnKind: 'frame_check', codexRow: true },
 
   [PROJECT_SETUP_TOOL_NAMES.save]: { approval: 'card-once-setup-verified', turnKind: 'other', codexRow: false },
   [PROJECT_SETUP_TOOL_NAMES.run]: { approval: 'card-once-setup-verified', turnKind: 'shell', codexRow: false },

@@ -528,3 +528,34 @@ export interface WorkbenchCreatePrRequest {
 export type WorkbenchCreatePrResult =
   | { ok: true; url: string; branch: string }
   | { ok: false; error: string };
+
+export type PreviewHealthStatus = 'healthy' | 'offline' | 'runtime-error';
+
+export interface PreviewViewportHealth {
+  viewport: 'desktop' | 'mobile';
+  status: PreviewHealthStatus;
+  url: string;
+  errorCode?: number;
+  errorDescription?: string;
+  errors: string[];
+  fingerprint: string;
+  updatedAt: number;
+}
+
+export interface PreviewHealthReport {
+  workspacePath: string;
+  desktop?: PreviewViewportHealth;
+  mobile?: PreviewViewportHealth;
+  updatedAt: number;
+}
+
+export interface PreviewHealthUpdateRequest {
+  workspacePath: string;
+  viewport: 'desktop' | 'mobile';
+  status: PreviewHealthStatus;
+  url: string;
+  errorCode?: number;
+  errorDescription?: string;
+  errors: string[];
+  fingerprint: string;
+}

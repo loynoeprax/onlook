@@ -3,6 +3,7 @@ import {
   deleteProjectFilePaths,
   deleteProjectFilesOutcome,
   GET_LIVING_SPEC_TOOL_NAME,
+  GET_PREVIEW_ERRORS_TOOL_NAME,
   RENAME_PROJECT_TOOL_NAME,
   renamedProjectName,
   SAVE_LIVING_SPEC_TOOL_NAME,
@@ -242,6 +243,7 @@ const STUDIO_LINES: Readonly<Record<string, Rule>> = {
   fork_sample: (call) => line('artifactFork', { name: field(call, 'title') ?? '' }),
   [GET_LIVING_SPEC_TOOL_NAME]: (call) => line('artifactReadNamed', { name: field(call, 'task_id') ? `Living Spec (${field(call, 'task_id')})` : 'Living Spec' }),
   [SAVE_LIVING_SPEC_TOOL_NAME]: (call) => line('artifactEditNamed', { name: field(call, 'title') ?? 'Living Spec' }),
+  [GET_PREVIEW_ERRORS_TOOL_NAME]: () => line('frameCheckNamed', { name: 'Live Preview errors' }),
   [SHARE_CANVAS_ITEM_TOOL_NAME]: () => line('other'),
 };
 

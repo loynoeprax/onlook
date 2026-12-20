@@ -41,7 +41,7 @@ export type LocalRunToolName = (typeof LOCAL_RUN_TOOLS)[number];
 const LOCAL_FEEDBACK_TOOLS = ['send_feedback'] as const satisfies readonly OutsideAgentTool[];
 
 /** Offered only to an agent on this computer for creating a new GitHub repo or reading/saving validated Living Specs. */
-const LOCAL_GITHUB_TOOLS = ['create_github_repo', 'get_living_spec', 'save_living_spec'] as const satisfies readonly OutsideAgentTool[];
+const LOCAL_GITHUB_TOOLS = ['create_github_repo', 'get_living_spec', 'save_living_spec', 'get_preview_errors'] as const satisfies readonly OutsideAgentTool[];
 
 export type OfferedToolName = (typeof OFFERED_CANVAS_TOOLS)[number] | (typeof ONLOOK_TOOLS)[number] | (typeof CURSOR_TOOLS)[number] | LocalRunToolName | (typeof LOCAL_FEEDBACK_TOOLS)[number] | (typeof LOCAL_GITHUB_TOOLS)[number] | 'read_sample';
 
@@ -77,6 +77,7 @@ const OVERRIDES: Partial<Record<OfferedToolName, ToolAnnotations>> = {
   create_github_repo: { openWorldHint: true, destructiveHint: true },
   get_living_spec: { readOnlyHint: true, destructiveHint: false },
   save_living_spec: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+  get_preview_errors: { readOnlyHint: true, destructiveHint: false },
 };
 
 export function outsideAnnotations(name: OfferedToolName, own: ToolAnnotations | undefined): ToolAnnotations {

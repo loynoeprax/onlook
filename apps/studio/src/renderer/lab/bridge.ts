@@ -493,6 +493,8 @@ const answers: Omit<StudioBridge, Inert> & Partial<Pick<StudioBridge, Inert>> = 
   }),
   workbenchFileDiff: async ({ filePath }) => ({ ok: true, filePath, diff: '' }),
   workbenchCreatePr: async () => ({ ok: false, error: 'lab mode' }),
+  workbenchReportPreviewHealth: async () => ({ ok: true as const }),
+  workbenchGetPreviewHealth: async () => null,
 };
 
 window.studio = { ...inertMethods(), ...answers };

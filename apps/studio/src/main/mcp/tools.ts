@@ -58,6 +58,7 @@ import { importFolderWithoutGit, importWorktreeAt } from '../workspace/import.js
 import { renameProjectByUser } from '../workspace/rename.js';
 import { createGithubRepository } from '../workbench/git-ops.js';
 import { getLivingSpec, livingSpecSchema, saveLivingSpec } from '../workbench/spec-store.js';
+import { formatPreviewHealthForTool } from '../workbench/preview-health.js';
 import { getWorkbenchProfile, hasWorkbenchProfile } from '../workbench/store.js';
 import { stateRoot } from '../state/root.js';
 import { inPlaceProjectsState, knownProject, listWorkspaces, projectRoots, servesPlainFolder, workspaceRoot } from '../workspace/store.js';
@@ -1230,6 +1231,22 @@ function registerGithubRepoTool(server: McpServer, via: Via, hooks: ToolHooks): 
       }
       const saved = saveLivingSpec(workspacePath, parsed.data as never);
       return text(JSON.stringify({ ok: true, taskId: saved.taskId, version: saved.version, updatedAt: saved.updatedAt }, null, 2));
+    }) as never,
+  );
+
+  server.registerTool(
+    'get_preview_errors',
+    {
+      description: 'Inspect Live Preview runtime health (desktop 1440×900 and mobile 390×844 viewports), including load failures, renderer crashes, console errors, uncaught exceptions, and HTTP 4xx/5xx fetch errors.',
+      inputSchema: {
+        project: z.string().min(1).describe('Absolute workspace path of the open project.'),
+      },
+      annotations: outsideAnnotations('get_preview_errors', { title: 'Inspect Live Preview runtime errors' }),
+    },
+    counted('get_preview_errors', hooks, async (args) => {
+      const workspacePath = resolveProject(args['project'] as string);
+      if (workspacePath === undefined) return noProject(args['project'] as string);
+      return text(formatPreviewHealthForTool(workspacePath));
     }) as never,
   );
 }

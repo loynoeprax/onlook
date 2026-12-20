@@ -60,6 +60,7 @@ import {
   EVALUATE_IN_FRAME_TOOL_NAME,
   FRAME_WORKING_TOOL_NAME,
   GET_LIVING_SPEC_TOOL_NAME,
+  GET_PREVIEW_ERRORS_TOOL_NAME,
   LIST_FRAMES_TOOL_NAME,
   LIST_PAGES_TOOL_NAME,
   MOVE_FRAME_TOOL_NAME,
@@ -810,12 +811,44 @@ export function saveLivingSpecTool(onSaveLivingSpec?: LivingSpecToolSinks['save'
   );
 }
 
+const getPreviewErrorsSchema = {};
+
+export type GetPreviewErrorsTool = SdkMcpToolDefinition<typeof getPreviewErrorsSchema>;
+
+export function getPreviewErrorsTool(onGetPreviewErrors?: () => string): GetPreviewErrorsTool {
+  return tool(
+    GET_PREVIEW_ERRORS_TOOL_NAME,
+    'Inspect Live Preview runtime health (desktop 1440×900 and mobile 390×844 viewports), including load failures, renderer crashes, console errors, uncaught exceptions, and HTTP 4xx/5xx fetch errors. Takes no project path: this session is already bound to its project.',
+    getPreviewErrorsSchema,
+    async () => {
+      if (onGetPreviewErrors === undefined) {
+        return {
+          content: [{ type: 'text' as const, text: 'Preview runtime health is not available in this session.' }],
+          isError: true as const,
+        };
+      }
+      return {
+        content: [{ type: 'text' as const, text: onGetPreviewErrors() }],
+      };
+    },
+    {
+      alwaysLoad: true,
+      annotations: {
+        title: 'Inspect Live Preview runtime errors',
+        readOnlyHint: true,
+        destructiveHint: false,
+      },
+    },
+  );
+}
+
 export interface StudioToolSinks extends CanvasToolSinks {
   shareCanvasItem?: ShareTool;
   placement?: 'in-place';
   onDeleteProjectFile?: DeleteProjectFileReport;
   projectSetup?: ProjectSetupToolSinks;
   livingSpec?: LivingSpecToolSinks;
+  previewErrors?: () => string;
   onSaveAttachment?: (id: string, path: string) => { ok: boolean; path?: string; reason?: string };
   onArtifact: SampleToolReport;
   onServerRunning?: ServerRunningReport;
@@ -898,6 +931,7 @@ function offeredTools(sinks: StudioToolSinks, inProjectChat: boolean): Record<St
     [ARTIFACT_TOOL_NAMES.place]: toolNamed(artifacts, ARTIFACT_TOOL_NAMES.place),
     [GET_LIVING_SPEC_TOOL_NAME]: sinks.livingSpec ? (getLivingSpecTool(sinks.livingSpec.get) as never) : undefined,
     [SAVE_LIVING_SPEC_TOOL_NAME]: sinks.livingSpec ? (saveLivingSpecTool(sinks.livingSpec.save) as never) : undefined,
+    [GET_PREVIEW_ERRORS_TOOL_NAME]: sinks.previewErrors ? (getPreviewErrorsTool(sinks.previewErrors) as never) : undefined,
     [SAVE_ATTACHMENT_TOOL_NAME]: sinks.onSaveAttachment ? (tool(SAVE_ATTACHMENT_TOOL_NAME, 'Save a byte-identical copy of an attached file into a new project file, only when the user asks to use or save it in the project. Never copy merely because a file was attached. The original stays in Onlook.', { attachmentId: z.string().min(1), path: z.string().min(1).max(4096) }, async (input) => {
       const result = sinks.onSaveAttachment!(input.attachmentId, input.path);
       return { ...(!result.ok ? { isError: true } : {}), content: [{ type: 'text' as const, text: JSON.stringify(result) }] };

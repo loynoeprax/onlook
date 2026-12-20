@@ -178,6 +178,7 @@ export type OutsideAgentTool =
   | 'create_github_repo'
   | 'get_living_spec'
   | 'save_living_spec'
+  | 'get_preview_errors'
   | 'server_running';
 
 /** Why Onlook did not do what an outside agent's call asked. Each value is set where the refusal is written; none is read back from its text. */

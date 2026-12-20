@@ -1,7 +1,7 @@
 import { Tooltip } from '@astryxdesign/core/Tooltip';
 import type { WebviewTag } from 'electron';
-import { useEffect, useRef, useState } from 'react';
-import type { WorkbenchStage } from '@studio/events';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { PreviewHealthUpdateRequest, WorkbenchStage } from '@studio/events';
 import {
   ElementPickerIcon,
   GlyphBranch,
@@ -315,12 +315,151 @@ function DevelopStageView(): React.JSX.Element {
   );
 }
 
+interface PickedElementStyles {
+  fontSize: string;
+  fontWeight: string;
+  lineHeight: string;
+  display: string;
+  flexWrap: string;
+  whiteSpace: string;
+  color: string;
+  backgroundColor: string;
+  padding: string;
+}
+
 interface PickedPreviewElement {
   viewport: 'Desktop (1440×900)' | 'Mobile (390×844)';
   tag: string;
   selector: string;
   text: string;
   size: string;
+  sourceHint?: string;
+  styles?: PickedElementStyles;
+  diagnostics?: string[];
+  thumbnailDataUrl?: string;
+}
+
+const AUTO_HEAL_MAX_ATTEMPTS = 2;
+
+function buildErrorFingerprint(
+  url: string,
+  errors: readonly string[],
+  loadError: { code: number; description: string } | null,
+): string {
+  if (loadError !== null) {
+    return `offline:${url}:${String(loadError.code)}:${loadError.description}`;
+  }
+  if (errors.length === 0) return '';
+  const tail = errors.slice(-3).map((e) => e.trim().slice(0, 120)).join('|');
+  return `runtime:${url}:${tail}`;
+}
+
+function reportPreviewHealthSafe(req: PreviewHealthUpdateRequest): void {
+  const fn = (studio() as { workbenchReportPreviewHealth?: (input: PreviewHealthUpdateRequest) => Promise<unknown> }).workbenchReportPreviewHealth;
+  if (typeof fn === 'function') {
+    void fn(req).catch(() => {});
+  }
+}
+
+function nextAutoHealDecision(
+  current: { fingerprint: string; attempts: number },
+  incomingFingerprint: string,
+): { action: 'dispatch' | 'circuit-broken' | 'idle'; attempts: number } {
+  if (!incomingFingerprint) {
+    return { action: 'idle', attempts: 0 };
+  }
+  if (current.fingerprint !== incomingFingerprint) {
+    return { action: 'dispatch', attempts: 1 };
+  }
+  if (current.attempts >= AUTO_HEAL_MAX_ATTEMPTS) {
+    return { action: 'circuit-broken', attempts: current.attempts };
+  }
+  return { action: 'dispatch', attempts: current.attempts + 1 };
+}
+
+function capturePickedElementThumbnail(
+  el: WebviewTag,
+  rect: { x: number; y: number; width: number; height: number } | undefined,
+  viewport: 'Desktop (1440×900)' | 'Mobile (390×844)',
+): Promise<string | undefined> {
+  if (!rect || !isWebviewAttached(el)) return Promise.resolve(undefined);
+  const capturePage = (el as unknown as {
+    capturePage?: (area?: { x: number; y: number; width: number; height: number }) => Promise<{ toDataURL?: () => string }>;
+  }).capturePage;
+  if (typeof capturePage !== 'function') return Promise.resolve(undefined);
+  const pad = 8;
+  const maxW = viewport.startsWith('Mobile') ? 390 : 1440;
+  const maxH = viewport.startsWith('Mobile') ? 844 : 900;
+  const x = Math.max(0, Math.floor(rect.x - pad));
+  const y = Math.max(0, Math.floor(rect.y - pad));
+  const width = Math.max(16, Math.min(maxW - x, Math.ceil(rect.width + pad * 2)));
+  const height = Math.max(16, Math.min(maxH - y, Math.ceil(rect.height + pad * 2)));
+  if (width <= 0 || height <= 0) return Promise.resolve(undefined);
+  return capturePage
+    .call(el, { x, y, width, height })
+    .then((img) => {
+      if (img && typeof img.toDataURL === 'function') {
+        const url = img.toDataURL();
+        return url.startsWith('data:image/') ? url : undefined;
+      }
+      return undefined;
+    })
+    .catch(() => undefined);
+}
+
+function buildPickedElementFromRaw(
+  el: WebviewTag,
+  raw: unknown,
+  viewport: 'Desktop (1440×900)' | 'Mobile (390×844)',
+): Promise<PickedPreviewElement | null> {
+  if (!raw || typeof raw !== 'object') return Promise.resolve(null);
+  const obj = raw as {
+    tag?: unknown;
+    selector?: unknown;
+    text?: unknown;
+    size?: unknown;
+    sourceHint?: unknown;
+    styles?: Record<string, unknown>;
+    diagnostics?: unknown;
+    rect?: { x?: unknown; y?: unknown; width?: unknown; height?: unknown };
+  };
+  if (typeof obj.selector !== 'string' || !obj.selector) return Promise.resolve(null);
+  const styles: PickedElementStyles | undefined =
+    obj.styles && typeof obj.styles === 'object'
+      ? {
+          fontSize: String(obj.styles['fontSize'] ?? ''),
+          fontWeight: String(obj.styles['fontWeight'] ?? ''),
+          lineHeight: String(obj.styles['lineHeight'] ?? ''),
+          display: String(obj.styles['display'] ?? ''),
+          flexWrap: String(obj.styles['flexWrap'] ?? ''),
+          whiteSpace: String(obj.styles['whiteSpace'] ?? ''),
+          color: String(obj.styles['color'] ?? ''),
+          backgroundColor: String(obj.styles['backgroundColor'] ?? ''),
+          padding: String(obj.styles['padding'] ?? ''),
+        }
+      : undefined;
+  const diagnostics = Array.isArray(obj.diagnostics)
+    ? obj.diagnostics.filter((item): item is string => typeof item === 'string' && item.length > 0)
+    : undefined;
+  const rect =
+    obj.rect &&
+    typeof obj.rect.x === 'number' &&
+    typeof obj.rect.y === 'number' &&
+    typeof obj.rect.width === 'number' &&
+    typeof obj.rect.height === 'number'
+      ? { x: obj.rect.x, y: obj.rect.y, width: obj.rect.width, height: obj.rect.height }
+      : undefined;
+  return capturePickedElementThumbnail(el, rect, viewport).then((thumbnailDataUrl) => ({
+    viewport,
+    tag: typeof obj.tag === 'string' && obj.tag ? obj.tag : 'element',
+    selector: obj.selector as string,
+    text: typeof obj.text === 'string' ? obj.text : '',
+    size: typeof obj.size === 'string' ? obj.size : '',
+    ...(typeof obj.sourceHint === 'string' && obj.sourceHint ? { sourceHint: obj.sourceHint } : {}),
+    ...(styles !== undefined ? { styles } : {}),
+    ...(diagnostics !== undefined && diagnostics.length > 0 ? { diagnostics } : {}),
+    ...(thumbnailDataUrl !== undefined ? { thumbnailDataUrl } : {}),
+  }));
 }
 
 const PREVIEW_RUNTIME_MONITOR_SCRIPT = `
@@ -451,11 +590,41 @@ new Promise((resolve) => {
     const t = ev.target;
     if (!t || !t.tagName) return;
     const r = t.getBoundingClientRect();
+    const cs = window.getComputedStyle(t);
+    const diagnostics = [];
+    const lineH = parseFloat(cs.lineHeight || '0') || (parseFloat(cs.fontSize || '14') * 1.25);
+    const txt = String(t.innerText || t.textContent || '').replace(/\\s+/g, ' ').trim();
+    if (txt.length > 0 && lineH > 0 && r.height > lineH * 1.85 && t.children.length === 0) {
+      diagnostics.push('Text wrapping onto multiple lines');
+    }
+    if (t.scrollWidth > t.clientWidth + 2) {
+      diagnostics.push('Horizontal content overflow detected');
+    }
+    const sourceHint =
+      t.getAttribute('data-source') ||
+      t.getAttribute('data-oid') ||
+      t.getAttribute('data-testid') ||
+      (t.id ? '#' + t.id : '') ||
+      '';
     const payload = {
       tag: t.tagName.toLowerCase(),
       selector: describeSelector(t),
-      text: String(t.innerText || t.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 72),
+      text: txt.slice(0, 72),
       size: Math.round(r.width) + '×' + Math.round(r.height) + 'px',
+      sourceHint,
+      styles: {
+        fontSize: cs.fontSize,
+        fontWeight: cs.fontWeight,
+        lineHeight: cs.lineHeight,
+        display: cs.display,
+        flexWrap: cs.flexWrap,
+        whiteSpace: cs.whiteSpace,
+        color: cs.color,
+        backgroundColor: cs.backgroundColor,
+        padding: cs.padding,
+      },
+      diagnostics,
+      rect: { x: r.left, y: r.top, width: r.width, height: r.height },
     };
     cleanup();
     window.__seaotterPickCleanup = null;
@@ -472,17 +641,9 @@ new Promise((resolve) => {
 `;
   void el
     .executeJavaScript(script, true)
-    .then((raw: unknown) => {
-      if (!raw || typeof raw !== 'object') return;
-      const obj = raw as { tag?: unknown; selector?: unknown; text?: unknown; size?: unknown };
-      if (typeof obj.selector !== 'string' || !obj.selector) return;
-      onPicked({
-        viewport,
-        tag: typeof obj.tag === 'string' && obj.tag ? obj.tag : 'element',
-        selector: obj.selector,
-        text: typeof obj.text === 'string' ? obj.text : '',
-        size: typeof obj.size === 'string' ? obj.size : '',
-      });
+    .then((raw: unknown) => buildPickedElementFromRaw(el, raw, viewport))
+    .then((picked) => {
+      if (picked !== null) onPicked(picked);
     })
     .catch(() => {});
 }
@@ -490,6 +651,7 @@ new Promise((resolve) => {
 function PreviewWebview({
   url,
   viewport,
+  workspacePath,
   pickMode,
   reloadNonce,
   navNonce,
@@ -501,6 +663,7 @@ function PreviewWebview({
 }: {
   url: string;
   viewport: 'Desktop (1440×900)' | 'Mobile (390×844)';
+  workspacePath: string;
   pickMode: boolean;
   reloadNonce: number;
   navNonce: number;
@@ -510,6 +673,7 @@ function PreviewWebview({
   onRuntimeErrorsChange: (errors: string[]) => void;
   onPickElement: (picked: PickedPreviewElement) => void;
 }): React.JSX.Element {
+  const healthSlot = viewport.startsWith('Mobile') ? 'mobile' : 'desktop';
   const webviewRef = useRef<WebviewTag | null>(null);
   const readyRef = useRef(false);
   const loadedUrlRef = useRef('');
@@ -541,6 +705,21 @@ function PreviewWebview({
   useEffect(() => {
     latestUrlRef.current = url;
   }, [url]);
+
+  useEffect(() => {
+    if (!workspacePath || !url) return;
+    const currentErrors = runtimeErrorsRef.current;
+    const status = loadError !== null ? 'offline' : currentErrors.length > 0 ? 'runtime-error' : 'healthy';
+    reportPreviewHealthSafe({
+      workspacePath,
+      viewport: healthSlot,
+      status,
+      url,
+      ...(loadError !== null ? { errorCode: loadError.code, errorDescription: loadError.description } : {}),
+      errors: currentErrors,
+      fingerprint: buildErrorFingerprint(url, currentErrors, loadError),
+    });
+  }, [workspacePath, healthSlot, url, loadError]);
 
   useEffect(() => {
     const el = webviewRef.current;
@@ -593,6 +772,16 @@ function PreviewWebview({
       const next = [...runtimeErrorsRef.current, ...items].slice(-20);
       runtimeErrorsRef.current = next;
       onRuntimeErrorsRef.current(next);
+      if (workspacePath && latestUrlRef.current) {
+        reportPreviewHealthSafe({
+          workspacePath,
+          viewport: healthSlot,
+          status: 'runtime-error',
+          url: latestUrlRef.current,
+          errors: next,
+          fingerprint: buildErrorFingerprint(latestUrlRef.current, next, null),
+        });
+      }
     };
 
     const onDidFinishLoad = () => {
@@ -640,7 +829,7 @@ function PreviewWebview({
       el.removeEventListener('did-finish-load', onDidFinishLoad);
       el.removeEventListener('console-message', onConsoleMessage);
     };
-  }, [reloadNonce, viewport]);
+  }, [reloadNonce, viewport, workspacePath, healthSlot]);
 
   useEffect(() => {
     const el = webviewRef.current;
@@ -736,6 +925,10 @@ function PreviewStageView(): React.JSX.Element {
   const profile = useWorkbenchStore((s) => s.profile);
   const setStage = useWorkbenchStore((s) => s.setStage);
   const setupSnapshot = useProjectSetupStore(selectProjectSetupSnapshot);
+  const prodWorkspacePath = useProductionStore((s) => s.workspacePath);
+  const prodStreaming = useProductionStore((s) => s.isStreaming);
+  const workspacePath = profile?.workspacePath ?? '';
+  const isProducing = Boolean(workspacePath) && prodWorkspacePath === workspacePath && prodStreaming;
 
   const frameUrls = Object.values(doc?.nodes ?? {})
     .filter((node) => node.kind === 'browser' && typeof node.content.homeUrl === 'string' && node.content.homeUrl.length > 0)
@@ -757,8 +950,66 @@ function PreviewStageView(): React.JSX.Element {
   const [pickMode, setPickMode] = useState(false);
   const [pickedElement, setPickedElement] = useState<PickedPreviewElement | null>(null);
   const [pickInstruction, setPickInstruction] = useState('');
+  const [autoHealEnabled, setAutoHealEnabled] = useState(true);
+  const [autoHealState, setAutoHealState] = useState<{
+    fingerprint: string;
+    attempts: number;
+    circuitBroken: boolean;
+  }>({ fingerprint: '', attempts: 0, circuitBroken: false });
+  const autoHealRef = useRef<{ fingerprint: string; attempts: number }>({ fingerprint: '', attempts: 0 });
+  const prevProducingRef = useRef(false);
 
   const effectiveUrl = resolveEffectivePreviewUrl(basePreviewUrl, appliedRoute);
+  const combinedErrors = useMemo(
+    () => [...desktopErrors, ...mobileErrors],
+    [desktopErrors, mobileErrors],
+  );
+  const combinedFingerprint = useMemo(
+    () => buildErrorFingerprint(effectiveUrl, combinedErrors, null),
+    [effectiveUrl, combinedErrors],
+  );
+
+  useEffect(() => {
+    const justFinishedTurn = prevProducingRef.current && !isProducing;
+    prevProducingRef.current = isProducing;
+    if (!effectiveUrl || combinedErrors.length === 0) {
+      if (autoHealRef.current.fingerprint !== '' || autoHealRef.current.attempts !== 0) {
+        autoHealRef.current = { fingerprint: '', attempts: 0 };
+        setAutoHealState({ fingerprint: '', attempts: 0, circuitBroken: false });
+      }
+      return;
+    }
+    if (!autoHealEnabled || isProducing) return;
+    if (autoHealRef.current.fingerprint === combinedFingerprint && !justFinishedTurn) return;
+
+    const decision = nextAutoHealDecision(autoHealRef.current, combinedFingerprint);
+    if (decision.action === 'circuit-broken') {
+      setAutoHealState({
+        fingerprint: combinedFingerprint,
+        attempts: decision.attempts,
+        circuitBroken: true,
+      });
+      return;
+    }
+    if (decision.action === 'dispatch') {
+      autoHealRef.current = { fingerprint: combinedFingerprint, attempts: decision.attempts };
+      setAutoHealState({
+        fingerprint: combinedFingerprint,
+        attempts: decision.attempts,
+        circuitBroken: false,
+      });
+      const latestErrors = combinedErrors.slice(-4).join('\n');
+      dispatchWorkbenchPrompt(
+        `[Auto-Heal Attempt ${String(decision.attempts)}/${String(AUTO_HEAL_MAX_ATTEMPTS)}] Live Preview at ${effectiveUrl} logged runtime errors:\n\n\`\`\`\n${latestErrors}\n\`\`\`\n\nDiagnose and fix the root cause, then call \`get_preview_errors\` to confirm the preview is healthy.`,
+      );
+    }
+  }, [autoHealEnabled, isProducing, effectiveUrl, combinedErrors, combinedFingerprint]);
+
+  const handleResetAutoHeal = (): void => {
+    autoHealRef.current = { fingerprint: '', attempts: 0 };
+    setAutoHealState({ fingerprint: '', attempts: 0, circuitBroken: false });
+  };
+
   const handlePickedElement = (picked: PickedPreviewElement): void => {
     setPickMode(false);
     setPickedElement(picked);
@@ -768,8 +1019,16 @@ function PreviewStageView(): React.JSX.Element {
     const detail = pickInstruction.trim() || 'Refine the layout, styling, and responsiveness of this element.';
     const textHint = pickedElement.text ? ` (text: "${pickedElement.text}")` : '';
     const sizeHint = pickedElement.size ? `, rendered size ${pickedElement.size}` : '';
+    const sourceLine = pickedElement.sourceHint ? `\nSource/Test hint: \`${pickedElement.sourceHint}\`` : '';
+    const styleLine = pickedElement.styles
+      ? `\nComputed styles: font=${pickedElement.styles.fontSize}/${pickedElement.styles.fontWeight}, lineHeight=${pickedElement.styles.lineHeight}, display=${pickedElement.styles.display}, flexWrap=${pickedElement.styles.flexWrap}, whiteSpace=${pickedElement.styles.whiteSpace}, padding=${pickedElement.styles.padding}, color=${pickedElement.styles.color}, bg=${pickedElement.styles.backgroundColor}`
+      : '';
+    const diagLine =
+      pickedElement.diagnostics && pickedElement.diagnostics.length > 0
+        ? `\nLayout diagnostics: ${pickedElement.diagnostics.join('; ')}`
+        : '';
     dispatchWorkbenchPrompt(
-      `[Visual Pick in ${pickedElement.viewport} at ${effectiveUrl}]\nTarget element: \`<${pickedElement.tag}>\` selector \`${pickedElement.selector}\`${textHint}${sizeHint}\n\nRequested change: ${detail}`,
+      `[Visual Pick in ${pickedElement.viewport} at ${effectiveUrl}]\nTarget element: \`<${pickedElement.tag}>\` selector \`${pickedElement.selector}\`${textHint}${sizeHint}${sourceLine}${styleLine}${diagLine}\n\nRequested change: ${detail}`,
     );
     setPickInstruction('');
     setPickedElement(null);
@@ -828,6 +1087,22 @@ function PreviewStageView(): React.JSX.Element {
                 >
                   Go
                 </button>
+                <button
+                  type="button"
+                  className={autoHealEnabled ? 'wb-badge wb-badge-ok' : 'wb-badge'}
+                  data-testid="preview-auto-heal-toggle"
+                  style={{ border: '1px solid var(--color-border, #e4e4e7)', cursor: 'pointer', height: 28, padding: '0 9px' }}
+                  onClick={() => setAutoHealEnabled((v) => !v)}
+                  title="Automatically send captured runtime errors to AI (stops after 2 identical attempts)"
+                >
+                  {autoHealState.circuitBroken
+                    ? 'Auto-heal paused'
+                    : autoHealState.attempts > 0 && combinedErrors.length > 0
+                      ? `Auto-heal ${String(autoHealState.attempts)}/${String(AUTO_HEAL_MAX_ATTEMPTS)}`
+                      : autoHealEnabled
+                        ? 'Auto-heal On'
+                        : 'Auto-heal Off'}
+                </button>
                 <Tooltip content={pickMode ? 'Cancel Element Picker' : 'Pick Element in Preview to Edit with AI'} placement="below">
                   <button
                     type="button"
@@ -876,6 +1151,50 @@ function PreviewStageView(): React.JSX.Element {
           </div>
         </div>
 
+        {autoHealState.circuitBroken && combinedErrors.length > 0 && (
+          <div
+            className="wb-card"
+            data-testid="preview-circuit-breaker-banner"
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: 8,
+              padding: '9px 12px',
+              borderColor: '#d97706',
+              background: '#fffbeb',
+              fontSize: 12,
+            }}
+          >
+            <span style={{ color: '#92400e', fontWeight: 550 }}>
+              {`Auto-fix paused after ${String(AUTO_HEAL_MAX_ATTEMPTS)} attempts on the same runtime error — inspect details, Undo Turn, or retry manually.`}
+            </span>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <button
+                type="button"
+                className="wb-btn-secondary"
+                style={{ height: 26, padding: '0 9px', fontSize: 11.5 }}
+                onClick={handleResetAutoHeal}
+              >
+                Reset Auto-Heal
+              </button>
+              <button
+                type="button"
+                className="wb-btn-primary"
+                style={{ height: 26, padding: '0 10px', fontSize: 11.5 }}
+                onClick={() =>
+                  dispatchWorkbenchPrompt(
+                    `Live Preview at ${effectiveUrl} still logs runtime errors after ${String(AUTO_HEAL_MAX_ATTEMPTS)} auto-heal attempts:\n\n\`\`\`\n${combinedErrors.slice(-4).join('\n')}\n\`\`\`\n\nTake a fresh approach to fix the root cause.`,
+                  )
+                }
+              >
+                Ask AI to Fix
+              </button>
+            </div>
+          </div>
+        )}
+
         {pickMode && effectiveUrl && (
           <div
             className="wb-card"
@@ -914,11 +1233,40 @@ function PreviewStageView(): React.JSX.Element {
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', fontSize: 12 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 12 }}>
+                {pickedElement.thumbnailDataUrl && (
+                  <img
+                    src={pickedElement.thumbnailDataUrl}
+                    alt={`Picked ${pickedElement.tag} element`}
+                    style={{
+                      width: 56,
+                      height: 36,
+                      objectFit: 'contain',
+                      borderRadius: 5,
+                      border: '1px solid var(--color-border, #e4e4e7)',
+                      background: '#fafafa',
+                    }}
+                  />
+                )}
                 <span className="wb-badge wb-badge-info">{pickedElement.viewport}</span>
                 <code className="wb-mono" style={{ fontSize: 11.5, padding: '2px 6px', borderRadius: 4, background: '#f4f4f5' }}>
                   {pickedElement.selector}
                 </code>
+                {pickedElement.size && (
+                  <span className="wb-badge" style={{ background: '#f4f4f5', color: '#3f3f46' }}>
+                    {pickedElement.size}
+                  </span>
+                )}
+                {pickedElement.styles?.fontSize && (
+                  <span className="wb-badge" style={{ background: '#f4f4f5', color: '#3f3f46' }}>
+                    {`${pickedElement.styles.fontSize} · ${pickedElement.styles.whiteSpace || 'normal'}`}
+                  </span>
+                )}
+                {pickedElement.diagnostics?.map((diag) => (
+                  <span key={diag} className="wb-badge wb-badge-warn">
+                    {diag}
+                  </span>
+                ))}
                 {pickedElement.text && (
                   <span style={{ color: 'var(--color-text-secondary)', fontSize: 11.5 }}>
                     {`"${pickedElement.text}"`}
@@ -1021,6 +1369,7 @@ function PreviewStageView(): React.JSX.Element {
                 <PreviewWebview
                   url={effectiveUrl}
                   viewport="Desktop (1440×900)"
+                  workspacePath={workspacePath}
                   pickMode={pickMode}
                   reloadNonce={reloadNonce}
                   navNonce={navNonce}
@@ -1076,6 +1425,7 @@ function PreviewStageView(): React.JSX.Element {
                 <PreviewWebview
                   url={effectiveUrl}
                   viewport="Mobile (390×844)"
+                  workspacePath={workspacePath}
                   pickMode={pickMode}
                   reloadNonce={reloadNonce}
                   navNonce={navNonce}

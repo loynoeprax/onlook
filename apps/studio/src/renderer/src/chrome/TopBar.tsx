@@ -86,6 +86,8 @@ function StageIconButton({
   const meta = WORKBENCH_STAGE_META[stageKey];
   const hover = useHoverExpansion();
   const Glyph = meta.Glyph;
+  const isCoreStage = stageKey === 'design' || stageKey === 'preview';
+  const isQuiet = !isCoreStage && !isActive && status === 'idle';
 
   return (
     <Tooltip
@@ -100,6 +102,7 @@ function StageIconButton({
         className="wb-stage-tab"
         data-stage={stageKey}
         data-active={isActive ? 'true' : undefined}
+        data-quiet={isQuiet ? 'true' : undefined}
         aria-label={meta.label}
         aria-current={isActive ? 'page' : undefined}
         onClick={onSelect}

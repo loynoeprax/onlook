@@ -189,6 +189,7 @@ const READ_ONLY_STUDIO_LEAVES: ReadonlySet<string> = new Set([
   'capture_frame',
   'get_project_setup',
   'get_living_spec',
+  'get_preview_errors',
   'read_sample',
   'get_onlook_guide',
   'list_projects',

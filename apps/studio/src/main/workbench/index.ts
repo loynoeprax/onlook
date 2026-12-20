@@ -24,6 +24,7 @@ import {
   getLivingSpec,
   saveLivingSpec,
 } from './spec-store.js';
+import { getPreviewHealth, reportPreviewHealth } from './preview-health.js';
 import { setSpecChangeListener, stopAllSpecWatchers } from './spec-watcher.js';
 import {
   checkGhCliStatus,
@@ -189,5 +190,14 @@ export function registerWorkbenchHandlers(): void {
   handle(IPC_INVOKE.workbenchCreatePr, (event, request) => {
     const workspacePath = assertWorkbenchAccess(event.sender.id, request.workspacePath);
     return createWorkspacePullRequest({ ...request, workspacePath });
+  });
+  handle(IPC_INVOKE.workbenchReportPreviewHealth, (event, request) => {
+    const workspacePath = assertWorkbenchAccess(event.sender.id, request.workspacePath);
+    reportPreviewHealth({ ...request, workspacePath });
+    return { ok: true as const };
+  });
+  handle(IPC_INVOKE.workbenchGetPreviewHealth, (event, request) => {
+    const workspacePath = assertWorkbenchAccess(event.sender.id, request.workspacePath);
+    return getPreviewHealth(workspacePath);
   });
 }
