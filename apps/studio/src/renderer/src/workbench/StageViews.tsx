@@ -796,8 +796,11 @@ function PreviewWebview({
 
     const onConsoleMessage = (rawEvent: Event) => {
       const ev = rawEvent as Event & { level?: number; message?: string };
-      if (typeof ev.level === 'number' && ev.level >= 2) {
+      // Electron ConsoleMessageEvent levels: 0=verbose, 1=info, 2=warning, 3=error.
+      // Only treat real runtime errors (level >= 3) as errors so warnings never trigger Auto-Heal.
+      if (typeof ev.level === 'number' && ev.level >= 3) {
         const cleanMsg = (ev.message ?? '').trim() || 'Runtime console error';
+        if (cleanMsg.includes('Electron Security Warning')) return;
         pushRuntimeErrors([cleanMsg]);
       }
     };

@@ -422,7 +422,7 @@ export function RepoImportModal({
               <div className="wb-card" style={{ padding: 14, gap: 6 }}>
                 <div style={{ fontWeight: 600 }}>Blank Interactive Demo</div>
                 <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', lineHeight: 1.5 }}>
-                  Initialize a standalone React + Vite sandbox with a live dev server on the SeaOtter canvas without touching any existing repository.
+                  Initialize a standalone web sandbox with a live dev server on the SeaOtter canvas without touching any existing repository.
                 </div>
               </div>
             ) : tab === 'new-github' ? (
