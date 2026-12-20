@@ -249,10 +249,16 @@ export function useAgentSession(expectedCwd?: string): AgentSessionHandle {
       const connectionAtRead = connectionRevision;
       if (model.sessionId !== sessionId) { pending.length = 0; reads.clear(); }
       model.reset(sessionId);
+      publish();
       scheduler.schedule();
       setSessionCwd(cwd);
       announcedConnectionPending = sessionId !== undefined;
-      if (sessionId === undefined) return;
+      if (sessionId === undefined) {
+        setIsStreaming(false);
+        setPen(undefined);
+        setPause({ turnWaitedMs: 0 });
+        return;
+      }
       // A live session re-announced after the mount read sends no rows of its own (ONL-2456).
       void read(model.read()).then((snapshot) => {
         if (snapshot && !disposed && announcement === announcementRevision && connectionAtRead === connectionRevision && snapshot.sessionId === sessionId) {

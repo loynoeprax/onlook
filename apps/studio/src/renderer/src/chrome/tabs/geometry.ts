@@ -3,7 +3,7 @@ export const TAB_HEIGHT = 36;
 export const TAB_WIDTH = 200;
 
 /** Not from the design, which draws one width: eight characters of a real name read at the floor. Re-derive if the label's type changes; REGISTER.md §19. */
-export const MIN_TAB_WIDTH = 128;
+export const MIN_TAB_WIDTH = 164;
 
 export const TAB_PADDING_INLINE = 12;
 
@@ -14,7 +14,7 @@ export const STATUS_DOT_GAP = 6;
 /** Overlays the label's faded tail rather than taking width from it. */
 export const CLOSE_SIZE = 24;
 
-export const LABEL_FADE = 16;
+export const LABEL_FADE = 22;
 
 /** 0.5 divider + 5 + the 32 chip + 4: off-centre deliberately, the divider carries visual weight. */
 export const PLUS_WIDTH = 41;

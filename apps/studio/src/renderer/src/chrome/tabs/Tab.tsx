@@ -259,6 +259,7 @@ export function Tab({
         <span
           style={{ ...LABEL_BOX, maskImage: fadeMask(overlayWidth), WebkitMaskImage: fadeMask(overlayWidth) }}
           data-testid={`tab-label-${tab.id}`}
+          title={shownName}
         >
           <ShimmerText
             isActive={isWorking && !isActive}
