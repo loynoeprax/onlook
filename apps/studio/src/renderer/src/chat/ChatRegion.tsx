@@ -1692,14 +1692,16 @@ export function ChatRegion({
           >
             <span
               style={{
+                flex: '1 1 auto',
+                minWidth: 0,
                 color: 'var(--color-text-secondary, #52525b)',
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
                 whiteSpace: 'nowrap',
               }}
-              title={latestTurnCheckpoint ? latestTurnCheckpoint.label : 'No snapshot captured for this turn — use History to roll back an earlier turn'}
+              title={latestTurnCheckpoint ? `Checkpoint · ${latestTurnCheckpoint.label}` : 'No snapshot captured for this turn — use History to roll back an earlier turn'}
             >
-              {latestTurnCheckpoint ? `Checkpoint · ${latestTurnCheckpoint.label}` : 'No snapshot for this turn'}
+              {latestTurnCheckpoint ? latestTurnCheckpoint.label : 'No snapshot'}
             </span>
             <div style={{ display: 'flex', gap: 5, flexShrink: 0 }}>
               {(turnCheckpoints.length > 1 || latestTurnCheckpoint === null) && (

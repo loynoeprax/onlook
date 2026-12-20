@@ -359,7 +359,7 @@ export function RepoImportModal({
       data-testid="workbench-import-modal"
     >
       {isOpen && (
-        <div className="wb-modal-shell">
+        <div className="wb-modal-shell" style={{ minHeight: 380 }}>
           <div className="wb-modal-head">
             <div>
               <div style={{ fontSize: 14, fontWeight: 650 }}>Open or Create Project</div>
