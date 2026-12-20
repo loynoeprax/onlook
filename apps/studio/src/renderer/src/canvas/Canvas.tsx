@@ -526,6 +526,8 @@ export function Canvas({
   const serverEntries = useServerStore((state) => state.entries);
   const serverPending = useServerStore((state) => state.pending);
   const serverStopPressed = useServerStore((state) => state.stopPressed);
+  const liveServerEntry = serverEntries.find((s) => s.status === 'running' || s.ports.some((p) => p.measured === 'live'));
+  const livePreviewPort = liveServerEntry?.ports.find((p) => p.measured === 'live')?.port ?? liveServerEntry?.port;
   const projectSetup = useProjectSetupStore(selectProjectSetupSnapshot);
   const hasSavedSetup = projectSetup?.saved != null;
   /** `hasStarter` bypasses `canRun`: a press on Studio's own starter is main's to act on and needs no session (ONL-2152). */
@@ -907,6 +909,8 @@ export function Canvas({
           isCaptionHidden={isCopyYielding && isInspireTipShown && emptyState.kind === 'ready'}
           hasChat={unlockedInPlace}
           onPick={sendIdea}
+          livePreviewPort={hasWorkbench ? livePreviewPort : undefined}
+          onOpenPreview={() => void useWorkbenchStore.getState().setStage('preview')}
         />
       </CanvasCenter>
       <CanvasCenter style={{ pointerEvents: 'none' }}>

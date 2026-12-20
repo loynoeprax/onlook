@@ -359,7 +359,10 @@ function FlowCanvasInner<T extends Record<string, unknown>>({
     setLayouted(next);
     lastLayoutKeyRef.current = structureKey;
     requestAnimationFrame(() => {
-      void fitView({ padding: 0.16, duration: 180 });
+      void fitView({ padding: 0.14, duration: 180 });
+      window.setTimeout(() => {
+        void fitView({ padding: 0.14, duration: 0 });
+      }, 90);
     });
   }, [rawNodes, edges, dimsFor, spacing, preserveOrder, structureKey, fitView]);
 
@@ -402,8 +405,8 @@ function FlowCanvasInner<T extends Record<string, unknown>>({
         zoomOnScroll={false}
         preventScrolling={false}
         fitView
-        fitViewOptions={{ padding: 0.16 }}
-        minZoom={0.55}
+        fitViewOptions={{ padding: 0.14 }}
+        minZoom={0.28}
         maxZoom={1.6}
         proOptions={{ hideAttribution: true }}
       >

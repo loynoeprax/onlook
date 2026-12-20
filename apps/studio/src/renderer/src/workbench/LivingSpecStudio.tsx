@@ -378,7 +378,8 @@ export function LivingSpecStudio(): React.JSX.Element {
       if (!cur) return;
       const popW = 280;
       const left = Math.min(Math.max(12, rect.left), window.innerWidth - popW - 12);
-      const top = Math.max(12, Math.min(rect.bottom + 6, window.innerHeight - 116));
+      const aboveTop = rect.top - 48;
+      const top = aboveTop >= 60 ? aboveTop : Math.max(12, Math.min(rect.bottom + 6, window.innerHeight - 116));
       setMarkup({ target, left, top });
       setNoteDraft(cur.mark ?? '');
       setNoteOpen(false);

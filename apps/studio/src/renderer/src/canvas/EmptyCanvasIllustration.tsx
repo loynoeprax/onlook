@@ -654,12 +654,16 @@ function EmptyCanvasIllustration({
   leaving,
   isCaptionHidden,
   hasChat,
+  livePreviewPort,
+  onOpenPreview,
 }: {
   state: Illustrated;
   copyingSince: number | undefined;
   leaving: boolean;
   isCaptionHidden: boolean;
   hasChat: boolean;
+  livePreviewPort?: number;
+  onOpenPreview?: () => void;
 }) {
   const long = useLongCopy(copyingSince);
   const fade: CSSProperties = { width: '100%', opacity: leaving || isCaptionHidden ? 0 : 1, transition: morph(['opacity']) };
@@ -698,6 +702,49 @@ function EmptyCanvasIllustration({
             <CaptionLine text={body} />
           </Text>
         )}
+        {state.kind === 'ready' && livePreviewPort !== undefined && onOpenPreview && (
+          <div
+            style={{
+              ...fade,
+              marginTop: 10,
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 8,
+              pointerEvents: leaving || isCaptionHidden ? 'none' : 'auto',
+            }}
+          >
+            <span
+              style={{
+                fontSize: 11.5,
+                fontFamily: 'JetBrains Mono Variable, JetBrains Mono, ui-monospace, monospace',
+                color: '#047857',
+                background: '#ecfdf5',
+                borderRadius: 999,
+                padding: '3px 9px',
+              }}
+            >
+              {`Live :${String(livePreviewPort)}`}
+            </span>
+            <button
+              type="button"
+              onClick={onOpenPreview}
+              style={{
+                appearance: 'none',
+                border: '1px solid var(--color-border, #e4e4e7)',
+                background: '#ffffff',
+                color: '#18181b',
+                borderRadius: 7,
+                padding: '4px 10px',
+                fontSize: 11.5,
+                fontWeight: 550,
+                cursor: 'pointer',
+              }}
+            >
+              Open Preview
+            </button>
+          </div>
+        )}
       </Stack>
     </Stack>
   );
@@ -719,6 +766,8 @@ export const EmptyCanvasSlot = memo(function EmptyCanvasSlot({
   isCaptionHidden = false,
   hasChat = true,
   onPick,
+  livePreviewPort,
+  onOpenPreview,
 }: {
   state: EmptyCanvasState;
   copyStartedAt: number | undefined;
@@ -727,6 +776,8 @@ export const EmptyCanvasSlot = memo(function EmptyCanvasSlot({
   isCaptionHidden?: boolean;
   hasChat?: boolean;
   onPick?: (kind: IdeaKind) => Promise<boolean>;
+  livePreviewPort?: number;
+  onOpenPreview?: () => void;
 }) {
   const [held, setHeld] = useState({ state, since: copyStartedAt });
   const changed = held.since !== copyStartedAt || !sameState(held.state, state);
@@ -744,5 +795,15 @@ export const EmptyCanvasSlot = memo(function EmptyCanvasSlot({
       </div>
     );
   }
-  return <EmptyCanvasIllustration state={held.state} copyingSince={held.since} leaving={!presence.visible} isCaptionHidden={isCaptionHidden} hasChat={hasChat} />;
+  return (
+    <EmptyCanvasIllustration
+      state={held.state}
+      copyingSince={held.since}
+      leaving={!presence.visible}
+      isCaptionHidden={isCaptionHidden}
+      hasChat={hasChat}
+      livePreviewPort={livePreviewPort}
+      onOpenPreview={onOpenPreview}
+    />
+  );
 });

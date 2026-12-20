@@ -198,6 +198,7 @@ export function ReleaseWorkbenchStudio({
   const workspace = useWorkspaceStore((s) => s.workspace);
   const profile = useWorkbenchStore((s) => s.profile);
   const diffReport = useWorkbenchStore((s) => s.diffReport);
+  const verifyResult = useWorkbenchStore((s) => s.verifyResult);
   const refreshDiff = useWorkbenchStore((s) => s.refreshDiff);
   const saveProfile = useWorkbenchStore((s) => s.saveProfile);
   const setStage = useWorkbenchStore((s) => s.setStage);
@@ -400,6 +401,7 @@ export function ReleaseWorkbenchStudio({
   const ahead = overview?.ahead ?? gitRow?.measurement.ahead ?? 0;
   const behind = overview?.behind ?? gitRow?.measurement.behind ?? 0;
   const repoSlug = overview?.repoSlug || gitRow?.measurement.repo;
+  const hasRemote = Boolean(repoSlug) || gitRow?.measurement.origin === 'github' || gitRow?.measurement.origin === 'other';
   const latestWorkflow = overview?.workflows[0];
   const criteria = profile?.acceptanceCriteria ?? [];
   const passedCriteria = criteria.filter((c) => c.status === 'passed').length;
@@ -823,8 +825,22 @@ export function ReleaseWorkbenchStudio({
                   onClick={() => void setStage('test')}
                 >
                   <span className="wb-test-kpi-label">Test Sign-off</span>
-                  <span className={failedCriteria > 0 ? 'wb-rel-gate-val wb-rel-tone-danger' : 'wb-rel-gate-val'}>
-                    {criteria.length === 0 ? 'Pending' : `${passedCriteria} / ${criteria.length} passed`}
+                  <span
+                    className={
+                      failedCriteria > 0 || (verifyResult && !verifyResult.ok)
+                        ? 'wb-rel-gate-val wb-rel-tone-danger'
+                        : verifyResult?.ok && criteria.length === 0
+                          ? 'wb-rel-gate-val wb-rel-tone-ok'
+                          : 'wb-rel-gate-val'
+                    }
+                  >
+                    {criteria.length > 0
+                      ? `${passedCriteria} / ${criteria.length} passed`
+                      : verifyResult
+                        ? verifyResult.ok
+                          ? 'Auto Passed'
+                          : 'Auto Failed'
+                        : 'Pending'}
                   </span>
                 </button>
                 <div className="wb-rel-gate-tile">
@@ -855,7 +871,7 @@ export function ReleaseWorkbenchStudio({
 
               <div className="wb-card">
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                  <span style={{ fontWeight: 650 }}>Commit &amp; Push</span>
+                  <span style={{ fontWeight: 650 }}>{hasRemote ? 'Commit & Push' : 'Commit Locally'}</span>
                   <button
                     type="button"
                     className="wb-btn-secondary"
@@ -870,25 +886,38 @@ export function ReleaseWorkbenchStudio({
                   className="wb-input"
                   value={commitMessage}
                   onChange={(e) => setCommitMessage(e.target.value)}
-                  placeholder={`e.g. feat(${workspace?.sourceRepoName ?? 'studio'}): ship desktop and mobile UI`}
+                  placeholder={`e.g. feat(${repoName}): ship desktop and mobile UI`}
                 />
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                  <button
-                    type="button"
-                    className="wb-btn-primary"
-                    disabled={committing || !isProjectReady}
-                    onClick={() => void handleCommit(true)}
-                  >
-                    {committing ? 'Committing…' : 'Commit & Push'}
-                  </button>
-                  <button
-                    type="button"
-                    className="wb-btn-secondary"
-                    disabled={committing || !isProjectReady}
-                    onClick={() => void handleCommit(false)}
-                  >
-                    Commit Locally
-                  </button>
+                  {hasRemote ? (
+                    <>
+                      <button
+                        type="button"
+                        className="wb-btn-primary"
+                        disabled={committing || !isProjectReady}
+                        onClick={() => void handleCommit(true)}
+                      >
+                        {committing ? 'Committing…' : 'Commit & Push'}
+                      </button>
+                      <button
+                        type="button"
+                        className="wb-btn-secondary"
+                        disabled={committing || !isProjectReady}
+                        onClick={() => void handleCommit(false)}
+                      >
+                        Commit Locally
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      className="wb-btn-primary"
+                      disabled={committing || !isProjectReady}
+                      onClick={() => void handleCommit(false)}
+                    >
+                      {committing ? 'Committing…' : 'Commit Locally'}
+                    </button>
+                  )}
                   {latestWorkflow && (
                     <button
                       type="button"
@@ -1126,7 +1155,11 @@ export function ReleaseWorkbenchStudio({
                   <span style={{ fontWeight: 650 }}>Pull Request</span>
                   <span className="wb-badge wb-badge-neutral wb-mono">{branchLabel}</span>
                 </div>
-                {branchLabel === 'main' || branchLabel === 'master' ? (
+                {!hasRemote ? (
+                  <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', lineHeight: 1.45 }}>
+                    Local-only project — connect a GitHub remote repository in the Branch menu to push commits and open Pull Requests.
+                  </div>
+                ) : branchLabel === 'main' || branchLabel === 'master' ? (
                   <div style={{ fontSize: 12, color: 'var(--color-text-secondary)', lineHeight: 1.45 }}>
                     {`On default branch ${branchLabel} — switch to a feature branch in Branch menu to open a Pull Request`}
                   </div>
