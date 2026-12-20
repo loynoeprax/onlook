@@ -344,6 +344,22 @@ export function BuildBlueprintStudio({
     flashToast('Technical decision locked.');
   };
 
+  const handleLockAllRecommended = () => {
+    if (!spec) return;
+    const list = spec.techDecisions ?? [];
+    let lockedAny = 0;
+    const nextDecisions = list.map((d) => {
+      if (d.locked) return d;
+      const picked = d.options.find((o) => o.recommended) ?? d.options.find((o) => o.id === d.selectedOptionId) ?? d.options[0];
+      if (!picked) return d;
+      lockedAny += 1;
+      return { ...d, selectedOptionId: picked.id, locked: true, struck: false };
+    });
+    if (lockedAny === 0) return;
+    void persist({ ...spec, techDecisions: nextDecisions });
+    flashToast(`Locked ${lockedAny} recommended decision${lockedAny === 1 ? '' : 's'}.`);
+  };
+
   const handleActivateSec = () => {
     if (!spec) return;
     if (spec.activeFacets.includes('sec')) {
@@ -595,9 +611,22 @@ export function BuildBlueprintStudio({
                     <span className="wb-spec-facet-icon"><RailDecisionsGlyph size={14} /></span>
                     <h2 className="wb-spec-facet-title">Technical Decisions Gate</h2>
                   </div>
-                  <span className="wb-spec-facet-meta">
-                    {lockedDecisionsCount} / {decisions.length} locked
-                  </span>
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                    {decisions.length > 0 && lockedDecisionsCount < decisions.length && (
+                      <button
+                        type="button"
+                        className="wb-btn-secondary"
+                        style={{ height: 24, padding: '0 8px', fontSize: 11 }}
+                        data-testid="bp-lock-all-recommended"
+                        onClick={handleLockAllRecommended}
+                      >
+                        Lock All Recommended
+                      </button>
+                    )}
+                    <span className="wb-spec-facet-meta">
+                      {lockedDecisionsCount} / {decisions.length} locked
+                    </span>
+                  </div>
                 </div>
                 <div className="wb-bp-decision-list">
                   {decisions.map((dec) => (

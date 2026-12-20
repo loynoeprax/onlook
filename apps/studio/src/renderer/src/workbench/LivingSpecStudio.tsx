@@ -14,6 +14,7 @@ import {
   GlyphTextLines,
 } from '../icons/glyphs.js';
 import { studio } from '../bridge.js';
+import { useProductionStore } from './productionStore.js';
 import { useWorkbenchStore } from './store.js';
 import { SpecArchDiagram, SpecErDiagram, SpecFlowDiagram, type MarkupSelectPayload } from './SpecDiagrams.js';
 import './workbench.css';
@@ -263,6 +264,16 @@ export function LivingSpecStudio(): React.JSX.Element {
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const currentScopeRef = useRef(scopeKey);
+  const prodWorkspacePath = useProductionStore((s) => s.workspacePath);
+  const prodStreaming = useProductionStore((s) => s.isStreaming);
+  const isSpecGenerating = Boolean(workspacePath) && prodWorkspacePath === workspacePath && prodStreaming;
+  const isSpecEmpty =
+    spec !== null &&
+    spec.items.length === 0 &&
+    (spec.blocks ?? []).length === 0 &&
+    spec.flowNodes.length === 0 &&
+    spec.archNodes.length === 0 &&
+    spec.entities.length === 0;
 
   useEffect(() => {
     currentScopeRef.current = scopeKey;
@@ -850,16 +861,18 @@ export function LivingSpecStudio(): React.JSX.Element {
           </span>
         </div>
         <div className="wb-spec-top-actions">
-          <button
-            type="button"
-            className="wb-btn-secondary"
-            style={{ height: 28, padding: '0 10px', fontSize: 11.5, gap: 5 }}
-            data-testid="spec-scan-workspace-ai"
-            onClick={handleScanWorkspaceWithAi}
-          >
-            <GlyphSparkles mode="raw" size={13} color="inherit" />
-            <span>Scan Workspace with AI</span>
-          </button>
+          {!isSpecEmpty && (
+            <button
+              type="button"
+              className="wb-btn-secondary"
+              style={{ height: 28, padding: '0 10px', fontSize: 11.5, gap: 5 }}
+              data-testid="spec-scan-workspace-ai"
+              onClick={handleScanWorkspaceWithAi}
+            >
+              <GlyphSparkles mode="raw" size={13} color="inherit" />
+              <span>Scan Workspace with AI</span>
+            </button>
+          )}
           {hasRevisions && (
             <Tooltip content={showDiff ? 'Hide Revision Diff' : 'Show Revision Diff'} placement="below">
               <button
@@ -887,12 +900,13 @@ export function LivingSpecStudio(): React.JSX.Element {
               </button>
             </Tooltip>
           )}
-          <Tooltip content="Hand off to Design" placement="below">
+          <Tooltip content="Hand off Spec to Design canvas" placement="below">
             <button
               type="button"
               className="wb-stage-icon-btn"
               data-tone="primary"
-              aria-label="Hand off to Design"
+              aria-label="Hand off Spec to Design canvas"
+              title="Hand off to Design"
               onClick={() => void handleHandOffToDesign()}
             >
               <GlyphStageDesign mode="raw" size={16} color="inherit" />
@@ -980,11 +994,7 @@ export function LivingSpecStudio(): React.JSX.Element {
               {spec.thesis.answer && <div className="wb-spec-answer" style={{ marginLeft: 0 }}>AI: {spec.thesis.answer}</div>}
             </div>
 
-            {spec.items.length === 0 &&
-            (spec.blocks ?? []).length === 0 &&
-            spec.flowNodes.length === 0 &&
-            spec.archNodes.length === 0 &&
-            spec.entities.length === 0 ? (
+            {isSpecEmpty ? (
               <div
                 className="wb-card"
                 data-testid="living-spec-empty-state"
@@ -995,21 +1005,32 @@ export function LivingSpecStudio(): React.JSX.Element {
                   gap: 10,
                 }}
               >
-                <div style={{ fontSize: 13, fontWeight: 650, color: 'var(--color-text-primary, #18181b)' }}>
-                  Living Spec starts blank — grow rules from real code &amp; conversation
-                </div>
+                {isSpecGenerating ? (
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 650, color: 'var(--color-text-primary, #18181b)' }}>
+                    <span className="wb-breathe-dot" style={{ width: 6.5, height: 6.5 }} aria-hidden="true" />
+                    <span>Generating Living Spec in Project Chat…</span>
+                  </div>
+                ) : (
+                  <div style={{ fontSize: 13, fontWeight: 650, color: 'var(--color-text-primary, #18181b)' }}>
+                    Living Spec starts blank — grow rules from real code &amp; conversation
+                  </div>
+                )}
                 <div style={{ fontSize: 12, color: 'var(--color-text-secondary, #52525b)', lineHeight: 1.5 }}>
-                  No pre-filled templates or fake constraints are injected into AI prompts. Start building in Project Chat first, or extract 3–5 concise constraints directly from your current workspace files.
+                  {isSpecGenerating
+                    ? 'Drafting structured brief, copy, architecture boundaries, and data entities directly from your prompt and workspace files.'
+                    : 'No pre-filled templates or fake constraints are injected into AI prompts. Start building in Project Chat first, or extract 3–5 concise constraints directly from your current workspace files.'}
                 </div>
-                <button
-                  type="button"
-                  className="wb-btn-primary"
-                  style={{ height: 30, padding: '0 12px', fontSize: 12, gap: 6 }}
-                  onClick={handleScanWorkspaceWithAi}
-                >
-                  <GlyphSparkles mode="raw" size={13} color="inherit" />
-                  <span>Extract Real Constraints with AI</span>
-                </button>
+                {!isSpecGenerating && (
+                  <button
+                    type="button"
+                    className="wb-btn-primary"
+                    style={{ height: 30, padding: '0 12px', fontSize: 12, gap: 6 }}
+                    onClick={handleScanWorkspaceWithAi}
+                  >
+                    <GlyphSparkles mode="raw" size={13} color="inherit" />
+                    <span>Extract Real Constraints with AI</span>
+                  </button>
+                )}
               </div>
             ) : (
               shownFacets.map((f) => {

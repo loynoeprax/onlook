@@ -11,6 +11,14 @@ const COLOURS = [
   'slate',
   'violet',
   'copper',
+  'coral',
+  'ochre',
+  'cedar',
+  'flint',
+  'quartz',
+  'olive',
+  'bronze',
+  'azure',
 ] as const;
 
 const BIRDS = [
@@ -24,6 +32,14 @@ const BIRDS = [
   'avocet',
   'merlin',
   'redstart',
+  'falcon',
+  'curlew',
+  'harrier',
+  'linnet',
+  'pipit',
+  'sandpiper',
+  'tern',
+  'gannet',
 ] as const;
 
 function pick<T>(items: readonly T[]): T {
