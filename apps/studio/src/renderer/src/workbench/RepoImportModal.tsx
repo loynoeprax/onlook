@@ -80,6 +80,36 @@ async function safeCheckGhCli(): Promise<GhCliStatusResult | null> {
   }
 }
 
+async function safeRenameProject(workspacePath: string, name: string): Promise<{ ok: boolean; name?: string }> {
+  try {
+    return await studio().rename({ target: 'project', workspacePath, name });
+  } catch {
+    return { ok: false };
+  }
+}
+
+async function safeCreateBlankWorkspace(): Promise<
+  | { ok: true; workspace: WorkspaceCreated }
+  | { ok: false; canceled?: boolean; error: string }
+> {
+  try {
+    const result = await studio().workspaceCreateBlank({ entryPoint: 'projects', openInNewTab: true });
+    if (!result.ok) {
+      return {
+        ok: false,
+        canceled: result.canceled,
+        error: result.explanation ?? result.detail ?? 'Failed to create blank demo project.',
+      };
+    }
+    return { ok: true, workspace: result.workspace };
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : 'Failed to create blank demo project.',
+    };
+  }
+}
+
 async function safeImportCustomRepo(req: RepoImportCustomRequest): Promise<RepoImportCustomResult> {
   try {
     return await studio().workbenchImportRepo(req);
@@ -131,6 +161,7 @@ export function RepoImportModal({
   const [policy, setPolicy] = useState<DesignWritePolicy>(defaults.defaultWritePolicy);
   const [newRepoName, setNewRepoName] = useState('');
   const [blankName, setBlankName] = useState('');
+  const [pendingBlankWorkspace, setPendingBlankWorkspace] = useState<WorkspaceCreated | null>(null);
   const [newRepoVisibility, setNewRepoVisibility] = useState<'public' | 'private'>(defaults.defaultVisibility);
   const [newRepoDescription, setNewRepoDescription] = useState('');
   const [newRepoScaffold, setNewRepoScaffold] = useState<'web-starter' | 'empty'>(defaults.defaultScaffold);
@@ -197,6 +228,7 @@ export function RepoImportModal({
       setPolicy(defaults.defaultWritePolicy);
       setNewRepoName('');
       setBlankName('');
+      setPendingBlankWorkspace(null);
       setNewRepoVisibility(defaults.defaultVisibility);
       setNewRepoDescription('');
       setNewRepoScaffold(defaults.defaultScaffold);
@@ -205,6 +237,7 @@ export function RepoImportModal({
       return;
     }
     setTab(initialTab);
+    setPendingBlankWorkspace(null);
     setShowAdvanced(false);
     setInspectError(null);
   }, [isOpen, initialTab, defaults]);
@@ -263,37 +296,37 @@ export function RepoImportModal({
       const requestedName = blankName.trim();
       setImporting(true);
       setInspectError(null);
-      try {
-        const result = await studio().workspaceCreateBlank({ entryPoint: 'projects', openInNewTab: true });
+      let workspace = pendingBlankWorkspace;
+      if (workspace === null) {
+        const result = await safeCreateBlankWorkspace();
         if (!result.ok) {
           setImporting(false);
           if (!result.canceled) {
-            setInspectError(result.explanation ?? result.detail ?? 'Failed to create blank demo project.');
+            setInspectError(result.error);
           }
           return;
         }
-        let finalWorkspace = result.workspace;
-        if (requestedName) {
-          await studio()
-            .rename({
-              target: 'project',
-              workspacePath: result.workspace.workspacePath,
-              name: requestedName,
-            })
-            .then(() => {
-              finalWorkspace = { ...result.workspace, displayName: requestedName };
-            })
-            .catch(() => undefined);
-          await refreshProjects().catch(() => undefined);
-        }
-        onImported?.(finalWorkspace);
-        setBlankName('');
-        setImporting(false);
-        closeImportModal();
-      } catch (error) {
-        setImporting(false);
-        setInspectError(error instanceof Error ? error.message : 'Failed to create blank demo project.');
+        workspace = result.workspace;
       }
+      let finalWorkspace = workspace;
+      if (requestedName) {
+        const renamed = await safeRenameProject(workspace.workspacePath, requestedName);
+        if (!renamed.ok) {
+          setPendingBlankWorkspace(workspace);
+          setImporting(false);
+          setInspectError(
+            `Project was created as "${workspace.displayName ?? workspace.workspaceName}", but renaming to "${requestedName}" failed. Retry rename or continue with the default name.`,
+          );
+          return;
+        }
+        finalWorkspace = { ...workspace, displayName: renamed.name ?? requestedName };
+        await refreshProjects().catch(() => undefined);
+      }
+      setPendingBlankWorkspace(null);
+      onImported?.(finalWorkspace);
+      setBlankName('');
+      setImporting(false);
+      closeImportModal();
       return;
     }
 
@@ -359,7 +392,21 @@ export function RepoImportModal({
 
   const canSubmit =
     !importing &&
-    (tab === 'blank' || (tab === 'new-github' ? newRepoName.trim().length > 0 : pathOrUrl.trim().length > 0));
+    (tab === 'blank'
+      ? pendingBlankWorkspace === null || blankName.trim().length > 0
+      : tab === 'new-github'
+        ? newRepoName.trim().length > 0
+        : pathOrUrl.trim().length > 0);
+
+  const handleContinueWithDefaultBlankName = (): void => {
+    if (!pendingBlankWorkspace) return;
+    const workspace = pendingBlankWorkspace;
+    setPendingBlankWorkspace(null);
+    setBlankName('');
+    setInspectError(null);
+    onImported?.(workspace);
+    closeImportModal();
+  };
 
   const branchOptions = inspected
     ? Array.from(new Set([inspected.branches.current, ...inspected.branches.local].filter(Boolean)))
@@ -431,6 +478,7 @@ export function RepoImportModal({
                 data-testid={`import-tab-${key}`}
                 onClick={() => {
                   setTab(key);
+                  setPendingBlankWorkspace(null);
                   setShowAdvanced(false);
                   setInspectError(null);
                 }}
@@ -933,10 +981,21 @@ export function RepoImportModal({
           </div>
 
           <div className="wb-modal-foot" style={{ justifyContent: 'flex-end' }}>
-            <div style={{ display: 'flex', gap: 8 }}>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               <button type="button" className="wb-btn-secondary" onClick={closeImportModal}>
                 Cancel
               </button>
+              {tab === 'blank' && pendingBlankWorkspace !== null && (
+                <button
+                  type="button"
+                  className="wb-btn-secondary"
+                  data-testid="import-blank-continue-default"
+                  disabled={importing}
+                  onClick={handleContinueWithDefaultBlankName}
+                >
+                  {`Continue with "${pendingBlankWorkspace.displayName ?? pendingBlankWorkspace.workspaceName}"`}
+                </button>
+              )}
               <button
                 type="button"
                 className="wb-btn-primary"
@@ -944,9 +1003,13 @@ export function RepoImportModal({
                 onClick={() => void handleConfirmImport()}
               >
                 {importing
-                  ? tab === 'new-github' || tab === 'blank' ? 'Creating…' : 'Opening…'
+                  ? tab === 'blank' && pendingBlankWorkspace !== null
+                    ? 'Retrying…'
+                    : tab === 'new-github' || tab === 'blank' ? 'Creating…' : 'Opening…'
                   : tab === 'blank'
-                    ? 'Create Blank Demo'
+                    ? pendingBlankWorkspace !== null
+                      ? 'Retry Rename'
+                      : 'Create Blank Demo'
                     : tab === 'new-github'
                       ? 'Create & Open'
                       : tab === 'git-url'

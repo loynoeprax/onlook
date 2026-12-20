@@ -35,6 +35,14 @@ import { TestWorkbenchStudio } from './TestWorkbenchStudio.js';
 import { ReleaseWorkbenchStudio } from './ReleaseWorkbenchStudio.js';
 import { RailActivityGlyph, RailBlueprintGlyph } from './RailGlyphs.js';
 import { useProductionStore } from './productionStore.js';
+import {
+  AUTO_HEAL_MAX_ATTEMPTS,
+  buildPreviewErrorFingerprint,
+  emptyViewportBucket,
+  evaluateAutoHeal,
+  type PreviewAutoHealState,
+  type PreviewViewportBucket,
+} from './previewAutoHeal.js';
 import { useWorkbenchStore } from './store.js';
 import './workbench.css';
 
@@ -396,42 +404,11 @@ interface PickedPreviewElement {
   thumbnailDataUrl?: string;
 }
 
-const AUTO_HEAL_MAX_ATTEMPTS = 2;
-
-function buildErrorFingerprint(
-  url: string,
-  errors: readonly string[],
-  loadError: { code: number; description: string } | null,
-): string {
-  if (loadError !== null) {
-    return `offline:${url}:${String(loadError.code)}:${loadError.description}`;
-  }
-  if (errors.length === 0) return '';
-  const tail = errors.slice(-3).map((e) => e.trim().slice(0, 120)).join('|');
-  return `runtime:${url}:${tail}`;
-}
-
 function reportPreviewHealthSafe(req: PreviewHealthUpdateRequest): void {
   const fn = (studio() as { workbenchReportPreviewHealth?: (input: PreviewHealthUpdateRequest) => Promise<unknown> }).workbenchReportPreviewHealth;
   if (typeof fn === 'function') {
     void fn(req).catch(() => {});
   }
-}
-
-function nextAutoHealDecision(
-  current: { fingerprint: string; attempts: number },
-  incomingFingerprint: string,
-): { action: 'dispatch' | 'circuit-broken' | 'idle'; attempts: number } {
-  if (!incomingFingerprint) {
-    return { action: 'idle', attempts: 0 };
-  }
-  if (current.fingerprint !== incomingFingerprint) {
-    return { action: 'dispatch', attempts: 1 };
-  }
-  if (current.attempts >= AUTO_HEAL_MAX_ATTEMPTS) {
-    return { action: 'circuit-broken', attempts: current.attempts };
-  }
-  return { action: 'dispatch', attempts: current.attempts + 1 };
 }
 
 function capturePickedElementThumbnail(
@@ -661,10 +638,11 @@ function PreviewWebview({
   pickMode,
   reloadNonce,
   navNonce,
+  loadEpoch,
   style,
   onStartDevServer,
   onRetry,
-  onRuntimeErrorsChange,
+  onViewportBucketChange,
   onPickElement,
 }: {
   url: string;
@@ -673,10 +651,11 @@ function PreviewWebview({
   pickMode: boolean;
   reloadNonce: number;
   navNonce: number;
+  loadEpoch: number;
   style: React.CSSProperties;
   onStartDevServer: () => void;
   onRetry: () => void;
-  onRuntimeErrorsChange: (errors: string[]) => void;
+  onViewportBucketChange: (bucket: PreviewViewportBucket) => void;
   onPickElement: (picked: PickedPreviewElement) => void;
 }): React.JSX.Element {
   const healthSlot = viewport.startsWith('Mobile') ? 'mobile' : 'desktop';
@@ -684,21 +663,27 @@ function PreviewWebview({
   const readyRef = useRef(false);
   const loadedUrlRef = useRef('');
   const latestUrlRef = useRef(url);
+  const loadEpochRef = useRef(loadEpoch);
   const pickModeRef = useRef(pickMode);
   const lastNavNonceRef = useRef(navNonce);
   const failedDuringNavRef = useRef(false);
   const runtimeErrorsRef = useRef<string[]>([]);
-  const onRuntimeErrorsRef = useRef(onRuntimeErrorsChange);
+  const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const onViewportBucketRef = useRef(onViewportBucketChange);
   const onPickElementRef = useRef(onPickElement);
   const [loadError, setLoadError] = useState<{ code: number; description: string } | null>(null);
 
   useEffect(() => {
-    onRuntimeErrorsRef.current = onRuntimeErrorsChange;
-  }, [onRuntimeErrorsChange]);
+    onViewportBucketRef.current = onViewportBucketChange;
+  }, [onViewportBucketChange]);
 
   useEffect(() => {
     onPickElementRef.current = onPickElement;
   }, [onPickElement]);
+
+  useEffect(() => {
+    loadEpochRef.current = loadEpoch;
+  }, [loadEpoch]);
 
   useEffect(() => {
     pickModeRef.current = pickMode;
@@ -723,18 +708,32 @@ function PreviewWebview({
       url,
       ...(loadError !== null ? { errorCode: loadError.code, errorDescription: loadError.description } : {}),
       errors: currentErrors,
-      fingerprint: buildErrorFingerprint(url, currentErrors, loadError),
+      fingerprint: buildPreviewErrorFingerprint(url, currentErrors, loadError),
     });
   }, [workspacePath, healthSlot, url, loadError]);
 
   useEffect(() => {
     const el = webviewRef.current;
     if (!el) return;
+    const clearSettleTimer = () => {
+      if (settleTimerRef.current !== null) {
+        clearTimeout(settleTimerRef.current);
+        settleTimerRef.current = null;
+      }
+    };
+    const emitBucket = (errors: readonly string[], settled: boolean) => {
+      onViewportBucketRef.current({
+        nonce: loadEpochRef.current,
+        url: latestUrlRef.current,
+        errors,
+        settled,
+      });
+    };
     readyRef.current = false;
     loadedUrlRef.current = '';
     failedDuringNavRef.current = false;
     runtimeErrorsRef.current = [];
-    onRuntimeErrorsRef.current([]);
+    emitBucket([], false);
     setLoadError(null);
 
     const navigateOnceReady = () => {
@@ -745,7 +744,8 @@ function PreviewWebview({
         loadedUrlRef.current = target;
         failedDuringNavRef.current = false;
         runtimeErrorsRef.current = [];
-        onRuntimeErrorsRef.current([]);
+        clearSettleTimer();
+        emitBucket([], false);
         setLoadError(null);
         void el.loadURL(target).catch(() => {});
       }
@@ -759,7 +759,9 @@ function PreviewWebview({
       };
       if (ev.errorCode === -3) return;
       if (ev.isMainFrame === false) return;
+      clearSettleTimer();
       failedDuringNavRef.current = true;
+      emitBucket([], false);
       setLoadError({
         code: typeof ev.errorCode === 'number' ? ev.errorCode : -1,
         description: ev.errorDescription || 'Connection refused',
@@ -767,7 +769,9 @@ function PreviewWebview({
     };
 
     const onRenderProcessGone = () => {
+      clearSettleTimer();
       failedDuringNavRef.current = true;
+      emitBucket([], false);
       setLoadError({
         code: -1,
         description: 'Preview renderer process exited unexpectedly',
@@ -777,7 +781,7 @@ function PreviewWebview({
     const pushRuntimeErrors = (items: string[]) => {
       const next = [...runtimeErrorsRef.current, ...items].slice(-20);
       runtimeErrorsRef.current = next;
-      onRuntimeErrorsRef.current(next);
+      emitBucket(next, settleTimerRef.current === null && loadedUrlRef.current === latestUrlRef.current && !failedDuringNavRef.current);
       if (workspacePath && latestUrlRef.current) {
         reportPreviewHealthSafe({
           workspacePath,
@@ -785,7 +789,7 @@ function PreviewWebview({
           status: 'runtime-error',
           url: latestUrlRef.current,
           errors: next,
-          fingerprint: buildErrorFingerprint(latestUrlRef.current, next, null),
+          fingerprint: buildPreviewErrorFingerprint(latestUrlRef.current, next, null),
         });
       }
     };
@@ -800,6 +804,19 @@ function PreviewWebview({
       if (isWebviewAttached(el) && pickModeRef.current) {
         syncPreviewGuestPickMode(el, true, viewport, (picked) => onPickElementRef.current(picked));
       }
+      clearSettleTimer();
+      const settledEpoch = loadEpochRef.current;
+      const settledUrl = latestUrlRef.current;
+      settleTimerRef.current = setTimeout(() => {
+        settleTimerRef.current = null;
+        if (loadEpochRef.current !== settledEpoch || latestUrlRef.current !== settledUrl) return;
+        onViewportBucketRef.current({
+          nonce: settledEpoch,
+          url: settledUrl,
+          errors: runtimeErrorsRef.current,
+          settled: true,
+        });
+      }, 350);
     };
 
     const onConsoleMessage = (rawEvent: Event) => {
@@ -822,6 +839,7 @@ function PreviewWebview({
       navigateOnceReady();
     }
     return () => {
+      clearSettleTimer();
       el.removeEventListener('dom-ready', navigateOnceReady);
       el.removeEventListener('did-fail-load', onDidFailLoad);
       el.removeEventListener('render-process-gone', onRenderProcessGone);
@@ -836,10 +854,14 @@ function PreviewWebview({
     lastNavNonceRef.current = navNonce;
     if (!el || !readyRef.current || !url) return;
     if (forceNavigate || loadedUrlRef.current !== url) {
+      if (settleTimerRef.current !== null) {
+        clearTimeout(settleTimerRef.current);
+        settleTimerRef.current = null;
+      }
       loadedUrlRef.current = url;
       failedDuringNavRef.current = false;
       runtimeErrorsRef.current = [];
-      onRuntimeErrorsRef.current([]);
+      onViewportBucketRef.current({ nonce: loadEpochRef.current, url, errors: [], settled: false });
       setLoadError(null);
       void el.loadURL(url).catch(() => {});
     }
@@ -945,77 +967,116 @@ function PreviewStageView(): React.JSX.Element {
   const [appliedRoute, setAppliedRoute] = useState('/');
   const [reloadNonce, setReloadNonce] = useState(0);
   const [navNonce, setNavNonce] = useState(0);
-  const [desktopErrors, setDesktopErrors] = useState<string[]>([]);
-  const [mobileErrors, setMobileErrors] = useState<string[]>([]);
+  const loadEpoch = reloadNonce + navNonce;
+  const [desktopBucket, setDesktopBucket] = useState<PreviewViewportBucket>(() => emptyViewportBucket());
+  const [mobileBucket, setMobileBucket] = useState<PreviewViewportBucket>(() => emptyViewportBucket());
   const [pickMode, setPickMode] = useState(false);
   const [pickedElement, setPickedElement] = useState<PickedPreviewElement | null>(null);
   const [pickInstruction, setPickInstruction] = useState('');
   const [autoHealEnabled, setAutoHealEnabled] = useState(true);
-  const [autoHealState, setAutoHealState] = useState<{
-    fingerprint: string;
-    attempts: number;
-    circuitBroken: boolean;
-  }>({ fingerprint: '', attempts: 0, circuitBroken: false });
-  const autoHealRef = useRef<{ fingerprint: string; attempts: number }>({ fingerprint: '', attempts: 0 });
+  const [autoHealState, setAutoHealState] = useState<PreviewAutoHealState>({
+    fingerprint: '',
+    attempts: 0,
+    circuitBroken: false,
+  });
+  const autoHealRef = useRef<PreviewAutoHealState>({ fingerprint: '', attempts: 0, circuitBroken: false });
   const prevProducingRef = useRef(false);
-  const prevTurnReloadRef = useRef(false);
+  const turnNonceRef = useRef(0);
+  const lastDispatchedTurnNonceRef = useRef(-1);
 
   const effectiveUrl = resolveEffectivePreviewUrl(basePreviewUrl, appliedRoute);
-  useEffect(() => {
-    const justFinishedTurn = prevTurnReloadRef.current && !isProducing;
-    prevTurnReloadRef.current = isProducing;
-    if (justFinishedTurn && effectiveUrl && !isExternalHttpsUrl(effectiveUrl)) {
-      setReloadNonce((n) => n + 1);
-    }
-  }, [isProducing, effectiveUrl]);
+  const desktopErrors = desktopBucket.nonce === loadEpoch && desktopBucket.url === effectiveUrl ? desktopBucket.errors : [];
+  const mobileErrors = mobileBucket.nonce === loadEpoch && mobileBucket.url === effectiveUrl ? mobileBucket.errors : [];
   const combinedErrors = useMemo(
     () => [...desktopErrors, ...mobileErrors],
     [desktopErrors, mobileErrors],
   );
-  const combinedFingerprint = useMemo(
-    () => buildErrorFingerprint(effectiveUrl, combinedErrors, null),
-    [effectiveUrl, combinedErrors],
-  );
+
+  const triggerReload = (nextUrl = effectiveUrl): void => {
+    const nextReload = reloadNonce + 1;
+    const nextEpoch = nextReload + navNonce;
+    setDesktopBucket(emptyViewportBucket(nextEpoch, nextUrl));
+    setMobileBucket(emptyViewportBucket(nextEpoch, nextUrl));
+    setReloadNonce(nextReload);
+  };
 
   useEffect(() => {
     const justFinishedTurn = prevProducingRef.current && !isProducing;
     prevProducingRef.current = isProducing;
-    if (!effectiveUrl || combinedErrors.length === 0) {
-      if (autoHealRef.current.fingerprint !== '' || autoHealRef.current.attempts !== 0) {
-        autoHealRef.current = { fingerprint: '', attempts: 0 };
-        setAutoHealState({ fingerprint: '', attempts: 0, circuitBroken: false });
+    const isExternal = isExternalHttpsUrl(effectiveUrl);
+
+    if (justFinishedTurn) {
+      turnNonceRef.current += 1;
+      if (effectiveUrl && !isExternal) {
+        const nextEpoch = reloadNonce + 1 + navNonce;
+        setDesktopBucket(emptyViewportBucket(nextEpoch, effectiveUrl));
+        setMobileBucket(emptyViewportBucket(nextEpoch, effectiveUrl));
+        setReloadNonce((n) => n + 1);
+        return;
       }
+    }
+
+    const decision = evaluateAutoHeal({
+      enabled: autoHealEnabled,
+      isProducing,
+      justFinishedTurn,
+      isExternal,
+      effectiveUrl,
+      expectedNonce: loadEpoch,
+      turnNonce: turnNonceRef.current,
+      lastDispatchedTurnNonce: lastDispatchedTurnNonceRef.current,
+      desktop: desktopBucket,
+      mobile: mobileBucket,
+      currentState: autoHealRef.current,
+    });
+
+    if (decision.action === 'healthy-reset') {
+      const resetState: PreviewAutoHealState = { fingerprint: '', attempts: 0, circuitBroken: false };
+      autoHealRef.current = resetState;
+      lastDispatchedTurnNonceRef.current = -1;
+      setAutoHealState(resetState);
       return;
     }
-    if (!autoHealEnabled || isProducing || isExternalHttpsUrl(effectiveUrl)) return;
-    if (autoHealRef.current.fingerprint === combinedFingerprint && !justFinishedTurn) return;
-
-    const decision = nextAutoHealDecision(autoHealRef.current, combinedFingerprint);
     if (decision.action === 'circuit-broken') {
-      setAutoHealState({
-        fingerprint: combinedFingerprint,
+      const nextState: PreviewAutoHealState = {
+        fingerprint: decision.fingerprint,
         attempts: decision.attempts,
         circuitBroken: true,
-      });
+      };
+      autoHealRef.current = nextState;
+      lastDispatchedTurnNonceRef.current = turnNonceRef.current;
+      setAutoHealState(nextState);
       return;
     }
     if (decision.action === 'dispatch') {
-      autoHealRef.current = { fingerprint: combinedFingerprint, attempts: decision.attempts };
-      setAutoHealState({
-        fingerprint: combinedFingerprint,
+      const nextState: PreviewAutoHealState = {
+        fingerprint: decision.fingerprint,
         attempts: decision.attempts,
         circuitBroken: false,
-      });
-      const latestErrors = combinedErrors.slice(-4).join('\n');
+      };
+      autoHealRef.current = nextState;
+      lastDispatchedTurnNonceRef.current = turnNonceRef.current;
+      setAutoHealState(nextState);
       dispatchWorkbenchPrompt(
-        `[Auto-Heal Attempt ${String(decision.attempts)}/${String(AUTO_HEAL_MAX_ATTEMPTS)}] Live Preview at ${effectiveUrl} logged runtime errors.\n\n${wrapUntrustedPreviewData('runtime-errors', latestErrors)}\n\nDiagnose and fix the root cause, then call \`get_preview_errors\` to confirm the preview is healthy.`,
+        `[Auto-Heal Attempt ${String(decision.attempts)}/${String(AUTO_HEAL_MAX_ATTEMPTS)}] Live Preview at ${effectiveUrl} logged runtime errors.\n\n${wrapUntrustedPreviewData('runtime-errors', decision.latestErrors)}\n\nDiagnose and fix the root cause, then call \`get_preview_errors\` to confirm the preview is healthy.`,
       );
     }
-  }, [autoHealEnabled, isProducing, effectiveUrl, combinedErrors, combinedFingerprint]);
+  }, [
+    autoHealEnabled,
+    isProducing,
+    effectiveUrl,
+    reloadNonce,
+    navNonce,
+    loadEpoch,
+    desktopBucket,
+    mobileBucket,
+  ]);
 
   const handleResetAutoHeal = (): void => {
-    autoHealRef.current = { fingerprint: '', attempts: 0 };
-    setAutoHealState({ fingerprint: '', attempts: 0, circuitBroken: false });
+    const resetState: PreviewAutoHealState = { fingerprint: '', attempts: 0, circuitBroken: false };
+    autoHealRef.current = resetState;
+    lastDispatchedTurnNonceRef.current = -1;
+    setAutoHealState(resetState);
   };
 
   const handlePickedElement = (picked: PickedPreviewElement): void => {
@@ -1048,12 +1109,17 @@ function PreviewStageView(): React.JSX.Element {
     setPickedElement(null);
   };
   const handleRetryFrames = (): void => {
-    setReloadNonce((n) => n + 1);
+    triggerReload();
   };
 
   const handleApplyRoute = (): void => {
+    const nextUrl = resolveEffectivePreviewUrl(basePreviewUrl, routeInput);
+    const nextNav = navNonce + 1;
+    const nextEpoch = reloadNonce + nextNav;
+    setDesktopBucket(emptyViewportBucket(nextEpoch, nextUrl));
+    setMobileBucket(emptyViewportBucket(nextEpoch, nextUrl));
     setAppliedRoute(routeInput);
-    setNavNonce((n) => n + 1);
+    setNavNonce(nextNav);
   };
 
   const handleStartDevServer = (): void => {
@@ -1134,7 +1200,7 @@ function PreviewStageView(): React.JSX.Element {
                     type="button"
                     className="wb-stage-icon-btn"
                     aria-label="Reload Preview Frames"
-                    onClick={() => setReloadNonce((n) => n + 1)}
+                    onClick={() => triggerReload()}
                   >
                     <GlyphReload mode="raw" size={15} color="inherit" />
                   </button>
@@ -1388,9 +1454,10 @@ function PreviewStageView(): React.JSX.Element {
                   pickMode={pickMode}
                   reloadNonce={reloadNonce}
                   navNonce={navNonce}
+                  loadEpoch={loadEpoch}
                   onStartDevServer={handleStartDevServer}
                   onRetry={handleRetryFrames}
-                  onRuntimeErrorsChange={setDesktopErrors}
+                  onViewportBucketChange={setDesktopBucket}
                   onPickElement={handlePickedElement}
                   style={{
                     position: 'absolute',
@@ -1444,9 +1511,10 @@ function PreviewStageView(): React.JSX.Element {
                   pickMode={pickMode}
                   reloadNonce={reloadNonce}
                   navNonce={navNonce}
+                  loadEpoch={loadEpoch}
                   onStartDevServer={handleStartDevServer}
                   onRetry={handleRetryFrames}
-                  onRuntimeErrorsChange={setMobileErrors}
+                  onViewportBucketChange={setMobileBucket}
                   onPickElement={handlePickedElement}
                   style={{
                     position: 'absolute',

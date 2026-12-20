@@ -176,7 +176,9 @@ export function parseTestCasesFromSource(
       if (testMatch && testMatch[2]) {
         const title = testMatch[2].replace(/\\(['"`])/g, '$1').trim();
         const slice = lines.slice(i, Math.min(lines.length, i + 120)).join('\n');
-        const nextTestIdx = slice.slice(line.length).search(/\n\s*(?:it|test)\s*\(/);
+        const nextTestIdx = slice
+          .slice(line.length)
+          .search(/\n\s*(?:(?:test\.)?describe|(?:it|test))(?:\.(?:only|skip|todo|concurrent|each\([^)]*\)))?\s*\(/);
         const bodySlice = nextTestIdx >= 0 ? slice.slice(0, line.length + nextTestIdx) : slice;
         cases.push({
           id: `${filePath}:${i + 1}:${title.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 32)}`,

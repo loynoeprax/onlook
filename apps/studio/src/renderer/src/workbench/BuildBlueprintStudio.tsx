@@ -24,6 +24,13 @@ import {
   type MarkupSelectPayload,
 } from './SpecDiagrams.js';
 import { withBlueprintDefaults } from './specCriteria.js';
+import {
+  applyRecommendedDecisionLocks,
+  countDecisionProgress,
+  eligibleRecommendedDecisions,
+  executeBlueprintApprove,
+  type BlueprintPersistResult,
+} from './blueprintLogic.js';
 import './workbench.css';
 
 type BlueprintFacet = 'all' | 'decisions' | 'crossapp' | 'arch' | 'data' | 'sec';
@@ -169,12 +176,20 @@ export function BuildBlueprintStudio({
   const [noteOpen, setNoteOpen] = useState(false);
   const [noteDraft, setNoteDraft] = useState('');
   const [toast, setToast] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const toastRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const currentScopeRef = useRef(scopeKey);
+  const lastSavedSpecRef = useRef<LivingSpec | null>(null);
+  const saveSeqRef = useRef(0);
+  const approvingRef = useRef(false);
 
   useEffect(() => {
     currentScopeRef.current = scopeKey;
+    lastSavedSpecRef.current = null;
+    saveSeqRef.current += 1;
+    approvingRef.current = false;
+    setIsSaving(false);
     return () => {
       currentScopeRef.current = '';
     };
@@ -200,7 +215,9 @@ export function BuildBlueprintStudio({
     const expectedScope = scopeKey;
     const loaded = await fetchBlueprintSpec(workspacePath, taskId, taskTitle, requirementSummary);
     if (loaded && currentScopeRef.current === expectedScope) {
-      setSpec(withBlueprintDefaults(loaded));
+      const normalized = withBlueprintDefaults(loaded);
+      lastSavedSpecRef.current = normalized;
+      setSpec(normalized);
     }
   }, [workspacePath, taskId, taskTitle, requirementSummary, scopeKey]);
 
@@ -210,7 +227,9 @@ export function BuildBlueprintStudio({
     const expectedScope = scopeKey;
     void fetchBlueprintSpec(workspacePath, taskId, taskTitle, requirementSummary).then((loaded) => {
       if (!cancelled && loaded && currentScopeRef.current === expectedScope) {
-        setSpec(withBlueprintDefaults(loaded));
+        const normalized = withBlueprintDefaults(loaded);
+        lastSavedSpecRef.current = normalized;
+        setSpec(normalized);
       }
     });
     return () => {
@@ -256,17 +275,36 @@ export function BuildBlueprintStudio({
   }, [markup]);
 
   const persist = useCallback(
-    async (next: LivingSpec) => {
-      setSpec(next);
-      if (!workspacePath) return;
-      const expectedScope = scopeKey;
-      const saved = await saveBlueprintSpec(workspacePath, next);
-      if (currentScopeRef.current !== expectedScope) return;
-      if (!saved) {
-        flashToast('Failed to persist blueprint.');
-        return;
+    async (next: LivingSpec): Promise<BlueprintPersistResult> => {
+      if (!workspacePath) {
+        flashToast('No active workspace — blueprint was not saved.');
+        return { ok: false, reason: 'no-workspace' };
       }
-      setSpec(withBlueprintDefaults(saved));
+      const expectedScope = scopeKey;
+      const seq = saveSeqRef.current + 1;
+      saveSeqRef.current = seq;
+      const fallback = lastSavedSpecRef.current;
+      setSpec(next);
+      setIsSaving(true);
+      const saved = await saveBlueprintSpec(workspacePath, next);
+      if (currentScopeRef.current !== expectedScope) {
+        return { ok: false, reason: 'stale' };
+      }
+      if (seq !== saveSeqRef.current) {
+        return { ok: false, reason: 'stale' };
+      }
+      setIsSaving(false);
+      if (!saved) {
+        if (fallback) {
+          setSpec(fallback);
+        }
+        flashToast('Failed to persist blueprint. Changes were reverted.');
+        return { ok: false, reason: 'failed' };
+      }
+      const normalized = withBlueprintDefaults(saved);
+      lastSavedSpecRef.current = normalized;
+      setSpec(normalized);
+      return { ok: true, saved: normalized };
     },
     [workspacePath, scopeKey, flashToast],
   );
@@ -332,7 +370,7 @@ export function BuildBlueprintStudio({
     [spec, markup, persist],
   );
 
-  const handleSelectOption = (decisionId: string, optionId: string) => {
+  const handleSelectOption = async (decisionId: string, optionId: string) => {
     if (!spec) return;
     const next: LivingSpec = {
       ...spec,
@@ -340,37 +378,34 @@ export function BuildBlueprintStudio({
         d.id === decisionId ? { ...d, selectedOptionId: optionId, locked: true, struck: false } : d,
       ),
     };
-    void persist(next);
-    flashToast('Technical decision locked.');
+    const res = await persist(next);
+    if (res.ok) {
+      flashToast('Technical decision locked.');
+    }
   };
 
-  const handleLockAllRecommended = () => {
+  const handleLockAllRecommended = async () => {
     if (!spec) return;
-    const list = spec.techDecisions ?? [];
-    let lockedAny = 0;
-    const nextDecisions = list.map((d) => {
-      if (d.locked) return d;
-      const picked = d.options.find((o) => o.recommended) ?? d.options.find((o) => o.id === d.selectedOptionId) ?? d.options[0];
-      if (!picked) return d;
-      lockedAny += 1;
-      return { ...d, selectedOptionId: picked.id, locked: true, struck: false };
-    });
-    if (lockedAny === 0) return;
-    void persist({ ...spec, techDecisions: nextDecisions });
-    flashToast(`Locked ${lockedAny} recommended decision${lockedAny === 1 ? '' : 's'}.`);
+    const locked = applyRecommendedDecisionLocks(spec.techDecisions ?? []);
+    if (locked.count === 0) return;
+    const res = await persist({ ...spec, techDecisions: locked.nextDecisions });
+    if (res.ok) {
+      flashToast(`Locked ${locked.count} recommended decision${locked.count === 1 ? '' : 's'}.`);
+    }
   };
 
-  const handleActivateSec = () => {
+  const handleActivateSec = async () => {
     if (!spec) return;
     if (spec.activeFacets.includes('sec')) {
       setActiveFacet('sec');
       return;
     }
     setActiveFacet('sec');
-    void persist({
+    const res = await persist({
       ...spec,
       activeFacets: [...spec.activeFacets, 'sec'],
     });
+    if (!res.ok) return;
     dispatchBlueprintPrompt(
       `Inspect the files in this workspace and call save_living_spec (taskId: "${taskId}") to populate accurate security & reliability guardrails (facet: "sec") matching the actual codebase.`,
     );
@@ -397,29 +432,25 @@ export function BuildBlueprintStudio({
   };
 
   const handleApproveAndStart = async () => {
-    if (!spec) return;
-    await persist(spec);
-    const decisionLines = (spec.techDecisions ?? []).map((d) => {
-      const opt = d.options.find((o) => o.id === d.selectedOptionId);
-      return `- [${d.locked ? 'LOCKED' : 'OPEN'}] ${d.topic}: ${opt ? `${opt.label} (${opt.summary})` : 'Unconfirmed'}`;
-    });
-    const xappLines = (spec.crossAppEdges ?? []).map((e) => `- ${e.source} --[${e.protocol ?? 'SYNC'} · ${e.label ?? ''}]--> ${e.target}`);
-    onStartProduction();
-    dispatchBlueprintPrompt(
-      [
-        `Technical Blueprint approved for "${spec.title}" (v1.${spec.version}). Begin AI Production following these locked constraints:`,
-        decisionLines.length > 0 ? `Decisions:\n${decisionLines.join('\n')}` : '',
-        xappLines.length > 0 ? `Cross-App Flows:\n${xappLines.join('\n')}` : '',
-        'Respect module write policies and Diff Guard boundaries. Report progress step by step.',
-      ]
-        .filter(Boolean)
-        .join('\n\n'),
-    );
+    if (!spec || approvingRef.current) return;
+    const expectedScope = scopeKey;
+    approvingRef.current = true;
+    await executeBlueprintApprove({
+      spec,
+      persist,
+      isCurrentScope: () => currentScopeRef.current === expectedScope,
+      onStartProduction,
+      dispatchPrompt: dispatchBlueprintPrompt,
+    }).catch(() => undefined);
+    if (currentScopeRef.current === expectedScope) {
+      approvingRef.current = false;
+    }
   };
 
   const decisions = spec?.techDecisions ?? [];
-  const lockedDecisionsCount = decisions.filter((d) => d.locked).length;
-  const allDecisionsLocked = decisions.length > 0 && lockedDecisionsCount === decisions.length;
+  const { activeTotal: activeDecisionsCount, lockedCount: lockedDecisionsCount, allActiveLocked: allDecisionsLocked } =
+    countDecisionProgress(decisions);
+  const eligibleRecommendedCount = eligibleRecommendedDecisions(decisions).length;
   const archItems = spec?.items.filter((i) => i.facet === 'arch') ?? [];
   const dataItems = spec?.items.filter((i) => i.facet === 'data') ?? [];
   const secItems = spec?.items.filter((i) => i.facet === 'sec') ?? [];
@@ -510,7 +541,7 @@ export function BuildBlueprintStudio({
             {allDecisionsLocked ? (
               <span className="wb-breathe-dot" style={{ width: 5.5, height: 5.5 }} />
             ) : null}
-            <span>{lockedDecisionsCount} / {decisions.length} decisions locked</span>
+            <span>{lockedDecisionsCount} / {activeDecisionsCount} decisions locked</span>
           </span>
         </div>
         <div className="wb-spec-top-actions">
@@ -540,6 +571,7 @@ export function BuildBlueprintStudio({
               data-tone="primary"
               aria-label="Approve Blueprint & Start AI Production"
               data-testid="bp-approve-start-btn"
+              disabled={isSaving}
               onClick={() => void handleApproveAndStart()}
             >
               <GlyphPlay mode="raw" size={15} color="inherit" />
@@ -590,7 +622,7 @@ export function BuildBlueprintStudio({
                 data-active={activeFacet === 'sec' ? 'true' : undefined}
                 data-dormant={!spec.activeFacets.includes('sec') ? 'true' : undefined}
                 aria-label="Security"
-                onClick={handleActivateSec}
+                onClick={() => void handleActivateSec()}
               >
                 {activeFacet === 'sec' && <span className="wb-spec-spine-dot" aria-hidden="true" />}
                 <GlyphShield mode="raw" size={15} color="inherit" />
@@ -612,15 +644,16 @@ export function BuildBlueprintStudio({
                     <h2 className="wb-spec-facet-title">Technical Decisions Gate</h2>
                   </div>
                   <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                    {decisions.length > 0 && lockedDecisionsCount < decisions.length && (
+                    {eligibleRecommendedCount > 0 && (
                       <button
                         type="button"
                         className="wb-btn-secondary"
                         style={{ height: 24, padding: '0 8px', fontSize: 11 }}
                         data-testid="bp-lock-all-recommended"
-                        onClick={handleLockAllRecommended}
+                        disabled={isSaving}
+                        onClick={() => void handleLockAllRecommended()}
                       >
-                        Lock All Recommended ({decisions.length - lockedDecisionsCount})
+                        Lock All Recommended ({eligibleRecommendedCount})
                       </button>
                     )}
                   </div>
@@ -661,7 +694,7 @@ export function BuildBlueprintStudio({
                               type="button"
                               className="wb-bp-option-btn"
                               data-selected={isSelected ? 'true' : undefined}
-                              onClick={() => handleSelectOption(dec.id, opt.id)}
+                              onClick={() => void handleSelectOption(dec.id, opt.id)}
                             >
                               <div className="wb-bp-option-top">
                                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>

@@ -310,10 +310,13 @@ const answers: Omit<StudioBridge, Inert> & Partial<Pick<StudioBridge, Inert>> = 
   setArchived: async () => {},
   // No projects list here, so the rename lands on the open project, as main's broadcast would.
   rename: async (req) => {
+    const trimmed = req.name.trim();
+    if (!trimmed) return { ok: false };
     const { workspace, setWorkspace } = useWorkspaceStore.getState();
     if (req.target === 'project' && workspace?.workspacePath === req.workspacePath) {
-      setWorkspace({ ...workspace, displayName: req.name });
+      setWorkspace({ ...workspace, displayName: trimmed });
     }
+    return { ok: true, name: trimmed };
   },
   // No folder behind a lab project, so nothing to hand the file manager.
   revealProject: async () => ({ ok: false as const, reason: 'unknown-project' as const }),

@@ -606,9 +606,10 @@ function pruneEmptyParents(root: string, relPath: string, protectedDirs: Readonl
 export async function createTurnCheckpoint(
   workspacePath: string,
   label: string,
-  options?: { turnId?: string; signal?: AbortSignal },
+  options?: { turnId?: string; signal?: AbortSignal; runGitImpl?: typeof runGit },
 ): Promise<CheckpointCreateResult> {
   const signal = options?.signal;
+  const git = options?.runGitImpl ?? runGit;
   if (signal?.aborted) {
     return { ok: false, error: 'Checkpoint timed out.' };
   }
@@ -619,22 +620,25 @@ export async function createTurnCheckpoint(
   if (!root) {
     return { ok: false, error: 'Git is not initialized in this project; cannot create a snapshot.' };
   }
-  const head = await runGit(root, ['rev-parse', '--verify', 'HEAD'], 20_000, undefined, signal);
+  const head = await git(root, ['rev-parse', '--verify', 'HEAD'], 20_000, undefined, signal);
   if (signal?.aborted) return { ok: false, error: 'Checkpoint timed out.' };
   if (!head.ok || !head.stdout) {
     return { ok: false, error: 'No commits exist in this repository yet; cannot create a snapshot.' };
   }
 
-  const status = await runGit(root, ['status', '--porcelain', '-uall', '--', '.', ':(exclude,glob)**/node_modules/**'], 20_000, undefined, signal);
+  const status = await git(root, ['status', '--porcelain', '-uall', '--', '.', ':(exclude,glob)**/node_modules/**'], 20_000, undefined, signal);
   if (signal?.aborted) return { ok: false, error: 'Checkpoint timed out.' };
-  const dirtyFiles = status.ok && status.stdout ? status.stdout.split('\n').filter(Boolean).length : 0;
+  if (!status.ok) {
+    return { ok: false, error: `Failed to inspect working tree for checkpoint: ${status.stderr || 'git status failed'}` };
+  }
+  const dirtyFiles = status.stdout ? status.stdout.split('\n').filter(Boolean).length : 0;
 
   const checkpointId = randomUUID();
   let ref = '';
   if (dirtyFiles === 0) {
-    // Fast path for clean working trees: anchor directly to HEAD without spawning a temp index chain.
+    // Fast path for verified clean working trees only: anchor directly to HEAD.
     ref = head.stdout;
-    const anchor = await runGit(root, ['update-ref', `refs/onlook/checkpoints/${checkpointId}`, ref], 20_000, undefined, signal);
+    const anchor = await git(root, ['update-ref', `refs/onlook/checkpoints/${checkpointId}`, ref], 20_000, undefined, signal);
     if (signal?.aborted) return { ok: false, error: 'Checkpoint timed out.' };
     if (!anchor.ok) {
       return { ok: false, error: `Failed to anchor checkpoint ref: ${anchor.stderr}` };
@@ -644,12 +648,12 @@ export async function createTurnCheckpoint(
     const tmpDir = mkdtempSync(join(tmpdir(), 'seaotter-cp-'));
     const tempIndex = join(tmpDir, 'index');
     try {
-      const readTree = await runGit(root, ['read-tree', 'HEAD'], 20_000, { GIT_INDEX_FILE: tempIndex }, signal);
+      const readTree = await git(root, ['read-tree', 'HEAD'], 20_000, { GIT_INDEX_FILE: tempIndex }, signal);
       if (signal?.aborted) return { ok: false, error: 'Checkpoint timed out.' };
       if (!readTree.ok) {
         return { ok: false, error: `Failed to initialize checkpoint index: ${readTree.stderr}` };
       }
-      const stageAll = await runGit(
+      const stageAll = await git(
         root,
         ['add', '-A', '--', '.', ':(exclude,glob)**/node_modules/**'],
         30_000,
@@ -660,12 +664,12 @@ export async function createTurnCheckpoint(
       if (!stageAll.ok) {
         return { ok: false, error: `Failed to stage working tree for checkpoint: ${stageAll.stderr}` };
       }
-      const writeTree = await runGit(root, ['write-tree'], 20_000, { GIT_INDEX_FILE: tempIndex }, signal);
+      const writeTree = await git(root, ['write-tree'], 20_000, { GIT_INDEX_FILE: tempIndex }, signal);
       if (signal?.aborted) return { ok: false, error: 'Checkpoint timed out.' };
       if (!writeTree.ok || !writeTree.stdout) {
         return { ok: false, error: `Failed to write checkpoint tree: ${writeTree.stderr}` };
       }
-      const commitTree = await runGit(
+      const commitTree = await git(
         root,
         [
           '-c',
@@ -688,7 +692,7 @@ export async function createTurnCheckpoint(
         return { ok: false, error: `Failed to create checkpoint commit: ${commitTree.stderr}` };
       }
       ref = commitTree.stdout;
-      const anchor = await runGit(root, ['update-ref', `refs/onlook/checkpoints/${checkpointId}`, ref], 20_000, undefined, signal);
+      const anchor = await git(root, ['update-ref', `refs/onlook/checkpoints/${checkpointId}`, ref], 20_000, undefined, signal);
       if (signal?.aborted) return { ok: false, error: 'Checkpoint timed out.' };
       if (!anchor.ok) {
         return { ok: false, error: `Failed to anchor checkpoint ref: ${anchor.stderr}` };

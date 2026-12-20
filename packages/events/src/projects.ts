@@ -127,6 +127,11 @@ export type RenameRequest =
   | { target: 'project'; workspacePath: string; name: string }
   | { target: 'workspace'; repoIdentity: string; name: string };
 
+export interface RenameResult {
+  ok: boolean;
+  name?: string;
+}
+
 export type ProjectsSelection =
   | { kind: 'recent' }
   | { kind: 'artifacts' }

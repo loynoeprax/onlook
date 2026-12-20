@@ -99,4 +99,32 @@ describe('test-runner discovery & output parsing', () => {
       upgraded: false,
     });
   });
+
+  it('does not double-count assertions across test modifiers separated by long comments', () => {
+    const padding = Array.from({ length: 30 }, (_, idx) => `  // comment ${idx}`).join('\n');
+    for (const call of ['test', 'test.skip', 'test.only', 'test.concurrent']) {
+      const src = [
+        "import { expect, test } from 'bun:test';",
+        `${call}('first', () => {`,
+        '  expect(1).toBe(1);',
+        padding,
+        '});',
+        "test('second', () => {",
+        '  expect(2).toBe(2);',
+        '});',
+      ].join('\n');
+      const cases = parseTestCasesFromSource('modifiers.test.ts', src, 'bun');
+      expect(cases.map((c) => c.assertions)).toEqual([1, 1]);
+    }
+
+    const longBody = [
+      "import { expect, test } from 'bun:test';",
+      "test('long case', () => {",
+      '  expect(1).toBe(1);',
+      ...Array.from({ length: 45 }, (_, idx) => `  const v${idx} = ${idx};`),
+      '  expect(2).toBe(2);',
+      '});',
+    ].join('\n');
+    expect(parseTestCasesFromSource('long.test.ts', longBody, 'bun').map((c) => c.assertions)).toEqual([2]);
+  });
 });

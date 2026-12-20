@@ -82,10 +82,12 @@ function full(name: string): readonly { id: string; name: string }[] {
 
 describe('the tab strip\'s hover layers (ONL-2485)', () => {
   it('mounts one tooltip, without duplicating the tab name inside it', () => {
-    const [layer, ...rest] = layers(render());
+    const markup = render();
+    const [layer, ...rest] = layers(markup);
     expect(rest).toHaveLength(0);
     expect(layer).toBeDefined();
-    expect(render().replace(/ aria-label="[^"]*"/gu, '').split(LONG)).toHaveLength(2);
+    expect(markup).toContain(`title="${LONG}"`);
+    expect(markup.replace(/ (?:aria-label|title)="[^"]*"/gu, '').split(LONG)).toHaveLength(2);
   });
 
   it('mounts one tooltip with a preview handler too', () => {

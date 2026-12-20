@@ -393,4 +393,56 @@ describe('workbench code protection guard', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  test('refuses checkpoint when git status fails on a dirty tree and uses HEAD only when verified clean', async () => {
+    const dir = makeTempGitRepo();
+    try {
+      const headSha = execFileSync('git', ['rev-parse', '--verify', 'HEAD'], { cwd: dir, encoding: 'utf8' }).trim();
+
+      // Verified clean tree anchors directly to HEAD.
+      const cleanCp = await createTurnCheckpoint(dir, 'verified-clean');
+      expect(cleanCp.ok).toBe(true);
+      if (cleanCp.ok) {
+        expect(cleanCp.checkpoint.ref).toBe(headSha);
+        expect(cleanCp.checkpoint.dirtyFiles).toBe(0);
+      }
+
+      // Dirty tree (modified tracked file + pre-existing untracked file) with failing git status.
+      writeFileSync(join(dir, 'App.tsx'), 'export const userWork = true;\n');
+      writeFileSync(join(dir, 'new-user-file.txt'), 'keep me\n');
+      const beforeRefs = execFileSync('git', ['for-each-ref', 'refs/onlook/checkpoints'], { cwd: dir, encoding: 'utf8' });
+
+      const failedCp = await createTurnCheckpoint(dir, 'status-failed', {
+        runGitImpl: async (cwd, args, timeoutMs, extraEnv, signal) => {
+          if (args[0] === 'status') {
+            return { ok: false, stdout: '', stderr: 'simulated status failure', rawStdout: '' };
+          }
+          // Delegate non-status calls to real git so HEAD verification works.
+          try {
+            const stdout = execFileSync('git', args, {
+              cwd,
+              env: { ...process.env, ...extraEnv },
+              encoding: 'utf8',
+              timeout: timeoutMs,
+              ...(signal ? {} : {}),
+            });
+            return { ok: true, stdout: stdout.trim(), stderr: '', rawStdout: stdout };
+          } catch (error) {
+            return { ok: false, stdout: '', stderr: String(error), rawStdout: '' };
+          }
+        },
+      });
+      expect(failedCp.ok).toBe(false);
+      if (!failedCp.ok) {
+        expect(failedCp.error).toContain('simulated status failure');
+      }
+
+      const afterRefs = execFileSync('git', ['for-each-ref', 'refs/onlook/checkpoints'], { cwd: dir, encoding: 'utf8' });
+      expect(afterRefs).toBe(beforeRefs);
+      expect(readFileSync(join(dir, 'App.tsx'), 'utf8')).toBe('export const userWork = true;\n');
+      expect(readFileSync(join(dir, 'new-user-file.txt'), 'utf8')).toBe('keep me\n');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

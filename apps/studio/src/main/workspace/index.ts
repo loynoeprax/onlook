@@ -14,6 +14,7 @@ import {
   type RemoveProjectRequest,
   type RemoveProjectResult,
   type RenameRequest,
+  type RenameResult,
   type ReorderWorkspacesRequest,
   type RevealProjectRequest,
   type SetArchivedRequest,
@@ -324,13 +325,17 @@ async function importWorktree(req: ProjectImportRequest): Promise<ProjectImportO
   return { ok: true };
 }
 
-function rename(req: RenameRequest): void {
+function rename(req: RenameRequest): RenameResult {
   if (req.target === 'project') {
-    renameProjectByUser(req.workspacePath, req.name);
-    return;
+    const trimmed = req.name.trim();
+    const ok = renameProjectByUser(req.workspacePath, req.name);
+    return ok ? { ok: true, name: trimmed } : { ok: false };
   }
-  renameWorkspace(req.repoIdentity, req.name);
+  const trimmed = req.name.trim();
+  if (!trimmed) return { ok: false };
+  renameWorkspace(req.repoIdentity, trimmed);
   broadcastWorkspacesChanged();
+  return { ok: true, name: trimmed };
 }
 
 export function registerWorkspaceHandlers(tabs: {
@@ -363,9 +368,7 @@ export function registerWorkspaceHandlers(tabs: {
   handle(IPC_INVOKE.setArchived, (_event, req: SetArchivedRequest) => {
     setArchived(req);
   });
-  handle(IPC_INVOKE.rename, (_event, req: RenameRequest) => {
-    rename(req);
-  });
+  handle(IPC_INVOKE.rename, (_event, req: RenameRequest): RenameResult => rename(req));
   handle(IPC_INVOKE.revealProject, (_event, req: RevealProjectRequest) =>
     revealProject(req.workspacePath),
   );

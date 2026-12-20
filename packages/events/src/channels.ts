@@ -106,6 +106,7 @@ import type {
   RemoveProjectRequest,
   RemoveProjectResult,
   RenameRequest,
+  RenameResult,
   ReorderWorkspacesRequest,
   RevealProjectRequest,
   RevealProjectResult,
@@ -314,7 +315,7 @@ export const CHANNELS = {
     /** A label; nothing on disk or in git changes. */
     setArchived: { name: 'projects:setArchived', from: TAB, request: one<SetArchivedRequest>(), response: of<void>(), tab: 'setArchived' },
     /** Presentation only; nothing on disk or in git is renamed (ONL-1953). */
-    rename: { name: 'projects:rename', from: TAB, request: one<RenameRequest>(), response: of<void>(), tab: 'rename' },
+    rename: { name: 'projects:rename', from: TAB, request: one<RenameRequest>(), response: of<RenameResult>(), tab: 'rename' },
     /** Hands the project's own working folder to the file manager; nothing on disk, in git or in the registry changes (ONL-2315). */
     revealProject: { name: 'projects:reveal', from: TAB, request: one<RevealProjectRequest>(), response: of<RevealProjectResult>(), tab: 'revealProject' },
     /** Asks first, then deletes the folder, the canvas and the record; main shows the confirm, so no sentence crosses this channel (ONL-2315). */
