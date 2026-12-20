@@ -41,7 +41,7 @@ const rowOrder = (into: HTMLElement): string[] =>
 it('offers chat first with Set up and Connect when no agent app is signed in', async () => {
   const into = await render({ harness: 'codex', reason: 'signed-out', hasLocalAgentApp: false });
   expect(rowOrder(into)).toEqual(['chat-agent-choice-chat-action', 'chat-agent-choice-app-action']);
-  expect(into.textContent).toContain('Onlook MCP on this computer');
+  expect(into.textContent).toContain('SeaOtter MCP on this computer');
   expect(into.querySelector('[data-testid="chat-agent-choice-connected"]')).toBeNull();
 
   await press(into, 'chat');
