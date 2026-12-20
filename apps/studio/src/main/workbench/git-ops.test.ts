@@ -14,7 +14,7 @@ import {
   starterIndexHtml,
   validateGitBranchName,
 } from './git-ops.js';
-import { listCheckpoints } from './store.js';
+import { getWorkbenchProfile, listCheckpoints, saveWorkbenchProfile } from './store.js';
 import { formatSpecContextForTurn, getLivingSpec, saveLivingSpec } from './spec-store.js';
 import { stopAllSpecWatchers } from './spec-watcher.js';
 
@@ -443,6 +443,116 @@ describe('workbench code protection guard', () => {
       expect(readFileSync(join(dir, 'new-user-file.txt'), 'utf8')).toBe('keep me\n');
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('scopes subdir checkpoint revert, aborts on ls-tree failure, fixes non-git detection, and preserves existing profile on repeat import', async () => {
+    // 1. Non-git directory detection and worktree refusal
+    const plainDir = mkdtempSync(join(tmpdir(), 'onlook-nongit-'));
+    try {
+      const inspected = await inspectRepository(plainDir);
+      expect(inspected.ok).toBe(true);
+      if (inspected.ok) expect(inspected.isGitRepo).toBe(false);
+
+      const refusedWorktree = await importCustomRepository({
+        source: 'local',
+        pathOrUrl: plainDir,
+        branch: '',
+        mode: 'worktree',
+      });
+      expect(refusedWorktree.ok).toBe(false);
+    } finally {
+      rmSync(plainDir, { recursive: true, force: true });
+    }
+
+    // 2. Monorepo subdir revert isolation + ls-tree failure abort + repeat import profile preservation
+    const repo = makeTempGitRepo();
+    try {
+      mkdirSync(join(repo, 'apps', 'web'), { recursive: true });
+      mkdirSync(join(repo, 'apps', 'sibling'), { recursive: true });
+      writeFileSync(join(repo, 'apps', 'web', 'page.ts'), 'export const page = "v1";\n');
+      writeFileSync(join(repo, 'apps', 'sibling', 'keep.ts'), 'export const keep = "v1";\n');
+      execFileSync('git', ['add', '-A'], { cwd: repo });
+      execFileSync('git', ['commit', '-m', 'monorepo layout'], { cwd: repo });
+
+      const subDir = join(repo, 'apps', 'web');
+      const cp = await createTurnCheckpoint(subDir, 'subdir-cp');
+      expect(cp.ok).toBe(true);
+      if (!cp.ok) return;
+
+      writeFileSync(join(subDir, 'page.ts'), 'export const page = "v2";\n');
+      writeFileSync(join(subDir, 'added-in-web.ts'), 'export const drop = true;\n');
+      writeFileSync(join(repo, 'apps', 'sibling', 'keep.ts'), 'export const keep = "sibling-edit";\n');
+      writeFileSync(join(repo, 'apps', 'sibling', 'added-in-sibling.ts'), 'export const keepNew = true;\n');
+
+      // Single-file revert must abort instead of deleting when ls-tree fails.
+      const abortedSingle = await revertTurnCheckpoint(
+        { workspacePath: subDir, checkpointId: cp.checkpoint.id, filePath: 'page.ts' },
+        {
+          runGitImpl: async (_cwd, args) => {
+            if (args[0] === 'ls-tree') return { ok: false, stdout: '', stderr: 'simulated timeout', rawStdout: '' };
+            return { ok: true, stdout: '', stderr: '', rawStdout: '' };
+          },
+        },
+      );
+      expect(abortedSingle.ok).toBe(false);
+      expect(existsSync(join(subDir, 'page.ts'))).toBe(true);
+      expect(readFileSync(join(subDir, 'page.ts'), 'utf8')).toBe('export const page = "v2";\n');
+
+      // Full revert on apps/web must leave apps/sibling completely untouched.
+      const subRevert = await revertTurnCheckpoint({ workspacePath: subDir, checkpointId: cp.checkpoint.id });
+      expect(subRevert.ok).toBe(true);
+      expect(readFileSync(join(subDir, 'page.ts'), 'utf8')).toBe('export const page = "v1";\n');
+      expect(existsSync(join(subDir, 'added-in-web.ts'))).toBe(false);
+      expect(readFileSync(join(repo, 'apps', 'sibling', 'keep.ts'), 'utf8')).toBe('export const keep = "sibling-edit";\n');
+      expect(readFileSync(join(repo, 'apps', 'sibling', 'added-in-sibling.ts'), 'utf8')).toBe('export const keepNew = true;\n');
+
+      // Existing clone target with mismatched remote must fail.
+      const cloneParent = mkdtempSync(join(tmpdir(), 'onlook-clone-mismatch-'));
+      try {
+        mkdirSync(join(cloneParent, 'demo'), { recursive: true });
+        writeFileSync(join(cloneParent, 'demo', 'file.txt'), 'existing');
+        const mismatch = await importCustomRepository({
+          source: 'git-url',
+          pathOrUrl: 'https://github.com/example/demo.git',
+          cloneDir: cloneParent,
+          branch: 'main',
+          mode: 'in-place',
+        });
+        expect(mismatch.ok).toBe(false);
+      } finally {
+        rmSync(cloneParent, { recursive: true, force: true });
+      }
+
+      // Repeat local import preserves existing tasks & acceptanceCriteria.
+      const existing = getWorkbenchProfile(subDir);
+      saveWorkbenchProfile({
+        ...existing,
+        tasks: [
+          {
+            id: 'task-custom',
+            title: 'Keep Me',
+            stage: 'test',
+            requirementSummary: 'Custom summary',
+            acceptanceCriteria: [{ id: 'ac-1', text: 'Stay intact', target: 'both', status: 'passed' }],
+            updatedAt: new Date().toISOString(),
+          },
+        ],
+        activeTaskId: 'task-custom',
+      });
+      const reimported = await importCustomRepository({
+        source: 'local',
+        pathOrUrl: subDir,
+        branch: '',
+        mode: 'in-place',
+      });
+      expect(reimported.ok).toBe(true);
+      const after = getWorkbenchProfile(subDir);
+      expect(after.activeTaskId).toBe('task-custom');
+      expect(after.tasks?.[0]?.title).toBe('Keep Me');
+      expect(after.acceptanceCriteria?.[0]?.id).toBe('ac-1');
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
     }
   });
 });

@@ -138,12 +138,15 @@ export function activeTaskScopeFor(workspacePath: string): string | undefined {
   return taskId && taskId !== 'task-default' ? taskId : undefined;
 }
 
-export function getWorkbenchProfile(workspacePath: string): ProjectWorkbenchProfile {
+export function findWorkbenchProfile(workspacePath: string): ProjectWorkbenchProfile | undefined {
   const doc = readDoc();
   const canonical = canonicalPath(workspacePath);
   const existing = readByWorkspacePath(doc.profiles, workspacePath);
-  if (existing !== undefined) return normalizeProfile({ ...existing, workspacePath: canonical });
-  return defaultProfileFor(canonical);
+  return existing !== undefined ? normalizeProfile({ ...existing, workspacePath: canonical }) : undefined;
+}
+
+export function getWorkbenchProfile(workspacePath: string): ProjectWorkbenchProfile {
+  return findWorkbenchProfile(workspacePath) ?? defaultProfileFor(canonicalPath(workspacePath));
 }
 
 export function saveWorkbenchProfile(profile: ProjectWorkbenchProfile): ProjectWorkbenchProfile {

@@ -94,7 +94,7 @@ interface WorkbenchStoreState {
   createTask: (title: string) => Promise<void>;
   renameTask: (taskId: string, title: string) => Promise<void>;
   deleteTask: (taskId: string) => Promise<void>;
-  saveProfile: (patch: Partial<ProjectWorkbenchProfile>) => Promise<void>;
+  saveProfile: (patch: Partial<ProjectWorkbenchProfile>) => Promise<{ ok: true } | { ok: false; error: string }>;
   updateDefaults: (patch: Partial<WorkbenchGlobalDefaults>) => void;
   toggleProjectsRail: () => void;
   setProjectsRailOpen: (open: boolean) => void;
@@ -328,9 +328,10 @@ export const useWorkbenchStore = create<WorkbenchStoreState>()((set, get) => {
 
     saveProfile: async (patch) => {
       const current = get().profile;
-      if (!current) return;
+      if (!current) return { ok: false, error: 'No active project profile.' };
       const seq = loadProjectSeq;
       const expectedPath = current.workspacePath;
+      const previousProfile = current;
       const now = new Date().toISOString();
       const merged: ProjectWorkbenchProfile = { ...current, ...patch };
       const tasks = (merged.tasks ?? []).map((task) =>
@@ -348,11 +349,17 @@ export const useWorkbenchStore = create<WorkbenchStoreState>()((set, get) => {
       set({ profile: next });
       try {
         const saved = await studio().workbenchSaveProfile(next);
-        if (!isCurrentProject(seq, expectedPath)) return;
+        if (!isCurrentProject(seq, expectedPath)) {
+          return { ok: false, error: 'Project switched before save completed.' };
+        }
         set({ profile: saved });
+        return { ok: true };
       } catch (error) {
-        if (!isCurrentProject(seq, expectedPath)) return;
-        set({ lastError: error instanceof Error ? error.message : 'Failed to save project settings' });
+        const message = error instanceof Error ? error.message : 'Failed to save project settings';
+        if (isCurrentProject(seq, expectedPath)) {
+          set({ profile: previousProfile, lastError: message });
+        }
+        return { ok: false, error: message };
       }
     },
 

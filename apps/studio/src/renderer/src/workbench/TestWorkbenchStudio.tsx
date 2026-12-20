@@ -45,6 +45,7 @@ import {
 import {
   computeCriteriaCoverage,
   deriveAiVerificationSteps,
+  didTestSuiteExecuteAndPass,
   type AiVerificationStep,
 } from './testTrace.js';
 import { useWorkbenchStore } from './store.js';
@@ -424,8 +425,8 @@ export function TestWorkbenchStudio({
     setStreamLog((prev) => (prev.trim() ? prev : result.output));
     if (filePath) {
       setFileResults((prev) => ({ ...prev, [filePath]: result.ok ? 'passed' : 'failed' }));
-    } else if (result.ok) {
-      // Full suite passed: auto-mark covered verification criteria as passed and stamp diff signature.
+    } else if (result.ok && testFiles.length > 0 && didTestSuiteExecuteAndPass(result.output)) {
+      // Full suite actually executed passing tests: auto-mark covered criteria as passed.
       const latestSig = computeDiffSignature(useWorkbenchStore.getState().diffReport);
       const latestCriteria = useWorkbenchStore.getState().profile?.acceptanceCriteria ?? savedCriteria;
       let nextCriteria = latestCriteria;

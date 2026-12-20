@@ -90,4 +90,38 @@ describe('previewAutoHeal turn & reload synchronization', () => {
     });
     expect(broken).toEqual({ action: 'circuit-broken', fingerprint: FP, attempts: 2 });
   });
+
+  it('does not reset attempts before the 10s clean stability window expires', () => {
+    const held = evaluateAutoHeal({
+      enabled: true,
+      isProducing: false,
+      justFinishedTurn: false,
+      isExternal: false,
+      effectiveUrl: URL,
+      expectedNonce: 2,
+      turnNonce: 1,
+      lastDispatchedTurnNonce: 0,
+      desktop: { nonce: 2, url: URL, errors: [], settled: true },
+      mobile: { nonce: 2, url: URL, errors: [], settled: true },
+      currentState: { fingerprint: FP, attempts: 1, circuitBroken: false },
+      stableClean: false,
+    });
+    expect(held).toEqual({ action: 'hold' });
+
+    const reset = evaluateAutoHeal({
+      enabled: true,
+      isProducing: false,
+      justFinishedTurn: false,
+      isExternal: false,
+      effectiveUrl: URL,
+      expectedNonce: 2,
+      turnNonce: 1,
+      lastDispatchedTurnNonce: 0,
+      desktop: { nonce: 2, url: URL, errors: [], settled: true },
+      mobile: { nonce: 2, url: URL, errors: [], settled: true },
+      currentState: { fingerprint: FP, attempts: 1, circuitBroken: false },
+      stableClean: true,
+    });
+    expect(reset).toEqual({ action: 'healthy-reset' });
+  });
 });

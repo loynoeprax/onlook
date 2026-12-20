@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { DiscoveredTestFile, ToolCallView } from '@studio/events';
-import { computeCriteriaCoverage, deriveAiVerificationSteps } from './testTrace.js';
+import { computeCriteriaCoverage, deriveAiVerificationSteps, didTestSuiteExecuteAndPass } from './testTrace.js';
 
 function makeCall(overrides: Partial<ToolCallView>): ToolCallView {
   return {
@@ -89,5 +89,13 @@ describe('testTrace helpers', () => {
     expect(cov.byCriterionId['spec:single']).toHaveLength(1);
     expect(cov.byCriterionId['spec:tagged']).toHaveLength(1);
     expect(cov.uncoveredIds).toEqual(['spec:weak', 'spec:2']);
+  });
+
+  it('requires real passing test-runner output before auto-signing criteria', () => {
+    expect(didTestSuiteExecuteAndPass('v24.22.1\n')).toBe(false);
+    expect(didTestSuiteExecuteAndPass('echo ok')).toBe(false);
+    expect(didTestSuiteExecuteAndPass('✓ adds numbers [1ms]\n 1 pass\n 1 fail')).toBe(false);
+    expect(didTestSuiteExecuteAndPass('✓ adds numbers [1ms]\n 1 pass\n 0 fail')).toBe(true);
+    expect(didTestSuiteExecuteAndPass('ℹ tests 3\nℹ pass 3\nℹ fail 0')).toBe(true);
   });
 });

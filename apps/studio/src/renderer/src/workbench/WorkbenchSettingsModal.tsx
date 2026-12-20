@@ -34,12 +34,11 @@ async function safeSwitchRepoBranch(
 }
 
 async function safeSaveProjectSettings(
-  saveProfile: (patch: Partial<ProjectWorkbenchProfile>) => Promise<void>,
+  saveProfile: (patch: Partial<ProjectWorkbenchProfile>) => Promise<{ ok: true } | { ok: false; error: string }>,
   patch: Partial<ProjectWorkbenchProfile>,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   try {
-    await saveProfile(patch);
-    return { ok: true };
+    return await saveProfile(patch);
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : 'Failed to save project settings' };
   }

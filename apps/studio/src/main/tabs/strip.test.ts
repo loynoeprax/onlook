@@ -4,6 +4,7 @@ import { IPC_EMIT, MAX_PROJECT_TABS, type ChromeSlotsPush, type TabsState } from
 import { TabBook } from './book.js';
 import { testSelection } from './selection.test-support.js';
 import { TabStrip, type TabStripFacts } from './strip.js';
+import { tabJumpTargets, tabTarget } from './shortcuts.js';
 import type { Tab } from './tab.js';
 import type { TabViewPool } from './view-pool.js';
 
@@ -170,5 +171,23 @@ describe('telling the renderers', () => {
     strip.reorder('b', 0);
     expect(log).toEqual(['persist']);
     expect(sent).toHaveLength(2);
+  });
+
+  it('orders menu jump targets identically to shortcut jump targets, skipping home and interleaving previews', () => {
+    const tabs = [
+      { id: 'home', name: 'Projects', purpose: 'projects' as const },
+      { id: 'a', name: 'Alpha', purpose: 'project' as const },
+      { id: 'b', name: 'Beta', purpose: 'project' as const },
+    ];
+    const previews = [{ id: 'a-prev', name: 'Alpha Preview', sourceId: 'a' }];
+    const targets = tabJumpTargets(tabs, previews);
+    expect(targets).toEqual([
+      { id: 'a', name: 'Alpha' },
+      { id: 'a-prev', name: 'Alpha Preview' },
+      { id: 'b', name: 'Beta' },
+    ]);
+    expect(tabTarget(tabs, 'a', { kind: 'jump', number: 1 }, previews)).toBe('a');
+    expect(tabTarget(tabs, 'a', { kind: 'jump', number: 2 }, previews)).toBe('a-prev');
+    expect(tabTarget(tabs, 'a', { kind: 'jump', number: 3 }, previews)).toBe('b');
   });
 });

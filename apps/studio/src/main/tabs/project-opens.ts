@@ -189,6 +189,9 @@ export class ProjectOpens {
       if (wasFresh) this.port.close(tab.id, 'switch');
       return;
     }
+    if (tab.workspacePath === undefined && !hadReservation && this.isAtProjectLimit()) {
+      return;
+    }
     this.book.setWorkspace(tab, workspacePath);
     this.port.tabsChanged();
     // Where a tab ACQUIRES its identity; without this a single-tab launch restores nothing (ONL-2208).

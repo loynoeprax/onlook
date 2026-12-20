@@ -37,6 +37,7 @@ import { RailActivityGlyph, RailBlueprintGlyph } from './RailGlyphs.js';
 import { useProductionStore } from './productionStore.js';
 import {
   AUTO_HEAL_MAX_ATTEMPTS,
+  AUTO_HEAL_STABLE_RESET_MS,
   buildPreviewErrorFingerprint,
   emptyViewportBucket,
   evaluateAutoHeal,
@@ -105,14 +106,20 @@ function resolveEffectivePreviewUrl(basePreviewUrl: string, appliedRoute: string
 }
 
 function DiffGuardBanner(): React.JSX.Element | null {
+  const profilePath = useWorkbenchStore((s) => s.profile?.workspacePath);
   const diffReport = useWorkbenchStore((s) => s.diffReport);
   const checkpoints = useWorkbenchStore((s) => s.checkpoints);
   const revertCheckpoint = useWorkbenchStore((s) => s.revertCheckpoint);
   const refreshDiff = useWorkbenchStore((s) => s.refreshDiff);
+  const latestTurnId = useProductionStore((s) =>
+    profilePath && s.workspacePath === profilePath ? s.latestTurnId : undefined,
+  );
   const [notice, setNotice] = useState<string | null>(null);
 
   if (!diffReport || !diffReport.hasRisk) return null;
-  const latestCp = checkpoints[0];
+  const latestCp = latestTurnId
+    ? (checkpoints.find((cp) => cp.turnId === latestTurnId) ?? null)
+    : (checkpoints[0] ?? null);
 
   return (
     <div className="wb-card wb-guard-banner">
@@ -178,10 +185,14 @@ function DevelopStageView(): React.JSX.Element {
   const setStage = useWorkbenchStore((s) => s.setStage);
   const prodWorkspacePath = useProductionStore((s) => s.workspacePath);
   const prodStreaming = useProductionStore((s) => s.isStreaming);
+  const prodLatestTurnId = useProductionStore((s) => s.latestTurnId);
   const isProducing = Boolean(profile?.workspacePath) && prodWorkspacePath === profile?.workspacePath && prodStreaming;
+  const latestTurnId = profile?.workspacePath && prodWorkspacePath === profile.workspacePath ? prodLatestTurnId : undefined;
   const buildView = useWorkbenchStore((s) => s.buildView);
   const setBuildView = useWorkbenchStore((s) => s.setBuildView);
-  const latestCp = checkpoints[0];
+  const latestCp = latestTurnId
+    ? (checkpoints.find((cp) => cp.turnId === latestTurnId) ?? null)
+    : (checkpoints[0] ?? null);
   const userPickedViewRef = useRef(false);
   const checkedSpecKeyRef = useRef('');
 
@@ -979,7 +990,9 @@ function PreviewStageView(): React.JSX.Element {
     attempts: 0,
     circuitBroken: false,
   });
+  const [stableCleanEpoch, setStableCleanEpoch] = useState(-1);
   const autoHealRef = useRef<PreviewAutoHealState>({ fingerprint: '', attempts: 0, circuitBroken: false });
+  const stableCleanTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const prevProducingRef = useRef(false);
   const turnNonceRef = useRef(0);
   const lastDispatchedTurnNonceRef = useRef(-1);
@@ -991,6 +1004,55 @@ function PreviewStageView(): React.JSX.Element {
     () => [...desktopErrors, ...mobileErrors],
     [desktopErrors, mobileErrors],
   );
+
+  useEffect(
+    () => () => {
+      if (stableCleanTimerRef.current !== null) {
+        clearTimeout(stableCleanTimerRef.current);
+        stableCleanTimerRef.current = null;
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
+    const bothSettled =
+      Boolean(effectiveUrl) &&
+      desktopBucket.nonce === loadEpoch &&
+      desktopBucket.url === effectiveUrl &&
+      desktopBucket.settled &&
+      mobileBucket.nonce === loadEpoch &&
+      mobileBucket.url === effectiveUrl &&
+      mobileBucket.settled;
+    const shouldArmStableTimer =
+      bothSettled &&
+      !isProducing &&
+      combinedErrors.length === 0 &&
+      (autoHealRef.current.attempts > 0 || autoHealRef.current.fingerprint !== '') &&
+      stableCleanEpoch !== loadEpoch;
+
+    if (!shouldArmStableTimer) {
+      if (stableCleanTimerRef.current !== null) {
+        clearTimeout(stableCleanTimerRef.current);
+        stableCleanTimerRef.current = null;
+      }
+      return;
+    }
+    if (stableCleanTimerRef.current !== null) return;
+    const armedEpoch = loadEpoch;
+    stableCleanTimerRef.current = setTimeout(() => {
+      stableCleanTimerRef.current = null;
+      setStableCleanEpoch(armedEpoch);
+    }, AUTO_HEAL_STABLE_RESET_MS);
+  }, [
+    effectiveUrl,
+    loadEpoch,
+    isProducing,
+    desktopBucket,
+    mobileBucket,
+    combinedErrors.length,
+    stableCleanEpoch,
+  ]);
 
   const triggerReload = (nextUrl = effectiveUrl): void => {
     const nextReload = reloadNonce + 1;
@@ -1028,6 +1090,7 @@ function PreviewStageView(): React.JSX.Element {
       desktop: desktopBucket,
       mobile: mobileBucket,
       currentState: autoHealRef.current,
+      stableClean: stableCleanEpoch === loadEpoch,
     });
 
     if (decision.action === 'healthy-reset') {
@@ -1070,6 +1133,7 @@ function PreviewStageView(): React.JSX.Element {
     loadEpoch,
     desktopBucket,
     mobileBucket,
+    stableCleanEpoch,
   ]);
 
   const handleResetAutoHeal = (): void => {

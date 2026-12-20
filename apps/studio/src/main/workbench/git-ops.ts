@@ -45,6 +45,7 @@ import { broadcastWorkspacesChanged } from '../workspace/workspaces-changed.js';
 import {
   defaultProfileFor,
   findCheckpoint,
+  findWorkbenchProfile,
   getWorkbenchProfile,
   hasWorkbenchProfile,
   listCheckpoints,
@@ -369,7 +370,7 @@ export async function inspectRepository(pathOrUrl: string): Promise<RepoInspectR
 
   const root = await repoRoot(expanded);
   const effectiveRoot = root ?? expanded;
-  const isGitRepo = root !== null;
+  const isGitRepo = root !== undefined;
   const branches = isGitRepo
     ? await readGitBranchInfo(effectiveRoot, 'in-place')
     : { current: 'main', local: ['main'], remote: [], isDirty: false, changedCount: 0, worktreeMode: 'in-place' as const };
@@ -428,6 +429,20 @@ export async function importCustomRepository(request: RepoImportCustomRequest): 
       if (!cloned.ok) {
         return { ok: false, error: `Failed to clone repository: ${cloned.stderr}` };
       }
+    } else {
+      const existingRoot = await repoRoot(targetDir);
+      const existingRemote = existingRoot ? await defaultRemote(existingRoot) : undefined;
+      const existingUrl = existingRoot && existingRemote ? await remoteUrl(existingRoot, existingRemote) : undefined;
+      if (
+        !existingRoot ||
+        !existingUrl ||
+        repoIdentityFromRemoteUrl(existingUrl) !== repoIdentityFromRemoteUrl(trimmed)
+      ) {
+        return {
+          ok: false,
+          error: `Target folder "${targetDir}" already exists and does not match ${trimmed}. Choose another parent directory or remove the existing folder.`,
+        };
+      }
     }
   } else {
     targetDir = resolve(expandTilde(trimmed));
@@ -447,6 +462,13 @@ export async function importCustomRepository(request: RepoImportCustomRequest): 
     ? await readGitBranchInfo(gitRoot, request.mode === 'worktree' ? 'worktree' : 'in-place')
     : null;
   const chosenBranch = validatedBranch ?? currentInfo?.current ?? 'main';
+
+  if (request.mode === 'worktree' && !detectedRoot) {
+    return {
+      ok: false,
+      error: 'Isolated worktree mode requires a Git repository. Choose In-Place mode or initialize Git first.',
+    };
+  }
 
   let workspace: WorkspaceCreated;
 
@@ -510,14 +532,23 @@ export async function importCustomRepository(request: RepoImportCustomRequest): 
   }
 
   const commands = detectPackageCommands(workspace.workspacePath);
+  const existingProfile = findWorkbenchProfile(workspace.workspacePath);
   const profile = saveWorkbenchProfile(
-    defaultProfileFor(workspace.workspacePath, {
-      stage: 'design',
-      designWritePolicy: request.designWritePolicy ?? (detectedRoot ? 'sandbox' : 'free'),
-      designSpecPath: request.designSpecPath?.trim() || detectDesignSpec(workspace.workspacePath) || '',
-      devCommand: request.devCommand?.trim() || commands.devCommand,
-      verifyCommand: request.verifyCommand?.trim() || commands.verifyCommand,
-    }),
+    existingProfile !== undefined
+      ? {
+          ...existingProfile,
+          ...(request.designWritePolicy !== undefined ? { designWritePolicy: request.designWritePolicy } : {}),
+          ...(request.designSpecPath?.trim() ? { designSpecPath: request.designSpecPath.trim() } : {}),
+          ...(request.devCommand?.trim() ? { devCommand: request.devCommand.trim() } : {}),
+          ...(request.verifyCommand?.trim() ? { verifyCommand: request.verifyCommand.trim() } : {}),
+        }
+      : defaultProfileFor(workspace.workspacePath, {
+          stage: 'design',
+          designWritePolicy: request.designWritePolicy ?? (detectedRoot ? 'sandbox' : 'free'),
+          designSpecPath: request.designSpecPath?.trim() || detectDesignSpec(workspace.workspacePath) || '',
+          devCommand: request.devCommand?.trim() || commands.devCommand,
+          verifyCommand: request.verifyCommand?.trim() || commands.verifyCommand,
+        }),
   );
   if (profile.devCommand.trim()) {
     syncDevCommandToProjectSetup(workspace.workspacePath, profile.devCommand, true);
@@ -726,22 +757,64 @@ export function attachCheckpointTurnId(workspacePath: string, checkpointId: stri
   return updateCheckpointTurnId(workspacePath, checkpointId, turnId);
 }
 
-export async function revertTurnCheckpoint(request: CheckpointRevertRequest): Promise<CheckpointRevertResult> {
+export async function revertTurnCheckpoint(
+  request: CheckpointRevertRequest,
+  options?: { runGitImpl?: typeof runGit },
+): Promise<CheckpointRevertResult> {
+  const git = options?.runGitImpl ?? runGit;
   const root = await repoRoot(request.workspacePath);
   if (!root) return { ok: false, error: 'Current folder is not a Git repository.' };
+
+  const scopePrefix = relative(resolve(root), resolve(request.workspacePath)).replace(/\\/g, '/');
+  if (scopePrefix.startsWith('..') || isAbsolute(scopePrefix)) {
+    return { ok: false, error: 'Workspace path is outside the Git repository root.' };
+  }
+  const isScopedSubdir = scopePrefix !== '' && scopePrefix !== '.';
+  const scopePathspec = isScopedSubdir ? scopePrefix : '.';
+  const isWithinScope = (relPath: string): boolean =>
+    !isScopedSubdir || relPath === scopePrefix || relPath.startsWith(`${scopePrefix}/`);
+
+  const scopeProtectedDirs = new Set<string>();
+  if (isScopedSubdir) {
+    let dir = scopePrefix;
+    while (dir && dir !== '.') {
+      scopeProtectedDirs.add(dir);
+      dir = dirname(dir).replace(/\\/g, '/');
+    }
+  }
 
   const checkpoint = findCheckpoint(request.workspacePath, request.checkpointId);
   if (!checkpoint) return { ok: false, error: 'Checkpoint not found.' };
 
   if (request.filePath) {
-    const rel = safeRepoRelPath(root, request.filePath);
+    const candidatePath =
+      isScopedSubdir &&
+      request.filePath !== scopePrefix &&
+      !request.filePath.startsWith(`${scopePrefix}/`) &&
+      !isAbsolute(request.filePath)
+        ? `${scopePrefix}/${request.filePath}`
+        : request.filePath;
+    const rel = safeRepoRelPath(root, candidatePath);
     if (!rel) return { ok: false, error: `Invalid file path: ${request.filePath}` };
-    const typeRes = await runGit(root, ['cat-file', '-t', `${checkpoint.ref}:${rel}`]);
-    if (typeRes.ok) {
-      if (typeRes.stdout === 'tree') {
-        const subTree = await runGit(root, ['ls-tree', '-r', '-z', '--name-only', checkpoint.ref, '--', rel]);
+    if (!isWithinScope(rel)) {
+      return { ok: false, error: `File path is outside the active project workspace: ${request.filePath}` };
+    }
+    const entryCheck = await git(root, ['ls-tree', '-z', checkpoint.ref, '--', rel]);
+    if (!entryCheck.ok) {
+      return {
+        ok: false,
+        error: `Failed to inspect checkpoint entry for ${rel}: ${entryCheck.stderr || 'git ls-tree failed'}`,
+      };
+    }
+    if (entryCheck.rawStdout.trim() !== '') {
+      const isTree = /^040000\s+tree\s/u.test(entryCheck.rawStdout);
+      if (isTree) {
+        const subTree = await git(root, ['ls-tree', '-r', '-z', '--name-only', checkpoint.ref, '--', rel]);
+        if (!subTree.ok) {
+          return { ok: false, error: `Failed to read checkpoint subtree for ${rel}: ${subTree.stderr}` };
+        }
         const subSnapshot = new Set(subTree.rawStdout.split('\0').filter(Boolean));
-        const subDirs = new Set<string>([rel]);
+        const subDirs = new Set<string>([rel, ...scopeProtectedDirs]);
         for (const sf of subSnapshot) {
           let p = dirname(sf).replace(/\\/g, '/');
           while (p && p !== '.' && p.startsWith(rel)) {
@@ -749,14 +822,20 @@ export async function revertTurnCheckpoint(request: CheckpointRevertRequest): Pr
             p = dirname(p).replace(/\\/g, '/');
           }
         }
-        const curTracked = await runGit(root, ['ls-files', '-z', '--', rel]);
-        const curUntracked = await runGit(root, ['ls-files', '--others', '--exclude-standard', '-z', '--', rel]);
+        const curTracked = await git(root, ['ls-files', '-z', '--', rel]);
+        const curUntracked = await git(root, ['ls-files', '--others', '--exclude-standard', '-z', '--', rel]);
+        if (!curTracked.ok || !curUntracked.ok) {
+          return {
+            ok: false,
+            error: `Failed to inspect working tree for ${rel}: ${curTracked.stderr || curUntracked.stderr}`,
+          };
+        }
         for (const candidate of [
           ...curTracked.rawStdout.split('\0').filter(Boolean),
           ...curUntracked.rawStdout.split('\0').filter(Boolean),
         ]) {
           const safeChild = safeRepoRelPath(root, candidate);
-          if (safeChild && !subSnapshot.has(safeChild) && !subDirs.has(safeChild)) {
+          if (safeChild && isWithinScope(safeChild) && !subSnapshot.has(safeChild) && !subDirs.has(safeChild)) {
             rmSync(join(root, safeChild), { recursive: true, force: true });
             pruneEmptyParents(root, safeChild, subDirs);
           }
@@ -771,24 +850,24 @@ export async function revertTurnCheckpoint(request: CheckpointRevertRequest): Pr
           // Proceed to git checkout.
         }
       }
-      const res = await runGit(root, ['checkout', checkpoint.ref, '--', rel]);
+      const res = await git(root, ['checkout', checkpoint.ref, '--', rel]);
       if (!res.ok) return { ok: false, error: `Failed to restore ${rel}: ${res.stderr}` };
-      await runGit(root, ['reset', 'HEAD', '--', rel]);
+      await git(root, ['reset', 'HEAD', '--', rel]);
       return { ok: true, restored: rel };
     }
-    // Path did not exist at checkpoint time (newly created file or directory) — remove it safely.
+    // Verified absent in checkpoint snapshot — safe to remove newly created path.
     rmSync(join(root, rel), { recursive: true, force: true });
-    pruneEmptyParents(root, rel, new Set());
-    await runGit(root, ['rm', '--cached', '-r', '-f', '--ignore-unmatch', '--', rel]);
+    pruneEmptyParents(root, rel, scopeProtectedDirs);
+    await git(root, ['rm', '--cached', '-r', '-f', '--ignore-unmatch', '--', rel]);
     return { ok: true, restored: `Removed newly added path ${rel}` };
   }
 
-  const lsTree = await runGit(root, ['ls-tree', '-r', '-z', '--name-only', checkpoint.ref]);
+  const lsTree = await git(root, ['ls-tree', '-r', '-z', '--name-only', checkpoint.ref, '--', scopePathspec]);
   if (!lsTree.ok) {
     return { ok: false, error: `Failed to read checkpoint tree: ${lsTree.stderr}` };
   }
   const snapshotFiles = new Set(lsTree.rawStdout.split('\0').filter(Boolean));
-  const snapshotDirs = new Set<string>();
+  const snapshotDirs = new Set<string>(scopeProtectedDirs);
   for (const file of snapshotFiles) {
     let parent = dirname(file).replace(/\\/g, '/');
     while (parent && parent !== '.') {
@@ -797,27 +876,33 @@ export async function revertTurnCheckpoint(request: CheckpointRevertRequest): Pr
     }
   }
 
-  // Remove any tracked or untracked non-ignored paths added after the checkpoint BEFORE `git checkout <ref> -- .`.
-  const currentTracked = await runGit(root, ['ls-files', '-z', '--', '.', ':(exclude,glob)**/node_modules/**']);
-  const currentUntracked = await runGit(root, [
+  // Remove any tracked or untracked non-ignored paths added within scope after the checkpoint.
+  const currentTracked = await git(root, ['ls-files', '-z', '--', scopePathspec, ':(exclude,glob)**/node_modules/**']);
+  const currentUntracked = await git(root, [
     'ls-files',
     '--others',
     '--exclude-standard',
     '-z',
     '--',
-    '.',
+    scopePathspec,
     ':(exclude,glob)**/node_modules/**',
   ]);
-  const currentEmptyDirs = await runGit(root, [
+  const currentEmptyDirs = await git(root, [
     'ls-files',
     '--others',
     '--exclude-standard',
     '--directory',
     '-z',
     '--',
-    '.',
+    scopePathspec,
     ':(exclude,glob)**/node_modules/**',
   ]);
+  if (!currentTracked.ok || !currentUntracked.ok || !currentEmptyDirs.ok) {
+    return {
+      ok: false,
+      error: `Failed to inspect working tree before revert: ${currentTracked.stderr || currentUntracked.stderr || currentEmptyDirs.stderr}`,
+    };
+  }
   const currentAll = [
     ...currentTracked.rawStdout.split('\0').filter(Boolean),
     ...currentUntracked.rawStdout.split('\0').filter(Boolean),
@@ -825,7 +910,7 @@ export async function revertTurnCheckpoint(request: CheckpointRevertRequest): Pr
   ];
   for (const rawRel of currentAll) {
     const safeRel = safeRepoRelPath(root, rawRel);
-    if (!safeRel || /(^|\/)node_modules(\/|$)/.test(safeRel)) continue;
+    if (!safeRel || !isWithinScope(safeRel) || /(^|\/)node_modules(\/|$)/.test(safeRel)) continue;
     if (!snapshotFiles.has(safeRel) && !snapshotDirs.has(safeRel)) {
       rmSync(join(root, safeRel), { recursive: true, force: true });
       pruneEmptyParents(root, safeRel, snapshotDirs);
@@ -835,7 +920,7 @@ export async function revertTurnCheckpoint(request: CheckpointRevertRequest): Pr
   // Clear any snapshot file path that was replaced on disk by a directory post-checkpoint.
   for (const file of snapshotFiles) {
     const safeFile = safeRepoRelPath(root, file);
-    if (!safeFile) continue;
+    if (!safeFile || !isWithinScope(safeFile)) continue;
     const absPath = join(root, safeFile);
     try {
       if (existsSync(absPath) && lstatSync(absPath).isDirectory()) {
@@ -846,16 +931,16 @@ export async function revertTurnCheckpoint(request: CheckpointRevertRequest): Pr
     }
   }
 
-  // Restore all files present in the checkpoint tree, then reset real index back to HEAD.
+  // Restore all files present in the scoped checkpoint tree, then reset real index back to HEAD.
   if (snapshotFiles.size > 0) {
-    const checkoutRes = await runGit(root, ['checkout', checkpoint.ref, '--', '.']);
+    const checkoutRes = await git(root, ['checkout', checkpoint.ref, '--', scopePathspec]);
     if (!checkoutRes.ok) {
       return { ok: false, error: `Failed to restore checkpoint: ${checkoutRes.stderr}` };
     }
   }
-  await runGit(root, ['reset', 'HEAD']);
+  await git(root, ['reset', 'HEAD', '--', scopePathspec]);
 
-  return { ok: true, restored: 'Full working tree (including untracked files)' };
+  return { ok: true, restored: isScopedSubdir ? `Project directory (${scopePrefix})` : 'Full working tree (including untracked files)' };
 }
 
 function sanitizeActiveTaskId(rawTaskId: string | undefined): string {

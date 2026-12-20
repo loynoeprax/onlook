@@ -204,3 +204,28 @@ export function computeCriteriaCoverage(
 
   return { byCriterionId, coveredCount, uncoveredIds };
 }
+
+/**
+ * Returns true only when the command output contains concrete evidence that an
+ * automated test runner executed at least one passing test with zero failures.
+ * Prevents arbitrary exit-0 commands (like `node --version`) from auto-signing
+ * off acceptance criteria.
+ */
+export function didTestSuiteExecuteAndPass(output: string): boolean {
+  const trimmed = output.trim();
+  if (!trimmed) return false;
+
+  const failCountMatch =
+    /\b(?:fail|failed|failures?)\s*[:=]?\s*([1-9]\d*)\b/iu.exec(trimmed) ??
+    /\b([1-9]\d*)\s+fail(?:ed|ing|ures?)?\b/iu.exec(trimmed);
+  if (failCountMatch) return false;
+
+  const passSummaryMatch =
+    /\b(?:pass|passed)\s+([1-9]\d*)\b/iu.exec(trimmed) ??
+    /\b([1-9]\d*)\s+pass(?:ed)?\b/iu.exec(trimmed) ??
+    /\bTests:\s+([1-9]\d*)\s+passed\b/iu.exec(trimmed);
+  if (passSummaryMatch) return true;
+
+  const passLineMatch = /^\s*(?:[✓✔]|\(pass\)|ok\s+\d+\s+-)/mu.exec(trimmed);
+  return passLineMatch !== null;
+}

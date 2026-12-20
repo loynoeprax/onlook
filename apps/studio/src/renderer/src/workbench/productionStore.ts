@@ -12,6 +12,7 @@ export interface ProductionState {
   harnessId?: HarnessId;
   modelLabel?: string;
   isStreaming: boolean;
+  latestTurnId?: string;
   turnStartedAt?: number;
   turnPhase?: 'pending' | 'compacting' | 'responding';
   awaitingApproval: readonly ToolCallView[];
@@ -98,6 +99,7 @@ export function syncSessionToProductionStore(
       ...(state.harnessId !== undefined ? { harnessId: state.harnessId } : {}),
       ...(modelLabel !== undefined ? { modelLabel } : {}),
       isStreaming: state.isStreaming,
+      ...(state.latestTurnId !== undefined ? { latestTurnId: state.latestTurnId } : {}),
       ...(state.turnStartedAt !== undefined ? { turnStartedAt: state.turnStartedAt } : {}),
       ...(state.turnProgress?.phase !== undefined ? { turnPhase: state.turnProgress.phase } : {}),
       awaitingApproval: state.awaitingApproval,

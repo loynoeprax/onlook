@@ -30,6 +30,7 @@ import { openSettings, setSettingsArea } from '../settings/settingsDialogStore.j
 import { landProject, openProject } from '../workspace/session.js';
 import { studio } from '../bridge.js';
 import { useCanvasStore } from '../canvas/store.js';
+import { isDirty, useCodeStore } from '../code/store.js';
 import { useWorkbenchStore, type WorkbenchLeftTab } from './store.js';
 import { findProjectTab, summarizeProjectTabs } from './projectTabsSummary.js';
 import { readStudioTheme, toggleStudioTheme, type StudioThemeMode } from './theme.js';
@@ -273,6 +274,14 @@ export function ProjectsDrawerPanel(): React.JSX.Element {
 
   const handleSelectProject = (workspacePath: string): void => {
     if (workspacePath === activePath) return;
+    const alreadyOpenInOtherTab = findProjectTab(tabSummary, workspacePath) !== undefined;
+    const hasUnsavedCode = useCodeStore.getState().tabs.some(isDirty);
+    if (hasUnsavedCode && !alreadyOpenInOtherTab) {
+      const proceed = window.confirm(
+        'You have unsaved code changes in this project. Switch projects and discard unsaved edits?',
+      );
+      if (!proceed) return;
+    }
     setAddingTask(false);
     void openProject(workspacePath).then((opened) => {
       if (opened.kind === 'ready') {

@@ -12,7 +12,7 @@ import type {
 } from '@studio/events';
 import { Dialog } from '../overlay/Dialog.js';
 import { studio } from '../bridge.js';
-import { landProject, openCreated } from '../workspace/session.js';
+import { landProject, openProject } from '../workspace/session.js';
 import { refreshProjects } from '../projects/store.js';
 import { openSettings, setSettingsArea } from '../settings/settingsDialogStore.js';
 import { useWorkbenchStore } from './store.js';
@@ -124,7 +124,16 @@ async function safeOpenImportedWorkspace(
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   try {
     await refreshProjects();
-    const opened = await openCreated(workspace);
+    const opened = await openProject(workspace.workspacePath);
+    if (opened.kind === 'failed') {
+      return {
+        ok: false,
+        error:
+          opened.reason === 'at-limit'
+            ? 'Maximum 9 open project tabs reached. Close an open project tab from the Projects sidebar or File → Close Tab, then try again.'
+            : 'Failed to open imported workspace.',
+      };
+    }
     if (opened.kind === 'ready') {
       onImported?.(opened.workspace);
       await landProject(opened.workspace);
@@ -350,12 +359,16 @@ export function RepoImportModal({
         setInspectError(res.error);
         return;
       }
+      const openRes = await safeOpenImportedWorkspace(res.workspace, onImported);
+      setImporting(false);
+      if (!openRes.ok) {
+        setInspectError(openRes.error);
+        return;
+      }
       setNewRepoName('');
       setBlankName('');
       setNewRepoDescription('');
-      setImporting(false);
       closeImportModal();
-      await safeOpenImportedWorkspace(res.workspace, onImported);
       return;
     }
 
@@ -384,9 +397,13 @@ export function RepoImportModal({
       setInspectError(res.error);
       return;
     }
+    const openRes = await safeOpenImportedWorkspace(res.workspace, onImported);
     setImporting(false);
+    if (!openRes.ok) {
+      setInspectError(openRes.error);
+      return;
+    }
     closeImportModal();
-    await safeOpenImportedWorkspace(res.workspace, onImported);
   };
 
   const canSubmit =

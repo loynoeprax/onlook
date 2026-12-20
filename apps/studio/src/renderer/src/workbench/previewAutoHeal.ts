@@ -1,4 +1,5 @@
 export const AUTO_HEAL_MAX_ATTEMPTS = 2;
+export const AUTO_HEAL_STABLE_RESET_MS = 10_000;
 
 export interface PreviewViewportBucket {
   nonce: number;
@@ -49,6 +50,8 @@ export interface EvaluateAutoHealInput {
   desktop: PreviewViewportBucket;
   mobile: PreviewViewportBucket;
   currentState: PreviewAutoHealState;
+  /** True only after the page stays clean without runtime errors for AUTO_HEAL_STABLE_RESET_MS. */
+  stableClean?: boolean;
 }
 
 /**
@@ -83,9 +86,10 @@ export function evaluateAutoHeal(input: EvaluateAutoHealInput): AutoHealEvaluati
 
   const combinedErrors = [...input.desktop.errors, ...input.mobile.errors];
   if (combinedErrors.length === 0) {
-    return input.currentState.fingerprint !== '' || input.currentState.attempts !== 0
-      ? { action: 'healthy-reset' }
-      : { action: 'hold' };
+    if (input.currentState.fingerprint !== '' || input.currentState.attempts !== 0) {
+      return input.stableClean === false ? { action: 'hold' } : { action: 'healthy-reset' };
+    }
+    return { action: 'hold' };
   }
 
   if (!input.enabled) {
