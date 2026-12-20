@@ -629,59 +629,73 @@ export async function createTurnCheckpoint(
   if (signal?.aborted) return { ok: false, error: 'Checkpoint timed out.' };
   const dirtyFiles = status.ok && status.stdout ? status.stdout.split('\n').filter(Boolean).length : 0;
 
-  // Snapshot the full working tree (including untracked non-ignored files, excluding node_modules) via an isolated temporary GIT_INDEX_FILE.
-  const tmpDir = mkdtempSync(join(tmpdir(), 'seaotter-cp-'));
-  const tempIndex = join(tmpDir, 'index');
   const checkpointId = randomUUID();
   let ref = '';
-  try {
-    const readTree = await runGit(root, ['read-tree', 'HEAD'], 20_000, { GIT_INDEX_FILE: tempIndex }, signal);
-    if (signal?.aborted) return { ok: false, error: 'Checkpoint timed out.' };
-    if (!readTree.ok) {
-      return { ok: false, error: `Failed to initialize checkpoint index: ${readTree.stderr}` };
-    }
-    const stageAll = await runGit(
-      root,
-      ['add', '-A', '--', '.', ':(exclude,glob)**/node_modules/**'],
-      30_000,
-      { GIT_INDEX_FILE: tempIndex },
-      signal,
-    );
-    if (signal?.aborted) return { ok: false, error: 'Checkpoint timed out.' };
-    if (!stageAll.ok) {
-      return { ok: false, error: `Failed to stage working tree for checkpoint: ${stageAll.stderr}` };
-    }
-    const writeTree = await runGit(root, ['write-tree'], 20_000, { GIT_INDEX_FILE: tempIndex }, signal);
-    if (signal?.aborted) return { ok: false, error: 'Checkpoint timed out.' };
-    if (!writeTree.ok || !writeTree.stdout) {
-      return { ok: false, error: `Failed to write checkpoint tree: ${writeTree.stderr}` };
-    }
-    const commitTree = await runGit(
-      root,
-      [
-        'commit-tree',
-        writeTree.stdout,
-        '-p',
-        head.stdout,
-        '-m',
-        `seaotter-checkpoint:${label.trim() || 'auto'}`,
-      ],
-      20_000,
-      undefined,
-      signal,
-    );
-    if (signal?.aborted) return { ok: false, error: 'Checkpoint timed out.' };
-    if (!commitTree.ok || !commitTree.stdout) {
-      return { ok: false, error: `Failed to create checkpoint commit: ${commitTree.stderr}` };
-    }
-    ref = commitTree.stdout;
+  if (dirtyFiles === 0) {
+    // Fast path for clean working trees: anchor directly to HEAD without spawning a temp index chain.
+    ref = head.stdout;
     const anchor = await runGit(root, ['update-ref', `refs/onlook/checkpoints/${checkpointId}`, ref], 20_000, undefined, signal);
     if (signal?.aborted) return { ok: false, error: 'Checkpoint timed out.' };
     if (!anchor.ok) {
       return { ok: false, error: `Failed to anchor checkpoint ref: ${anchor.stderr}` };
     }
-  } finally {
-    rmSync(tmpDir, { recursive: true, force: true });
+  } else {
+    // Snapshot the full working tree (including untracked non-ignored files, excluding node_modules) via an isolated temporary GIT_INDEX_FILE.
+    const tmpDir = mkdtempSync(join(tmpdir(), 'seaotter-cp-'));
+    const tempIndex = join(tmpDir, 'index');
+    try {
+      const readTree = await runGit(root, ['read-tree', 'HEAD'], 20_000, { GIT_INDEX_FILE: tempIndex }, signal);
+      if (signal?.aborted) return { ok: false, error: 'Checkpoint timed out.' };
+      if (!readTree.ok) {
+        return { ok: false, error: `Failed to initialize checkpoint index: ${readTree.stderr}` };
+      }
+      const stageAll = await runGit(
+        root,
+        ['add', '-A', '--', '.', ':(exclude,glob)**/node_modules/**'],
+        30_000,
+        { GIT_INDEX_FILE: tempIndex },
+        signal,
+      );
+      if (signal?.aborted) return { ok: false, error: 'Checkpoint timed out.' };
+      if (!stageAll.ok) {
+        return { ok: false, error: `Failed to stage working tree for checkpoint: ${stageAll.stderr}` };
+      }
+      const writeTree = await runGit(root, ['write-tree'], 20_000, { GIT_INDEX_FILE: tempIndex }, signal);
+      if (signal?.aborted) return { ok: false, error: 'Checkpoint timed out.' };
+      if (!writeTree.ok || !writeTree.stdout) {
+        return { ok: false, error: `Failed to write checkpoint tree: ${writeTree.stderr}` };
+      }
+      const commitTree = await runGit(
+        root,
+        [
+          '-c',
+          'user.name=SeaOtter',
+          '-c',
+          'user.email=studio@seaotter.local',
+          'commit-tree',
+          writeTree.stdout,
+          '-p',
+          head.stdout,
+          '-m',
+          `seaotter-checkpoint:${label.trim() || 'auto'}`,
+        ],
+        20_000,
+        undefined,
+        signal,
+      );
+      if (signal?.aborted) return { ok: false, error: 'Checkpoint timed out.' };
+      if (!commitTree.ok || !commitTree.stdout) {
+        return { ok: false, error: `Failed to create checkpoint commit: ${commitTree.stderr}` };
+      }
+      ref = commitTree.stdout;
+      const anchor = await runGit(root, ['update-ref', `refs/onlook/checkpoints/${checkpointId}`, ref], 20_000, undefined, signal);
+      if (signal?.aborted) return { ok: false, error: 'Checkpoint timed out.' };
+      if (!anchor.ok) {
+        return { ok: false, error: `Failed to anchor checkpoint ref: ${anchor.stderr}` };
+      }
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
   }
 
   const checkpoint: TurnCheckpoint = {

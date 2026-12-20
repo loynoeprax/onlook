@@ -400,6 +400,9 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
         lastIdentity = identity;
         if (answer === 'ours' && isStarterEntry(entry.folder)) {
           setServerEntryOwnership(worktreePath, entry.id, 'studio-started');
+        } else if (answer === 'ours' && watchedPort !== undefined && deps.setup?.ownsPort(worktreePath, watchedPort) === true) {
+          // A server SeaOtter's project-setup spawned in an in-place repo belongs to SeaOtter, not 'users-own'.
+          setServerEntryOwnership(worktreePath, entry.id, 'agent-started');
         } else if (answer === 'ours' && identity?.cwd !== undefined) {
           const attribution = attributeCwd(identity.cwd, roots);
           if (attribution !== 'unknown') {
@@ -475,7 +478,9 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
           port: reported,
           ownership: starterEntryTest(worktreePath)(folder)
             ? 'studio-started'
-            : attributeCwd(folder, deps.attributionRoots(worktreePath)),
+            : deps.setup?.ownsPort(worktreePath, reported) === true
+              ? 'agent-started'
+              : attributeCwd(folder, deps.attributionRoots(worktreePath)),
         });
       } else {
         const measurements = new Map(
@@ -520,6 +525,9 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
               await deps.authorPortMove(reading.deadPort, reported, worktreePath);
             }
           }
+        }
+        if (deps.setup?.ownsPort(worktreePath, reported) === true) {
+          setServerEntryOwnership(worktreePath, known.id, 'agent-started');
         }
         entry = entryForFolder(worktreePath, folder) ?? known;
       }

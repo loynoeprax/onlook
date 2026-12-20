@@ -537,7 +537,9 @@ export function Canvas({
   );
   const savedSetupPending = hasSavedSetup && (projectSetup.state === 'preparing' || projectSetup.state === 'installing' || projectSetup.state === 'starting');
   const runState = projectSetup?.state === 'stopping' ? 'stopping'
-    : savedSetupPending && !serverStopPressed ? 'starting' : measuredRunState;
+    : savedSetupPending && !serverStopPressed ? 'starting'
+    : hasSavedSetup && projectSetup?.state === 'running' && !serverStopPressed ? 'running'
+    : measuredRunState;
   // The label reads the painted state (ONL-2179); the empty canvas reads the raw record, and its morph absorbs quick phase changes.
   const paintedCreate = usePaintedCreateState();
   const setupPhase = runControlPhase(paintedCreate);

@@ -380,13 +380,13 @@ export function RepoImportModal({
       }}
       purpose="form"
       width="min(560px, 90vw)"
-      maxHeight="84vh"
+      maxHeight="86vh"
       padding={0}
       aria-label="Open or Create Project"
       data-testid="workbench-import-modal"
     >
       {isOpen && (
-        <div className="wb-modal-shell" style={{ height: 'min(470px, 84vh)' }}>
+        <div className="wb-modal-shell" style={{ height: 'min(520px, 86vh)' }}>
           <div className="wb-modal-head">
             <div>
               <div style={{ fontSize: 14, fontWeight: 650 }}>Open or Create Project</div>

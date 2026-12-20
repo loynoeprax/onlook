@@ -1261,10 +1261,12 @@ export function ChatRegion({
   const [historyOpen, setHistoryOpen] = useState(false);
 
   useEffect(() => {
-    if (!hasWorkbenchProfile || !workspacePath || session.state.isStreaming) return;
+    if (!hasWorkbenchProfile || !workspacePath) return;
     const wb = useWorkbenchStore.getState();
     void wb.refreshCheckpoints(workspacePath);
-    void wb.refreshDiff(workspacePath);
+    if (!session.state.isStreaming) {
+      void wb.refreshDiff(workspacePath);
+    }
   }, [hasWorkbenchProfile, workspacePath, session.state.isStreaming, session.state.latestTurnId]);
 
   useEffect(

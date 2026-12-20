@@ -958,8 +958,16 @@ function PreviewStageView(): React.JSX.Element {
   }>({ fingerprint: '', attempts: 0, circuitBroken: false });
   const autoHealRef = useRef<{ fingerprint: string; attempts: number }>({ fingerprint: '', attempts: 0 });
   const prevProducingRef = useRef(false);
+  const prevTurnReloadRef = useRef(false);
 
   const effectiveUrl = resolveEffectivePreviewUrl(basePreviewUrl, appliedRoute);
+  useEffect(() => {
+    const justFinishedTurn = prevTurnReloadRef.current && !isProducing;
+    prevTurnReloadRef.current = isProducing;
+    if (justFinishedTurn && effectiveUrl && !isExternalHttpsUrl(effectiveUrl)) {
+      setReloadNonce((n) => n + 1);
+    }
+  }, [isProducing, effectiveUrl]);
   const combinedErrors = useMemo(
     () => [...desktopErrors, ...mobileErrors],
     [desktopErrors, mobileErrors],
