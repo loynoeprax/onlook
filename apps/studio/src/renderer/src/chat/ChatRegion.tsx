@@ -284,6 +284,23 @@ export function ChatRegion({
   }), [setupSnapshot, serverEntries]);
   const setupCanvas = useSetupCanvas();
   const composerHandle = useRef<ChatComposerInputHandle | null>(null);
+  const chatBodyRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const host = chatBodyRef.current;
+    if (!host) return;
+    const handleClick = (event: MouseEvent): void => {
+      const target = event.target as HTMLElement | null;
+      if (!target) return;
+      if (target.closest('button, a, input, textarea, select, [role="button"], [role="menuitem"], [contenteditable="true"]')) return;
+      const sel = window.getSelection?.();
+      if (sel && !sel.isCollapsed) return;
+      composerHandle.current?.focus();
+    };
+    host.addEventListener('click', handleClick);
+    return () => {
+      host.removeEventListener('click', handleClick);
+    };
+  }, []);
   const notificationControls = useNotificationControls();
   useEffect(() => studio().onChatFocus(() => {
     const canvas = useCanvasStore.getState();
@@ -1162,13 +1179,23 @@ export function ChatRegion({
 
   useEffect(() => {
     const onSendPromptEvent = (rawEvent: Event): void => {
-      const detail = (rawEvent as CustomEvent<{ prompt?: unknown }>).detail;
+      const detail = (rawEvent as CustomEvent<{ prompt?: unknown; draftOnly?: unknown }>).detail;
       const prompt = typeof detail?.prompt === 'string' ? detail.prompt.trim() : '';
+      const draftOnly = detail?.draftOnly === true;
       if (!prompt) return;
       const current = externalPromptBridge.current;
       const canvas = useCanvasStore.getState();
       if (isRailHidden(canvas, 'right')) {
         canvas.toggleRail('right');
+      }
+      if (draftOnly) {
+        current.model.put(prompt);
+        requestAnimationFrame(() => composerHandle.current?.focus());
+        current.showToast({
+          body: 'Draft placed in composer from external preview — review and press Enter to send.',
+          type: 'info',
+        });
+        return;
       }
       const canSubmitNow =
         !current.isSwitching &&
@@ -1225,7 +1252,11 @@ export function ChatRegion({
   const turnCheckpoints = useWorkbenchStore((s) =>
     workspacePath && s.profile?.workspacePath === workspacePath ? s.checkpoints : EMPTY_CHECKPOINTS,
   );
-  const latestTurnCheckpoint = turnCheckpoints[0] ?? null;
+  const currentTurnId = session.state.latestTurnId;
+  const matchedTurnCheckpoint = currentTurnId
+    ? (turnCheckpoints.find((cp) => cp.turnId === currentTurnId) ?? null)
+    : null;
+  const latestTurnCheckpoint = matchedTurnCheckpoint ?? (currentTurnId ? null : (turnCheckpoints[0] ?? null));
   const [undoingCheckpointId, setUndoingCheckpointId] = useState<string | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
 
@@ -1556,7 +1587,7 @@ export function ChatRegion({
         </div>
       )}
       <AppRunNotice />
-      {latestTurnCheckpoint !== null && !session.state.isStreaming && (
+      {turnCheckpoints.length > 0 && !session.state.isStreaming && (
         <div
           style={{
             position: 'relative',
@@ -1566,7 +1597,7 @@ export function ChatRegion({
             gap: 4,
           }}
         >
-          {historyOpen && turnCheckpoints.length > 1 && (
+          {historyOpen && turnCheckpoints.length > 0 && (
             <div
               data-testid="chat-turn-history-popover"
               style={{
@@ -1666,12 +1697,12 @@ export function ChatRegion({
                 textOverflow: 'ellipsis',
                 whiteSpace: 'nowrap',
               }}
-              title={latestTurnCheckpoint.label}
+              title={latestTurnCheckpoint ? latestTurnCheckpoint.label : 'No snapshot captured for this turn — use History to roll back an earlier turn'}
             >
-              {`Checkpoint · ${latestTurnCheckpoint.label}`}
+              {latestTurnCheckpoint ? `Checkpoint · ${latestTurnCheckpoint.label}` : 'No snapshot for this turn'}
             </span>
             <div style={{ display: 'flex', gap: 5, flexShrink: 0 }}>
-              {turnCheckpoints.length > 1 && (
+              {(turnCheckpoints.length > 1 || latestTurnCheckpoint === null) && (
                 <button
                   type="button"
                   data-testid="chat-turn-history-toggle"
@@ -1710,8 +1741,10 @@ export function ChatRegion({
               <button
                 type="button"
                 data-testid="chat-turn-undo"
-                disabled={undoingCheckpointId === latestTurnCheckpoint.id}
+                disabled={latestTurnCheckpoint === null || undoingCheckpointId === latestTurnCheckpoint.id}
+                title={latestTurnCheckpoint === null ? 'Use History to roll back an earlier turn' : `Roll back to ${latestTurnCheckpoint.label}`}
                 onClick={() => {
+                  if (latestTurnCheckpoint === null) return;
                   const targetId = latestTurnCheckpoint.id;
                   setHistoryOpen(false);
                   setUndoingCheckpointId(targetId);
@@ -1722,15 +1755,16 @@ export function ChatRegion({
                 style={{
                   border: '1px solid var(--color-border, #e4e4e7)',
                   background: '#ffffff',
-                  color: '#18181b',
+                  color: latestTurnCheckpoint === null ? '#a1a1aa' : '#18181b',
                   borderRadius: 5,
                   padding: '2px 7px',
                   fontSize: 11,
                   fontWeight: 550,
-                  cursor: undoingCheckpointId === latestTurnCheckpoint.id ? 'default' : 'pointer',
+                  cursor: latestTurnCheckpoint === null || undoingCheckpointId === latestTurnCheckpoint.id ? 'default' : 'pointer',
+                  opacity: latestTurnCheckpoint === null ? 0.65 : 1,
                 }}
               >
-                {undoingCheckpointId === latestTurnCheckpoint.id ? 'Rolling back…' : 'Undo Turn'}
+                {latestTurnCheckpoint !== null && undoingCheckpointId === latestTurnCheckpoint.id ? 'Rolling back…' : 'Undo Turn'}
               </button>
             </div>
           </div>
@@ -2064,7 +2098,7 @@ export function ChatRegion({
         onOpenChange={setNewChatOpen}
         onConfirm={session.newChat}
       />
-      <div style={{ flex: '1 1 0', minHeight: 0 }}>
+      <div ref={chatBodyRef} style={{ flex: '1 1 0', minHeight: 0 }}>
       <ChatPanel {...chatPanelProps({
         setup: {
           narration,

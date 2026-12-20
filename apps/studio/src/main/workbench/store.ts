@@ -179,6 +179,25 @@ export function pushCheckpoint(checkpoint: TurnCheckpoint): TurnCheckpoint[] {
   return next;
 }
 
+export function updateCheckpointTurnId(workspacePath: string, checkpointId: string, turnId: string): boolean {
+  const doc = readDoc();
+  const canonical = canonicalPath(workspacePath);
+  const existing = readByWorkspacePath(doc.checkpoints, workspacePath);
+  if (!existing) return false;
+  let updated = false;
+  const next = existing.map((item) => {
+    if (item.id !== checkpointId) return item;
+    updated = true;
+    return { ...item, turnId };
+  });
+  if (!updated) return false;
+  domain.write({
+    ...doc,
+    checkpoints: writeByWorkspacePath(doc.checkpoints, workspacePath, canonical, next),
+  });
+  return true;
+}
+
 export function findCheckpoint(workspacePath: string, checkpointId: string): TurnCheckpoint | undefined {
   return listCheckpoints(workspacePath).find((item) => item.id === checkpointId);
 }

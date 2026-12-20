@@ -531,7 +531,7 @@ export function TopBarView({
             Diff Guard
           </button>
         )}
-        {slots.workbench !== undefined || slots.showFolder === undefined || slots.rails?.hasRight === false ? null : <RailToggle
+        {slots.showFolder === undefined || slots.rails?.hasRight === false ? null : <RailToggle
           side="right"
           isHidden={slots.rails?.right ?? false}
           isInert={isHome || slots.rails === undefined}

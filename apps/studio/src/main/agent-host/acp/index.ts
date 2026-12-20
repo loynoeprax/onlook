@@ -265,7 +265,7 @@ export function createAcpSession(options: Omit<AcpSessionOptions, 'bin'>): AcpSe
   const bin = agyBin();
   return new AcpSession({
     ...options,
-    permissionMode: options.permissionMode ?? 'acceptEdits',
+    permissionMode: options.permissionMode ?? 'auto',
     bin: bin ?? executableName('agy'),
     resolveBin: (env) => agyBin(env),
   });

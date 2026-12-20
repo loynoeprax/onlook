@@ -125,7 +125,7 @@ import type { HeldPromptOutcome } from '../telemetry/events.js';
 import { capture, resolveWorkspaceTelemetryProperties, workspaceTelemetryProperties, recordAgentCost } from '../telemetry/index.js';
 import { connectorInventoryProperties, connectorMenuProperties, connectorToolProperties } from './connector-telemetry.js';
 import { knownProject, noteWorkspaceOpened } from '../workspace/index.js';
-import { createTurnCheckpoint } from '../workbench/git-ops.js';
+import { attachCheckpointTurnId, createTurnCheckpoint } from '../workbench/git-ops.js';
 import { formatSpecContextForTurn, getLivingSpec, saveLivingSpec } from '../workbench/spec-store.js';
 import { formatPreviewHealthForTool } from '../workbench/preview-health.js';
 import { activeTaskScopeFor, getWorkbenchProfile, hasWorkbenchProfile } from '../workbench/store.js';
@@ -434,6 +434,7 @@ export class AgentHost {
   private readonly connectorInventories = new WeakMap<AgentBackend, import('@studio/events').ConnectorInventory>();
   /** Memory only: a quit before the first prompt after a switch loses it (ONL-2903). */
   private readonly pendingHandoff = projectMap<string>('agent.handoff');
+  private readonly pendingTurnCheckpoint = new Map<string, string>();
   private readonly notifications = new TurnNotifications(observeNotificationEvent);
   private readonly frameQuotes = new FrameQuoteBook({
     emit: (cwd, quotes) => {
@@ -1429,16 +1430,25 @@ export class AgentHost {
         const duringSetup = target !== undefined && steers(target) && latestTurnOpensSetupSteps(target.events) ? DURING_SETUP_CONTEXT : undefined;
         const workbenchContext = target === undefined ? undefined : buildWorkbenchContext(target.cwd);
         if (target !== undefined && !answersQuestion && hasWorkbenchProfile(target.cwd)) {
-          let checkpointTimer: ReturnType<typeof setTimeout> | undefined;
-          await Promise.race([
-            createTurnCheckpoint(target.cwd, command.text.slice(0, 60)).catch(() => undefined),
-            new Promise<void>((resolve) => {
-              checkpointTimer = setTimeout(resolve, 2_000);
-              checkpointTimer.unref();
-            }),
-          ]).finally(() => {
-            if (checkpointTimer !== undefined) clearTimeout(checkpointTimer);
-          });
+          const checkpointAbort = new AbortController();
+          const checkpointTimer = setTimeout(() => {
+            checkpointAbort.abort();
+          }, 2_000);
+          checkpointTimer.unref();
+          try {
+            const cpRes = await createTurnCheckpoint(target.cwd, command.text.slice(0, 60), {
+              signal: checkpointAbort.signal,
+            });
+            if (cpRes.ok && handoffKey !== undefined) {
+              this.pendingTurnCheckpoint.set(handoffKey, cpRes.checkpoint.id);
+            } else if (handoffKey !== undefined) {
+              this.pendingTurnCheckpoint.delete(handoffKey);
+            }
+          } catch {
+            if (handoffKey !== undefined) this.pendingTurnCheckpoint.delete(handoffKey);
+          } finally {
+            clearTimeout(checkpointTimer);
+          }
         }
         const starting = target === undefined || answersQuestion ? undefined : await this.placeStudioQuote(target, command.quote);
         const context = joinNamingContext(
@@ -1455,7 +1465,13 @@ export class AgentHost {
               ? 'sent'
               : this.admitPrompt(target, prompt),
         );
-        if (acceptance.accepted && handoffKey !== undefined) this.pendingHandoff.delete(handoffKey);
+        if (handoffKey !== undefined) {
+          if (acceptance.accepted) {
+            this.pendingHandoff.delete(handoffKey);
+          } else {
+            this.pendingTurnCheckpoint.delete(handoffKey);
+          }
+        }
         if (starting !== undefined && target !== undefined) {
           if (acceptance.accepted) {
             this.placeFrameQuote(target.cwd, { kind: 'frame', ...starting.frame }, starting.quote, 'studio');
@@ -2047,7 +2063,15 @@ export class AgentHost {
           recordAgentTurnSeen(appServerRef, cwd, summary);
           recordSetupStepsEnded(appServerRef, summary, appserver.events);
         },
-        onTurnStarted: (turnId, origin) => recordAgentTurnStarted(appServerRef, { turnId, origin }),
+        onTurnStarted: (turnId, origin) => {
+          const cpKey = projectKey(cwd);
+          const pendingCpId = this.pendingTurnCheckpoint.get(cpKey);
+          if (pendingCpId !== undefined) {
+            this.pendingTurnCheckpoint.delete(cpKey);
+            attachCheckpointTurnId(cwd, pendingCpId, turnId);
+          }
+          recordAgentTurnStarted(appServerRef, { turnId, origin });
+        },
         onTurnStalled: (turnId, silentMs) => recordAgentTurnStalled(appServerRef, { turnId, silentMs }),
         onEnded: (end) => {
           recordAgentSessionEnded(appServerRef, end);
@@ -2096,7 +2120,15 @@ export class AgentHost {
           recordAgentTurnSeen(acpRef, cwd, summary);
           recordSetupStepsEnded(acpRef, summary, acp.events);
         },
-        onTurnStarted: (turnId, origin) => recordAgentTurnStarted(acpRef, { turnId, origin }),
+        onTurnStarted: (turnId, origin) => {
+          const cpKey = projectKey(cwd);
+          const pendingCpId = this.pendingTurnCheckpoint.get(cpKey);
+          if (pendingCpId !== undefined) {
+            this.pendingTurnCheckpoint.delete(cpKey);
+            attachCheckpointTurnId(cwd, pendingCpId, turnId);
+          }
+          recordAgentTurnStarted(acpRef, { turnId, origin });
+        },
         onTurnStalled: (turnId, silentMs) => recordAgentTurnStalled(acpRef, { turnId, silentMs }),
         onEnded: (end) => {
           recordAgentSessionEnded(acpRef, end);
@@ -2159,7 +2191,15 @@ export class AgentHost {
         recordAgentTurnSeen(ref, cwd, summary);
         recordSetupStepsEnded(ref, summary, session.events);
       },
-      onTurnStarted: (turnId, origin) => recordAgentTurnStarted(ref, { turnId, origin }),
+      onTurnStarted: (turnId, origin) => {
+        const cpKey = projectKey(cwd);
+        const pendingCpId = this.pendingTurnCheckpoint.get(cpKey);
+        if (pendingCpId !== undefined) {
+          this.pendingTurnCheckpoint.delete(cpKey);
+          attachCheckpointTurnId(cwd, pendingCpId, turnId);
+        }
+        recordAgentTurnStarted(ref, { turnId, origin });
+      },
       onTurnStalled: (turnId, silentMs) => recordAgentTurnStalled(ref, { turnId, silentMs }),
       onEnded: (end) => {
         recordAgentSessionEnded(ref, end);

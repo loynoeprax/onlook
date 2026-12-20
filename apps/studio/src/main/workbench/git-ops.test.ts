@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { describe, expect, test } from 'bun:test';
 import {
   analyzeWorkspaceDiff,
+  attachCheckpointTurnId,
   createTurnCheckpoint,
   getWorkspaceFileDiff,
   importCustomRepository,
@@ -13,6 +14,7 @@ import {
   starterIndexHtml,
   validateGitBranchName,
 } from './git-ops.js';
+import { listCheckpoints } from './store.js';
 import { formatSpecContextForTurn, getLivingSpec, saveLivingSpec } from './spec-store.js';
 import { stopAllSpecWatchers } from './spec-watcher.js';
 
@@ -379,6 +381,14 @@ describe('workbench code protection guard', () => {
       expect(existsSync(join(dir, 'src'))).toBe(false);
       expect(readFileSync(join(dir, 'App.tsx'), 'utf8')).toContain('export const line99 = 99;');
       expect(existsSync(join(dir, 'node_modules', 'demo-pkg', 'index.js'))).toBe(true);
+
+      const abortedController = new AbortController();
+      abortedController.abort();
+      const abortedCp = await createTurnCheckpoint(dir, 'aborted-cp', { signal: abortedController.signal });
+      expect(abortedCp.ok).toBe(false);
+
+      expect(attachCheckpointTurnId(dir, cp.checkpoint.id, 'turn-42')).toBe(true);
+      expect(listCheckpoints(dir).find((item) => item.id === cp.checkpoint.id)?.turnId).toBe('turn-42');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

@@ -50,6 +50,7 @@ import {
   listCheckpoints,
   pushCheckpoint,
   saveWorkbenchProfile,
+  updateCheckpointTurnId,
 } from './store.js';
 
 const execFileAsync = promisify(execFile);
@@ -217,7 +218,11 @@ async function execGit(
   args: string[],
   timeoutMs = 20_000,
   extraEnv?: Record<string, string>,
+  signal?: AbortSignal,
 ): Promise<{ ok: boolean; stdout: string; stderr: string; rawStdout: string }> {
+  if (signal?.aborted) {
+    return { ok: false, stdout: '', stderr: 'Git command aborted', rawStdout: '' };
+  }
   try {
     const env = await resolveCommandEnv(extraEnv);
     const { stdout, stderr } = await execFileAsync('git', [...GIT_SAFE_ARGS, ...args], {
@@ -225,14 +230,16 @@ async function execGit(
       env,
       timeout: timeoutMs,
       maxBuffer: 8 * 1024 * 1024,
+      ...(signal ? { signal } : {}),
     });
     return { ok: true, stdout: stdout.trim(), stderr: stderr.trim(), rawStdout: stdout };
   } catch (error) {
-    const err = error as { stdout?: string; stderr?: string; message?: string };
+    const err = error as { stdout?: string; stderr?: string; message?: string; name?: string };
+    const message = signal?.aborted || err.name === 'AbortError' ? 'Git command aborted' : (err.stderr ?? err.message ?? 'Git command failed');
     return {
       ok: false,
       stdout: (err.stdout ?? '').trim(),
-      stderr: (err.stderr ?? err.message ?? 'Git command failed').trim(),
+      stderr: message.trim(),
       rawStdout: err.stdout ?? '',
     };
   }
@@ -596,17 +603,30 @@ function pruneEmptyParents(root: string, relPath: string, protectedDirs: Readonl
   }
 }
 
-export async function createTurnCheckpoint(workspacePath: string, label: string): Promise<CheckpointCreateResult> {
+export async function createTurnCheckpoint(
+  workspacePath: string,
+  label: string,
+  options?: { turnId?: string; signal?: AbortSignal },
+): Promise<CheckpointCreateResult> {
+  const signal = options?.signal;
+  if (signal?.aborted) {
+    return { ok: false, error: 'Checkpoint timed out.' };
+  }
   const root = await repoRoot(workspacePath);
+  if (signal?.aborted) {
+    return { ok: false, error: 'Checkpoint timed out.' };
+  }
   if (!root) {
     return { ok: false, error: 'Git is not initialized in this project; cannot create a snapshot.' };
   }
-  const head = await runGit(root, ['rev-parse', '--verify', 'HEAD']);
+  const head = await runGit(root, ['rev-parse', '--verify', 'HEAD'], 20_000, undefined, signal);
+  if (signal?.aborted) return { ok: false, error: 'Checkpoint timed out.' };
   if (!head.ok || !head.stdout) {
     return { ok: false, error: 'No commits exist in this repository yet; cannot create a snapshot.' };
   }
 
-  const status = await runGit(root, ['status', '--porcelain', '-uall', '--', '.', ':(exclude,glob)**/node_modules/**']);
+  const status = await runGit(root, ['status', '--porcelain', '-uall', '--', '.', ':(exclude,glob)**/node_modules/**'], 20_000, undefined, signal);
+  if (signal?.aborted) return { ok: false, error: 'Checkpoint timed out.' };
   const dirtyFiles = status.ok && status.stdout ? status.stdout.split('\n').filter(Boolean).length : 0;
 
   // Snapshot the full working tree (including untracked non-ignored files, excluding node_modules) via an isolated temporary GIT_INDEX_FILE.
@@ -615,7 +635,8 @@ export async function createTurnCheckpoint(workspacePath: string, label: string)
   const checkpointId = randomUUID();
   let ref = '';
   try {
-    const readTree = await runGit(root, ['read-tree', 'HEAD'], 20_000, { GIT_INDEX_FILE: tempIndex });
+    const readTree = await runGit(root, ['read-tree', 'HEAD'], 20_000, { GIT_INDEX_FILE: tempIndex }, signal);
+    if (signal?.aborted) return { ok: false, error: 'Checkpoint timed out.' };
     if (!readTree.ok) {
       return { ok: false, error: `Failed to initialize checkpoint index: ${readTree.stderr}` };
     }
@@ -624,27 +645,38 @@ export async function createTurnCheckpoint(workspacePath: string, label: string)
       ['add', '-A', '--', '.', ':(exclude,glob)**/node_modules/**'],
       30_000,
       { GIT_INDEX_FILE: tempIndex },
+      signal,
     );
+    if (signal?.aborted) return { ok: false, error: 'Checkpoint timed out.' };
     if (!stageAll.ok) {
       return { ok: false, error: `Failed to stage working tree for checkpoint: ${stageAll.stderr}` };
     }
-    const writeTree = await runGit(root, ['write-tree'], 20_000, { GIT_INDEX_FILE: tempIndex });
+    const writeTree = await runGit(root, ['write-tree'], 20_000, { GIT_INDEX_FILE: tempIndex }, signal);
+    if (signal?.aborted) return { ok: false, error: 'Checkpoint timed out.' };
     if (!writeTree.ok || !writeTree.stdout) {
       return { ok: false, error: `Failed to write checkpoint tree: ${writeTree.stderr}` };
     }
-    const commitTree = await runGit(root, [
-      'commit-tree',
-      writeTree.stdout,
-      '-p',
-      head.stdout,
-      '-m',
-      `seaotter-checkpoint:${label.trim() || 'auto'}`,
-    ]);
+    const commitTree = await runGit(
+      root,
+      [
+        'commit-tree',
+        writeTree.stdout,
+        '-p',
+        head.stdout,
+        '-m',
+        `seaotter-checkpoint:${label.trim() || 'auto'}`,
+      ],
+      20_000,
+      undefined,
+      signal,
+    );
+    if (signal?.aborted) return { ok: false, error: 'Checkpoint timed out.' };
     if (!commitTree.ok || !commitTree.stdout) {
       return { ok: false, error: `Failed to create checkpoint commit: ${commitTree.stderr}` };
     }
     ref = commitTree.stdout;
-    const anchor = await runGit(root, ['update-ref', `refs/onlook/checkpoints/${checkpointId}`, ref]);
+    const anchor = await runGit(root, ['update-ref', `refs/onlook/checkpoints/${checkpointId}`, ref], 20_000, undefined, signal);
+    if (signal?.aborted) return { ok: false, error: 'Checkpoint timed out.' };
     if (!anchor.ok) {
       return { ok: false, error: `Failed to anchor checkpoint ref: ${anchor.stderr}` };
     }
@@ -659,6 +691,7 @@ export async function createTurnCheckpoint(workspacePath: string, label: string)
     label: label.trim() || 'Auto pre-turn checkpoint',
     createdAt: new Date().toISOString(),
     dirtyFiles,
+    ...(options?.turnId ? { turnId: options.turnId } : {}),
   };
   const previous = listCheckpoints(workspacePath);
   const kept = pushCheckpoint(checkpoint);
@@ -669,6 +702,10 @@ export async function createTurnCheckpoint(workspacePath: string, label: string)
     }
   }
   return { ok: true, checkpoint };
+}
+
+export function attachCheckpointTurnId(workspacePath: string, checkpointId: string, turnId: string): boolean {
+  return updateCheckpointTurnId(workspacePath, checkpointId, turnId);
 }
 
 export async function revertTurnCheckpoint(request: CheckpointRevertRequest): Promise<CheckpointRevertResult> {

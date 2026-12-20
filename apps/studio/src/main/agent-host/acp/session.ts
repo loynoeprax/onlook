@@ -1,5 +1,5 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import {
   deleteProjectFilePaths,
   modelSelectionFor,
@@ -91,7 +91,10 @@ export function localAcpMcpServers(connectionFile: string = join(stateRoot(), 'm
           type: 'http',
           name: 'onlook',
           url: parsed.url,
-          headers: [{ name: 'Authorization', value: `Bearer ${parsed.token}` }],
+          headers: [
+            { name: 'Authorization', value: `Bearer ${parsed.token}` },
+            { name: 'X-SeaOtter-Internal-Acp', value: '1' },
+          ],
         },
       ];
     }
@@ -150,8 +153,9 @@ interface PendingPermission {
 export function agyModeFor(mode: PermissionMode): string {
   switch (mode) {
     case 'acceptEdits':
-    case 'auto':
       return 'accept-edits';
+    case 'auto':
+      return 'auto';
     case 'plan':
       return 'plan';
     default:
@@ -168,6 +172,7 @@ const EXTRA_ONLOOK_MCP_TOOLS: ReadonlySet<string> = new Set([
   'list_projects',
   'open_project',
   'create_project',
+  'rename_project',
   'list_tabs',
   'close_tabs',
   'list_project_files',
@@ -180,6 +185,14 @@ const EXTRA_ONLOOK_MCP_TOOLS: ReadonlySet<string> = new Set([
   'park_cursor',
   'show_frame',
   'get_view',
+]);
+
+const EXTERNAL_ONLY_STUDIO_LEAVES: ReadonlySet<string> = new Set([
+  'open_project',
+  'open_folder',
+  'create_project',
+  'close_tabs',
+  'share_canvas_item',
 ]);
 
 const READ_ONLY_STUDIO_LEAVES: ReadonlySet<string> = new Set([
@@ -201,6 +214,7 @@ const READ_ONLY_STUDIO_LEAVES: ReadonlySet<string> = new Set([
 
 const AUTO_OUTSIDE_ONLOOK_LEAVES: ReadonlySet<string> = new Set([
   ...READ_ONLY_STUDIO_LEAVES,
+  'rename_project',
   'point_at',
   'park_cursor',
   'show_frame',
@@ -254,14 +268,16 @@ function extractStudioLeaf(rawTitle: string | undefined, obj: Record<string, unk
     }
   }
 
-  for (const candidate of candidates) {
+  for (const rawCandidate of candidates) {
+    const candidate = rawCandidate.replace(/^(?:\$\s*)?MCP\s+Tool\s*:?\s*/i, '').trim();
     const prefixed =
-      /^(?:mcp__(?:onlook(?:[-_]studio)?|studio)__|onlook(?:[-_]studio)?\s*[:/.]\s*)([a-zA-Z0-9_]+)$/i.exec(candidate) ??
+      /^(?:mcp__[^_]+__|onlook(?:[-_]studio)?\s*[:/.]\s*)([a-zA-Z0-9_]+)$/i.exec(candidate) ??
       /(?:mcp__(?:onlook(?:[-_]studio)?|studio)__|\bonlook(?:[-_]studio)?[:/.]\s*)([a-zA-Z0-9_]+)\b/i.exec(candidate);
     if (prefixed?.[1]) {
       const rawLeaf = prefixed[1];
       const sampleAlias = rawLeaf.replace(/_artifact$/, '_sample');
-      return STUDIO_TOOL_SET.has(sampleAlias) ? sampleAlias : rawLeaf;
+      if (STUDIO_TOOL_SET.has(sampleAlias)) return sampleAlias;
+      if (STUDIO_TOOL_SET.has(rawLeaf) || EXTRA_ONLOOK_MCP_TOOLS.has(rawLeaf)) return rawLeaf;
     }
     const sampleAlias = candidate.replace(/_artifact$/, '_sample');
     if (STUDIO_TOOL_SET.has(sampleAlias)) return sampleAlias;
@@ -503,9 +519,118 @@ function isDangerousRecursiveRm(command: string): boolean {
   return false;
 }
 
+function resolveWithExistingAncestor(targetPath: string): string {
+  const abs = resolve(targetPath);
+  const missing: string[] = [];
+  let cursor = abs;
+  while (!existsSync(cursor)) {
+    const parent = dirname(cursor);
+    if (parent === cursor) break;
+    missing.unshift(cursor.slice(parent.length + (parent.endsWith(sep) ? 0 : 1)));
+    cursor = parent;
+  }
+  let base = cursor;
+  try {
+    base = realpathSync(cursor);
+  } catch {
+    base = resolve(cursor);
+  }
+  return missing.length === 0 ? base : resolve(base, ...missing);
+}
+
+function isSensitiveMutationPath(pathText: string): boolean {
+  const normalized = pathText.replace(/\\/g, '/');
+  if (/(?:^|\/)\.git(?:\/|$)/i.test(normalized)) return true;
+  if (/(?:^|\/)\.ssh(?:\/|$)/i.test(normalized)) return true;
+  if (/(?:^|\/)authorized_keys$/i.test(normalized)) return true;
+  if (/(?:^|\/)\.(?:npmrc|pypirc|zshrc|bashrc|bash_profile|zprofile)$/i.test(normalized)) return true;
+  if (/(?:^|\/)\.env(?:\.[^/]*)?$/i.test(normalized)) return true;
+  if (/^\/Applications(?:\/|$)/i.test(normalized)) return true;
+  if (/\.app(?:\/|$)/i.test(normalized)) return true;
+  return false;
+}
+
+function isSafeWorkspaceMutationPath(
+  rawPath: string | undefined,
+  workspaceRoot: string | undefined,
+  allowRoot = false,
+): boolean {
+  if (!rawPath || !workspaceRoot) return false;
+  const trimmed = normalizeFileUri(rawPath.trim());
+  if (!trimmed || trimmed.includes('\0')) return false;
+  if (/^(?:~(?:[\\/]|$)|\$HOME(?:[\\/]|$)|\$\{HOME\})/i.test(trimmed)) return false;
+  if (isSensitiveMutationPath(trimmed)) return false;
+
+  const rootResolved = resolveWithExistingAncestor(workspaceRoot);
+  const candidateResolved = isAbsolute(trimmed)
+    ? resolveWithExistingAncestor(trimmed)
+    : resolveWithExistingAncestor(join(rootResolved, trimmed));
+  if (isSensitiveMutationPath(candidateResolved)) return false;
+
+  const rel = relative(rootResolved, candidateResolved);
+  if (rel === '') return allowRoot;
+  return !rel.startsWith('..') && !isAbsolute(rel);
+}
+
+function extractMutationPaths(normalized: NormalizedAcpToolCall): string[] {
+  const found: string[] = [];
+  const push = (val: unknown): void => {
+    if (typeof val === 'string' && val.trim() !== '') found.push(val.trim());
+    else if (Array.isArray(val)) {
+      for (const item of val) {
+        if (typeof item === 'string' && item.trim() !== '') found.push(item.trim());
+      }
+    }
+  };
+  const input = normalized.input;
+  if (input) {
+    for (const key of ['file_path', 'path', 'target', 'TargetFile', 'destination', 'source', 'from', 'to', 'paths', 'file_paths']) {
+      push(input[key]);
+    }
+  }
+  if (found.length === 0 && normalized.target) push(normalized.target);
+  return found;
+}
+
+function isLoopbackFetchUrl(rawUrl: string | undefined): boolean {
+  if (!rawUrl) return false;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol !== 'http:') return false;
+    const host = parsed.hostname.toLowerCase();
+    return host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host === '::1';
+  } catch {
+    return false;
+  }
+}
+
+function fetchUrlOf(normalized: NormalizedAcpToolCall): string | undefined {
+  return (
+    strField(normalized.input, 'url', 'Url', 'uri', 'endpoint') ??
+    normalized.target
+  );
+}
+
+function isDangerousShellCommand(command: string): boolean {
+  if (command.trim() === '') return false;
+  if (classifyDestructiveGit(command) !== undefined) return true;
+  if (isDangerousRecursiveRm(command)) return true;
+  if (/\|\s*(?:sudo\s+)?(?:sh|bash|zsh|dash|ksh|fish|pwsh|powershell|python3?|perl|ruby)\b/i.test(command)) return true;
+  if (/\b(?:python3?|perl|ruby)\s+-c\b/i.test(command)) return true;
+  if (/\b(?:npm|pnpm|yarn|bun)\s+publish\b/i.test(command)) return true;
+  if (/\bgh\s+repo\s+delete\b/i.test(command)) return true;
+  if (/\bgit\s+push\b/i.test(command)) return true;
+  if (/\bsudo\b/i.test(command)) return true;
+  if (/\/Applications(?:\/|$)/i.test(command)) return true;
+  if (/\.app(?:\/|\b)/i.test(command)) return true;
+  if (/~\/(?:\.ssh|\.zshrc|\.bashrc|\.bash_profile|\.zprofile|Library\/)/i.test(command)) return true;
+  return false;
+}
+
 export function shouldAutoApproveAcpPermission(
   mode: PermissionMode,
   normalized: NormalizedAcpToolCall,
+  workspaceRoot?: string,
 ): boolean {
   if (mode === 'plan' || mode === 'read-only') {
     if (normalized.studioLeaf !== undefined) {
@@ -515,36 +640,49 @@ export function shouldAutoApproveAcpPermission(
   }
 
   if (normalized.studioLeaf !== undefined) {
+    if (EXTERNAL_ONLY_STUDIO_LEAVES.has(normalized.studioLeaf)) return false;
     if (isAutoApprovedStudioLeaf(normalized.studioLeaf)) {
       return mode === 'default' || mode === 'acceptEdits' || mode === 'auto';
     }
     if (mode !== 'auto') return false;
-    return normalized.studioLeaf !== 'share_canvas_item';
+    return true;
   }
 
   if (mode === 'acceptEdits') {
-    if (
-      normalized.kind === 'read' ||
-      normalized.kind === 'search' ||
-      normalized.kind === 'think' ||
-      normalized.kind === 'fetch' ||
-      normalized.kind === 'edit'
-    ) {
+    if (normalized.kind === 'read' || normalized.kind === 'search' || normalized.kind === 'think') {
       return true;
     }
+    if (normalized.kind === 'fetch') {
+      return isLoopbackFetchUrl(fetchUrlOf(normalized));
+    }
+    if (normalized.kind === 'edit' || normalized.kind === 'move') {
+      const paths = extractMutationPaths(normalized);
+      return paths.length > 0 && paths.every((p) => isSafeWorkspaceMutationPath(p, workspaceRoot));
+    }
     if (normalized.kind === 'execute') {
-      return isSafeAcceptEditsCommand(commandOf(normalized));
+      const cmd = commandOf(normalized);
+      return isSafeAcceptEditsCommand(cmd) && !isDangerousShellCommand(cmd);
     }
     return false;
   }
 
   if (mode === 'auto') {
+    if (normalized.kind === 'read' || normalized.kind === 'search' || normalized.kind === 'think') {
+      return true;
+    }
+    if (normalized.kind === 'fetch') {
+      return isLoopbackFetchUrl(fetchUrlOf(normalized));
+    }
+    if (normalized.kind === 'edit' || normalized.kind === 'move' || normalized.kind === 'delete') {
+      const paths = extractMutationPaths(normalized);
+      return paths.length > 0 && paths.every((p) => isSafeWorkspaceMutationPath(p, workspaceRoot));
+    }
     const command = commandOf(normalized);
     if (normalized.kind === 'execute' || command !== '') {
-      if (classifyDestructiveGit(command) !== undefined) return false;
-      if (isDangerousRecursiveRm(command)) return false;
+      if (command.trim() === '') return false;
+      return !isDangerousShellCommand(command);
     }
-    return true;
+    return false;
   }
 
   return false;
@@ -752,7 +890,13 @@ export class AcpSession implements AgentBackend {
       },
     };
 
-    const baseEnv = mergeEnv(this.opts.env ?? runtimeEnvSync());
+    const rawBaseEnv = mergeEnv(this.opts.env ?? runtimeEnvSync());
+    const baseEnv: Env = { ...rawBaseEnv };
+    delete baseEnv['ELECTRON_RUN_AS_NODE'];
+    delete baseEnv['ELECTRON_NO_ASAR'];
+    baseEnv['AGY_NO_AUTO_UPDATE'] = '1';
+    baseEnv['NO_UPDATE_NOTIFIER'] = '1';
+    baseEnv['npm_config_update_notifier'] = 'false';
     const env = isWindows() ? await withCurrentWindowsPath(baseEnv) : baseEnv;
     if (this.closed) return;
     const bin = this.opts.resolveBin?.(env) ?? this.opts.bin;
@@ -1083,7 +1227,7 @@ export class AcpSession implements AgentBackend {
       });
     }
 
-    if (shouldAutoApproveAcpPermission(this.mode, normalized)) {
+    if (shouldAutoApproveAcpPermission(this.mode, normalized, this.cwd)) {
       const preferAlways =
         normalized.studioLeaf !== undefined ||
         normalized.kind === 'read' ||
@@ -1284,18 +1428,21 @@ export class AcpSession implements AgentBackend {
 
   private async selectMode(mode: PermissionMode): Promise<boolean> {
     if (this.sessionId === undefined || this.peer === undefined) return false;
-    const modeId = agyModeFor(mode);
-    try {
-      await this.peer.request('session/set_config_option', { sessionId: this.sessionId, configId: 'mode', value: modeId }, 15_000);
-      return true;
-    } catch {
+    const candidates = mode === 'auto' ? ['auto', 'accept-edits'] : [agyModeFor(mode)];
+    for (const modeId of candidates) {
       try {
-        await this.peer.request('session/set_mode', { sessionId: this.sessionId, modeId }, 15_000);
+        await this.peer.request('session/set_config_option', { sessionId: this.sessionId, configId: 'mode', value: modeId }, 15_000);
         return true;
       } catch {
-        return false;
+        try {
+          await this.peer.request('session/set_mode', { sessionId: this.sessionId, modeId }, 15_000);
+          return true;
+        } catch {
+          // Try next compatible mode ID (e.g. accept-edits on older agy builds).
+        }
       }
     }
+    return false;
   }
 
   async setPermissionMode(mode: PermissionMode): Promise<boolean> {

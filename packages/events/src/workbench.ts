@@ -103,6 +103,7 @@ export interface TurnCheckpoint {
   label: string;
   createdAt: string;
   dirtyFiles: number;
+  turnId?: string;
 }
 
 export type CheckpointCreateResult =

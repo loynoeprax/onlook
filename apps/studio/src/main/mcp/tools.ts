@@ -124,6 +124,8 @@ export interface ToolHooks {
   by: OutsideAgentMade;
   /** Who first connected in this session, once: its first reply opens with the first-connection paragraph. */
   firstReply?: () => string | undefined;
+  /** True when serving an embedded in-app ACP session (must never trigger external takeover / Follow mode). */
+  internal?: boolean;
 }
 
 /** The innermost Project holding the path, its folder there or not: skipping a gone one would hand its path to the Project around it (ONL-3670). */
@@ -369,18 +371,20 @@ function counted(name: OfferedToolName, hooks: ToolHooks, handler: Handler): Wir
     const asked = args['project'] ?? args['folder'];
     try {
       const named = typeof asked === 'string' ? resolveProject(asked) : undefined;
-      ended = noteAgentCall(hooks.seat, named);
-      visited = visitOf(hooks, () => named);
-      const fronted = watchAgentFronting(hooks.seat, hooks.agent, named);
+      if (hooks.internal !== true) {
+        ended = noteAgentCall(hooks.seat, named);
+        visited = visitOf(hooks, () => named);
+      }
+      const fronted = hooks.internal === true ? undefined : watchAgentFronting(hooks.seat, hooks.agent, named);
       const answer = await handler(args, extra);
-      await fronted();
+      if (fronted !== undefined) await fronted();
       end = callEnd(answer);
       const { errorReason: _errorReason, ...result } = answer;
-      const first = firstReplyOf(hooks);
+      const first = hooks.internal === true ? undefined : firstReplyOf(hooks);
       return first === undefined ? result : { ...result, content: [{ type: 'text', text: first }, ...result.content] };
     } finally {
       ended?.();
-      visited ??= name === 'open_folder' && end.outcome === 'ok' ? visitOf(hooks, () => (typeof asked === 'string' ? resolveProject(asked) : undefined)) : undefined;
+      visited ??= hooks.internal !== true && name === 'open_folder' && end.outcome === 'ok' ? visitOf(hooks, () => (typeof asked === 'string' ? resolveProject(asked) : undefined)) : undefined;
       visited?.(name, end.outcome === 'ok');
       logger.info('mcp tool called', { tool: name, ...end });
       hooks.called(name, end, Math.round(performance.now() - startedAt), requestIdOf(extra ?? args));
@@ -398,12 +402,12 @@ async function runCanvasTool(name: string, args: Record<string, unknown>, extra:
   const open = await ensureOpen(cwd);
   if (!open.ok) return refusal(open.reason, open.errorReason);
   const named = objectNamedIn(rest);
-  touchObject(seat, cwd, agent, named);
+  if (hooks.internal !== true) touchObject(seat, cwd, agent, named);
   let made: string | undefined;
   let errorReason: OutsideAgentErrorReason = 'canvas_refused';
   const tool = canvasToolsFor(cwd, hooks.by, (nodeId) => {
     made = nodeId;
-    touchObject(seat, cwd, agent, nodeId);
+    if (hooks.internal !== true) touchObject(seat, cwd, agent, nodeId);
   }, (failure) => {
     errorReason = failure;
   }).find((candidate) => candidate.name === name);
@@ -560,8 +564,10 @@ const LOSS_WORDS = {
 } as const;
 
 function registerOnlookTools(server: McpServer, kind: ClientKind, via: Via, hooks: ToolHooks): void {
-  server.registerTool(
-    'create_project',
+  const isInternal = hooks.internal === true;
+  if (!isInternal) {
+    server.registerTool(
+      'create_project',
     {
       description:
         "Make a new Project from a first page you write. Onlook makes a folder in its projects folder with your files, serves it, and opens it in a tab of its own with a Frame on your index.html. The reply gives the folder, the page's url and the Frame. Plain HTML, CSS and JS need no build step.",
@@ -578,7 +584,8 @@ function registerOnlookTools(server: McpServer, kind: ClientKind, via: Via, hook
       annotations: outsideAnnotations('create_project', { title: 'Make a new Project' }),
     },
     counted('create_project', hooks, (args) => blank.createProject(args['name'] as string, args['files'] as Record<string, string>, kind, { hidePanels: args['hide_panels'] === true, via })) as never,
-  );
+    );
+  }
 
   server.registerTool(
     'get_onlook_guide',
@@ -589,8 +596,9 @@ function registerOnlookTools(server: McpServer, kind: ClientKind, via: Via, hook
     counted('get_onlook_guide', hooks, () => Promise.resolve(text(guideText(kind, via, workspaceRoot())))) as never,
   );
 
-  server.registerTool(
-    'open_folder',
+  if (!isInternal) {
+    server.registerTool(
+      'open_folder',
     {
       description:
         `Show a folder on ${macFor('local')} in Onlook, usually the folder you are working in, and open it in a tab. It returns the Project path the canvas tools take. ` +
@@ -605,7 +613,8 @@ function registerOnlookTools(server: McpServer, kind: ClientKind, via: Via, hook
       annotations: outsideAnnotations('open_folder', { title: 'Open a folder in Onlook' }),
     },
     counted('open_folder', hooks, (args) => openFolderTool(args['folder'] as string, args['hide_panels'] === true, via, kind, offersRunTools(kind, via))) as never,
-  );
+    );
+  }
 
   server.registerTool(
     'list_projects',
@@ -616,8 +625,9 @@ function registerOnlookTools(server: McpServer, kind: ClientKind, via: Via, hook
     counted('list_projects', hooks, () => Promise.resolve(text(JSON.stringify(projectList(via), null, 2)))) as never,
   );
 
-  server.registerTool(
-    'open_project',
+  if (!isInternal) {
+    server.registerTool(
+      'open_project',
     {
       description:
         "Open an Onlook Project in a tab, or bring its tab to the front if it is already open. It changes none of the Project's files. In a blank Project Onlook still serves as a plain page, or a folder shown in place with neither package.json nor server.mjs, it also starts Onlook's server for the folder if it stopped, and puts a Frame on the page if none shows it.",
@@ -638,8 +648,9 @@ function registerOnlookTools(server: McpServer, kind: ClientKind, via: Via, hook
         onOpen: (cwd) => blank.onOpen(cwd),
         filesLine: (cwd) => filesLine(cwd, via, isOpen, kind),
       }, { hidePanels: args['hide_panels'] === true });
-    }) as never,
-  );
+      }) as never,
+    );
+  }
 
   server.registerTool(
     'rename_project',
@@ -675,8 +686,9 @@ function registerOnlookTools(server: McpServer, kind: ClientKind, via: Via, hook
     }) as never,
   );
 
-  server.registerTool(
-    'close_tabs',
+  if (!isInternal) {
+    server.registerTool(
+      'close_tabs',
     {
       description:
         `Close Project tabs in Onlook. ${CLOSING_KEEPS} A tab whose closing would lose something the person can see (code they have not saved, a running Onlook Agent turn, an approval it waits on, a Project still being set up) stays open, and the reply says why. ` +
@@ -706,8 +718,9 @@ function registerOnlookTools(server: McpServer, kind: ClientKind, via: Via, hook
       }
       lines.push(`${String(projectTabs().length)} of ${String(MAX_PROJECT_TABS)} Project tabs are open.`);
       return text(lines.join('\n'));
-    }) as never,
-  );
+      }) as never,
+    );
+  }
 }
 
 const PAGE_FILE_TOOLS_NOTE =
@@ -1252,9 +1265,17 @@ function registerGithubRepoTool(server: McpServer, via: Via, hooks: ToolHooks): 
 }
 
 /** `seat` names this agent session's cursor; each session has its own. The hosted catalog is read through a call that passes no `via`, so only an explicit `local` gets the run tools. */
-export function registerTools(server: McpServer, kind: ClientKind, given: Omit<ToolHooks, 'agent' | 'seat' | 'by'>, agent: OutsideAgentName, seat = 'outside-agent', via: Via): void {
+export function registerTools(
+  server: McpServer,
+  kind: ClientKind,
+  given: Omit<ToolHooks, 'agent' | 'seat' | 'by' | 'internal'>,
+  agent: OutsideAgentName,
+  seat = 'outside-agent',
+  via: Via,
+  options?: { internal?: boolean },
+): void {
   const by: OutsideAgentMade = { client_kind: telemetryKind(kind), ...(given.app === undefined ? {} : { client_app: given.app }), via };
-  const hooks: ToolHooks = { ...given, agent, seat, by };
+  const hooks: ToolHooks = { ...given, agent, seat, by, ...(options?.internal === true ? { internal: true } : {}) };
   registerOnlookTools(server, kind, via, hooks);
   registerFileTools(server, kind, via, hooks);
   registerCanvasTools(server, hooks, offersRunTools(kind, via));
@@ -1263,6 +1284,7 @@ export function registerTools(server: McpServer, kind: ClientKind, given: Omit<T
   if (via === 'local') registerSampleTool(server, hooks);
   registerGithubRepoTool(server, via, hooks);
   registerFeedbackTool(server, via, hooks);
+  if (options?.internal === true) return;
   registerCursorTools(server, agent, seat, {
     projectArg: PROJECT_ARG,
     resolve: resolveProject,

@@ -56,7 +56,14 @@ function callField(sessionId: string | undefined, requestId: string | number | u
 }
 
 /** @parked ONL-2765 */
-export function serverFor(clientKind: ClientKind, from: OutsideAgentName, via: Via, seat?: string, appName?: string): McpServer {
+export function serverFor(
+  clientKind: ClientKind,
+  from: OutsideAgentName,
+  via: Via,
+  seat?: string,
+  appName?: string,
+  options?: { internal?: boolean },
+): McpServer {
   if (via === 'cloud' && seat !== undefined) firstReplies?.seated(seat, { key: appKeyOf(clientKind, appName), label: outsideAgentDisplayName(from) ?? undefined });
   const server = new McpServer({ name: 'onlook', title: 'Onlook', version: app.getVersion(), websiteUrl: 'https://onlook.dev' }, { instructions: primerFor(clientKind) });
   const clientApp = via === 'local' ? appOfSession(seat) : appOf(appName);
@@ -67,14 +74,15 @@ export function serverFor(clientKind: ClientKind, from: OutsideAgentName, via: V
       called: (tool, ended, durationMs, requestId) => {
         const from = via === 'local' ? { ...appField(clientApp), ...sessionField(seat), ...callField(seat, requestId) } : appField(clientApp);
         capture('outside_agent_tool_called', { client_kind: telemetryKind(clientKind), ...from, tool, ...ended, via, duration_ms: durationMs });
-        reportAgentAppActivity(clientKind, 'called', via);
+        if (options?.internal !== true) reportAgentAppActivity(clientKind, 'called', via);
       },
-      firstReply: firstReplyIn(seat, via),
+      firstReply: options?.internal === true ? undefined : firstReplyIn(seat, via),
       ...(clientApp === undefined ? {} : { app: clientApp }),
     },
     from,
     seat,
     via,
+    options,
   );
   return server;
 }
@@ -158,7 +166,7 @@ export async function startOutsideAgentServer(): Promise<void> {
     localAuth,
     guide: (connection) => setupGuide({ url: connection.url, connectionFile }),
     onGuideRead: noteGuideRead,
-    build: (sessionId) => serverFor(kindOfSession(sessionId), agentNameOfSession(sessionId), 'local', sessionId),
+    build: (sessionId, meta) => serverFor(kindOfSession(sessionId), agentNameOfSession(sessionId), 'local', sessionId, undefined, meta),
     ...sessionPolicy(shownTo),
     onSessionEnd: (sessionId) => {
       firstReplies?.ended(sessionId);

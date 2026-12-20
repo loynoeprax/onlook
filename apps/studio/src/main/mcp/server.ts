@@ -41,7 +41,7 @@ interface ClientInfo {
 export interface McpServerOptions {
   port: number;
   connectionFile: string;
-  build: (sessionId: string | undefined) => McpServer;
+  build: (sessionId: string | undefined, meta?: { internal?: boolean }) => McpServer;
   /** Not called for a connection Onlook's own setup makes. `authorization` is the request's own header, so a signed-in app can be told apart by its sign-in. */
   onConnect?: (client: ClientInfo, sessionId: string, authorization: string | undefined) => void;
   /** `reinitializes`: the client said, with the `onlook-reinitializes` header, that it initializes again on a 404, as the bridge does. */
@@ -214,7 +214,16 @@ function serveGuide(req: IncomingMessage, res: ServerResponse, port: number, gui
   if (req.method === 'GET') onRead?.(req.headers['user-agent']);
 }
 
-async function handle(req: IncomingMessage, res: ServerResponse, token: string, port: number, options: McpServerOptions, noteRefused: Refused, connection: () => McpConnectionFile | undefined): Promise<void> {
+async function handle(
+  req: IncomingMessage,
+  res: ServerResponse,
+  token: string,
+  port: number,
+  options: McpServerOptions,
+  noteRefused: Refused,
+  connection: () => McpConnectionFile | undefined,
+  internalSessions: Set<string>,
+): Promise<void> {
   const current = connection();
   const guide = current !== undefined && new URL(req.url ?? '/', 'http://localhost').pathname === SETUP_GUIDE_PATH ? options.guide?.(current) : undefined;
   if (guide !== undefined) {
@@ -228,6 +237,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, token: string, 
       res.writeHead(400).end();
       return;
     }
+    internalSessions.delete(sessionId);
     options.onSessionEnd?.(sessionId);
     res.writeHead(200).end();
     return;
@@ -243,23 +253,27 @@ async function handle(req: IncomingMessage, res: ServerResponse, token: string, 
     return;
   }
   const message = typeof body.value === 'object' && body.value !== null ? (body.value as { method?: unknown; params?: unknown }) : undefined;
+  const headerInternal = req.headers['x-seaotter-internal-acp'] === '1';
   let sessionId: string | undefined;
   if (message?.method === 'initialize') {
     const client = clientOf(message.params);
     sessionId = (await options.sessionIdFor?.(client, { reinitializes: req.headers['onlook-reinitializes'] === '1' })) ?? randomUUID();
+    if (headerInternal) internalSessions.add(sessionId);
     res.setHeader('mcp-session-id', sessionId);
-    if (!isOnlookSetup(req.headers['user-agent'])) options.onConnect?.(client, sessionId, req.headers.authorization);
+    if (!headerInternal && !isOnlookSetup(req.headers['user-agent'])) options.onConnect?.(client, sessionId, req.headers.authorization);
   } else {
     const presented = req.headers['mcp-session-id'];
     sessionId = typeof presented === 'string' ? presented : undefined;
     if (sessionId !== undefined && options.isCurrentSession !== undefined && !(await options.isCurrentSession(sessionId))) {
+      internalSessions.delete(sessionId);
       options.onSessionEnd?.(sessionId);
       noteRefused('stale-session', 404);
       res.writeHead(404, { 'content-type': 'application/json' }).end(JSON.stringify(SESSION_NOT_FOUND));
       return;
     }
   }
-  const server = options.build(sessionId);
+  const internal = headerInternal || (sessionId !== undefined && internalSessions.has(sessionId));
+  const server = options.build(sessionId, { internal });
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   res.on('close', () => {
     void transport.close();
@@ -274,8 +288,9 @@ export function startMcpServer(options: McpServerOptions): Promise<RunningMcpSer
   let port = options.port;
   let listening: McpConnectionFile | undefined;
   const noteRefused = refusalLog();
+  const internalSessions = new Set<string>();
   const http: Server = createServer((req, res) => {
-    handle(req, res, token, port, options, noteRefused, () => listening).catch((error: unknown) => {
+    handle(req, res, token, port, options, noteRefused, () => listening, internalSessions).catch((error: unknown) => {
       logger.error('mcp request failed', { error: error instanceof Error ? error.message : 'unknown' });
       if (!res.headersSent) res.writeHead(500).end();
     });
