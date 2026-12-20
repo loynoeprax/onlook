@@ -40,6 +40,15 @@ function formatTokens(tokens?: { input: number; output: number; total?: number }
   return `${total} tok`;
 }
 
+function compactDisplayPath(filePath: string, maxLen = 36): string {
+  if (filePath.length <= maxLen) return filePath;
+  const parts = filePath.split('/');
+  const base = parts[parts.length - 1] ?? filePath;
+  if (parts.length <= 2 || base.length >= maxLen - 4) return filePath;
+  const head = parts[0] === '' ? `/${parts[1] ?? ''}` : (parts[0] ?? '');
+  return `${head}/…/${base}`;
+}
+
 function harnessDisplayName(harnessId?: string): string {
   if (harnessId === 'antigravity') return 'Antigravity';
   if (harnessId === 'codex') return 'Codex';
@@ -238,7 +247,7 @@ export function BuildProductionCockpit({
             {stats.failed > 0 && <span className="wb-badge wb-badge-danger">{stats.failed} failed</span>}
           </div>
           <span className="wb-prod-kpi-sub wb-mono">
-            {stats.completed} ok{formatTokens(latestTokens) ? ` · ${formatTokens(latestTokens)}` : ''}
+            {stats.completed} ok{isStreaming ? ' · counting tokens…' : formatTokens(latestTokens) ? ` · ${formatTokens(latestTokens)}` : ''}
           </span>
         </div>
 
@@ -338,7 +347,9 @@ export function BuildProductionCockpit({
                       </div>
                     </div>
                     {call.target && (
-                      <div className="wb-prod-step-target wb-mono">{call.target}</div>
+                      <div className="wb-prod-step-target wb-mono" title={call.target}>
+                        {compactDisplayPath(call.target, 76)}
+                      </div>
                     )}
                     {call.errorMessage && (
                       <div className="wb-prod-step-err">
@@ -383,7 +394,9 @@ export function BuildProductionCockpit({
                     onClick={() => onOpenFile(file.path)}
                   >
                     <div className="wb-prod-file-main">
-                      <span className="wb-prod-file-path wb-mono">{file.path}</span>
+                      <span className="wb-prod-file-path wb-mono" title={file.path}>
+                        {compactDisplayPath(file.path, 34)}
+                      </span>
                       <span className={`wb-badge wb-badge-${file.tone}`} style={{ padding: '1px 6px', fontSize: 10 }}>
                         {file.statusLabel}
                       </span>

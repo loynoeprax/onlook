@@ -223,10 +223,19 @@ function DevelopStageView(): React.JSX.Element {
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <span style={{ fontWeight: 600 }}>Build</span>
           {isProducing ? (
-            <span className="wb-badge wb-badge-info" style={{ gap: 6 }}>
+            <button
+              type="button"
+              className="wb-badge wb-badge-info"
+              style={{ gap: 6, border: 0, cursor: 'pointer' }}
+              title="Open AI Production Monitor"
+              onClick={() => {
+                userPickedViewRef.current = true;
+                setBuildView('production');
+              }}
+            >
               <span className="wb-breathe-dot" style={{ width: 5.5, height: 5.5 }} aria-hidden="true" />
               <span>Producing</span>
-            </span>
+            </button>
           ) : (
             <Tooltip content={diffReport?.summary ?? 'Analyzing workspace diff…'} placement="below">
               <span className={diffReport?.hasRisk ? 'wb-badge wb-badge-danger' : 'wb-badge wb-badge-ok'}>

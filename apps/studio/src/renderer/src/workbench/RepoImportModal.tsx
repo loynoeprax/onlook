@@ -259,13 +259,22 @@ export function RepoImportModal({
   const handleConfirmImport = async (): Promise<void> => {
     if (importing) return;
     if (tab === 'blank') {
-      closeImportModal();
+      setImporting(true);
+      setInspectError(null);
       startBlankCreate('projects', (workspace: WorkspaceCreated) => {
         void openCreated(workspace).then(async (opened) => {
           if (opened.kind === 'ready') {
             onImported?.(opened.workspace);
             await landProject(opened.workspace);
+            setImporting(false);
+            closeImportModal();
+          } else {
+            setImporting(false);
+            setInspectError('Failed to open the new blank demo project.');
           }
+        }).catch(() => {
+          setImporting(false);
+          setInspectError('Failed to open the new blank demo project.');
         });
       });
       return;
@@ -359,7 +368,7 @@ export function RepoImportModal({
       data-testid="workbench-import-modal"
     >
       {isOpen && (
-        <div className="wb-modal-shell" style={{ minHeight: 380 }}>
+        <div className="wb-modal-shell" style={{ height: 'min(470px, 84vh)' }}>
           <div className="wb-modal-head">
             <div>
               <div style={{ fontSize: 14, fontWeight: 650 }}>Open or Create Project</div>
@@ -367,8 +376,16 @@ export function RepoImportModal({
                 Shared defaults live once in Global Settings — only enter what changes here.
               </div>
             </div>
-            <button type="button" className="wb-btn-secondary" onClick={closeImportModal}>
-              Close
+            <button
+              type="button"
+              className="wb-icon-btn"
+              onClick={closeImportModal}
+              aria-label="Close"
+            >
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M18 6 6 18" />
+                <path d="m6 6 12 12" />
+              </svg>
             </button>
           </div>
 
@@ -893,7 +910,7 @@ export function RepoImportModal({
                 onClick={() => void handleConfirmImport()}
               >
                 {importing
-                  ? tab === 'new-github' ? 'Creating…' : 'Opening…'
+                  ? tab === 'new-github' || tab === 'blank' ? 'Creating…' : 'Opening…'
                   : tab === 'blank'
                     ? 'Create Blank Demo'
                     : tab === 'new-github'

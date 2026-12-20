@@ -1433,7 +1433,7 @@ export class AgentHost {
           const checkpointAbort = new AbortController();
           const checkpointTimer = setTimeout(() => {
             checkpointAbort.abort();
-          }, 2_000);
+          }, 6_000);
           checkpointTimer.unref();
           try {
             const cpRes = await createTurnCheckpoint(target.cwd, command.text.slice(0, 60), {
@@ -1441,10 +1441,12 @@ export class AgentHost {
             });
             if (cpRes.ok && handoffKey !== undefined) {
               this.pendingTurnCheckpoint.set(handoffKey, cpRes.checkpoint.id);
-            } else if (handoffKey !== undefined) {
-              this.pendingTurnCheckpoint.delete(handoffKey);
+            } else {
+              logger.warn('pre-turn checkpoint skipped', { cwd: target.cwd, error: cpRes.ok ? 'missing handoff key' : cpRes.error });
+              if (handoffKey !== undefined) this.pendingTurnCheckpoint.delete(handoffKey);
             }
-          } catch {
+          } catch (error) {
+            logger.warn('pre-turn checkpoint failed', { cwd: target.cwd, error });
             if (handoffKey !== undefined) this.pendingTurnCheckpoint.delete(handoffKey);
           } finally {
             clearTimeout(checkpointTimer);

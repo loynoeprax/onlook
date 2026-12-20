@@ -1231,14 +1231,22 @@ function registerGithubRepoTool(server: McpServer, via: Via, hooks: ToolHooks): 
       description: 'Validate and save an updated Living Spec JSON for a project task, automatically regenerating all Markdown slices (`brief.md`, `copy.md`, `arch.md`, `data.md`, `decisions.md`) and notifying the live Workbench UI.',
       inputSchema: {
         project: z.string().min(1).describe('Absolute workspace path of the open project.'),
-        spec: livingSpecSchema.describe('Complete LivingSpec object conforming to schemaVersion 1.'),
+        spec: z.union([livingSpecSchema, z.string()]).describe('Complete LivingSpec object (or JSON string) conforming to schemaVersion 1.'),
       },
       annotations: outsideAnnotations('save_living_spec', { title: 'Save Living Spec' }),
     },
     counted('save_living_spec', hooks, async (args) => {
       const workspacePath = resolveProject(args['project'] as string);
       if (workspacePath === undefined) return noProject(args['project'] as string);
-      const parsed = livingSpecSchema.safeParse(args['spec']);
+      let rawSpec: unknown = args['spec'];
+      if (typeof rawSpec === 'string') {
+        try {
+          rawSpec = JSON.parse(rawSpec);
+        } catch {
+          return refusal('Invalid LivingSpec payload: spec string is not valid JSON.', 'invalid_input');
+        }
+      }
+      const parsed = livingSpecSchema.safeParse(rawSpec);
       if (!parsed.success) {
         return refusal(`Invalid LivingSpec payload: ${parsed.error.message}`, 'invalid_input');
       }
