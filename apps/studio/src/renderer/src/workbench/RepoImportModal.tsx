@@ -12,7 +12,6 @@ import type {
 } from '@studio/events';
 import { Dialog } from '../overlay/Dialog.js';
 import { studio } from '../bridge.js';
-import { startBlankCreate } from '../create/store.js';
 import { landProject, openCreated } from '../workspace/session.js';
 import { refreshProjects } from '../projects/store.js';
 import { openSettings, setSettingsArea } from '../settings/settingsDialogStore.js';
@@ -264,37 +263,37 @@ export function RepoImportModal({
       const requestedName = blankName.trim();
       setImporting(true);
       setInspectError(null);
-      startBlankCreate('projects', (workspace: WorkspaceCreated) => {
-        void openCreated(workspace).then(async (opened) => {
-          if (opened.kind === 'ready') {
-            let finalWorkspace = opened.workspace;
-            if (requestedName) {
-              await studio()
-                .rename({
-                  target: 'project',
-                  workspacePath: opened.workspace.workspacePath,
-                  name: requestedName,
-                })
-                .then(() => {
-                  finalWorkspace = { ...opened.workspace, displayName: requestedName };
-                })
-                .catch(() => undefined);
-              await refreshProjects().catch(() => undefined);
-            }
-            onImported?.(finalWorkspace);
-            await landProject(finalWorkspace);
-            setBlankName('');
-            setImporting(false);
-            closeImportModal();
-          } else {
-            setImporting(false);
-            setInspectError('Failed to open the new blank demo project.');
-          }
-        }).catch(() => {
+      try {
+        const result = await studio().workspaceCreateBlank({ entryPoint: 'projects', openInNewTab: true });
+        if (!result.ok) {
           setImporting(false);
-          setInspectError('Failed to open the new blank demo project.');
-        });
-      });
+          if (!result.canceled) {
+            setInspectError(result.explanation ?? result.detail ?? 'Failed to create blank demo project.');
+          }
+          return;
+        }
+        let finalWorkspace = result.workspace;
+        if (requestedName) {
+          await studio()
+            .rename({
+              target: 'project',
+              workspacePath: result.workspace.workspacePath,
+              name: requestedName,
+            })
+            .then(() => {
+              finalWorkspace = { ...result.workspace, displayName: requestedName };
+            })
+            .catch(() => undefined);
+          await refreshProjects().catch(() => undefined);
+        }
+        onImported?.(finalWorkspace);
+        setBlankName('');
+        setImporting(false);
+        closeImportModal();
+      } catch (error) {
+        setImporting(false);
+        setInspectError(error instanceof Error ? error.message : 'Failed to create blank demo project.');
+      }
       return;
     }
 
