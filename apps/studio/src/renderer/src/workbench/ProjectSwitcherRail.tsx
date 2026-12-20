@@ -99,7 +99,7 @@ export function UnifiedActivityRail(): React.JSX.Element {
         </div>
         <div className="wb-activity-divider" aria-hidden="true" />
 
-        <Tooltip content="Projects & Tasks" placement="end">
+        <Tooltip content={isDrawerOpen && leftNavTab === 'projects' ? 'Collapse Projects' : 'Projects & Tasks'} placement="end">
           <button
             type="button"
             className="wb-activity-icon-btn"
@@ -107,6 +107,7 @@ export function UnifiedActivityRail(): React.JSX.Element {
             data-testid="rail-view-projects"
             onClick={() => handleTabClick('projects')}
             aria-label="Projects & Tasks"
+            aria-expanded={isDrawerOpen && leftNavTab === 'projects'}
           >
             {isDrawerOpen && leftNavTab === 'projects' && (
               <span className="wb-rail-breathe-dot" aria-hidden="true" />
@@ -115,7 +116,7 @@ export function UnifiedActivityRail(): React.JSX.Element {
           </button>
         </Tooltip>
 
-        <Tooltip content="Pages & Design Files" placement="end">
+        <Tooltip content={isDrawerOpen && leftNavTab === 'files' && activeStage === 'design' ? 'Collapse Pages & Files' : 'Pages & Design Files'} placement="end">
           <button
             type="button"
             className="wb-activity-icon-btn"
@@ -123,6 +124,7 @@ export function UnifiedActivityRail(): React.JSX.Element {
             data-testid="rail-view-designs"
             onClick={() => handleTabClick('files')}
             aria-label="Pages & Design Files"
+            aria-expanded={isDrawerOpen && leftNavTab === 'files' && activeStage === 'design'}
           >
             {isDrawerOpen && leftNavTab === 'files' && activeStage === 'design' && (
               <span className="wb-rail-breathe-dot" aria-hidden="true" />
@@ -131,7 +133,7 @@ export function UnifiedActivityRail(): React.JSX.Element {
           </button>
         </Tooltip>
 
-        <Tooltip content="Design Assets & Samples" placement="end">
+        <Tooltip content={isDrawerOpen && leftNavTab === 'samples' && activeStage === 'design' ? 'Collapse Assets & Samples' : 'Design Assets & Samples'} placement="end">
           <button
             type="button"
             className="wb-activity-icon-btn"
@@ -139,6 +141,7 @@ export function UnifiedActivityRail(): React.JSX.Element {
             data-testid="rail-view-artifacts"
             onClick={() => handleTabClick('samples')}
             aria-label="Design Assets & Samples"
+            aria-expanded={isDrawerOpen && leftNavTab === 'samples' && activeStage === 'design'}
           >
             {isDrawerOpen && leftNavTab === 'samples' && activeStage === 'design' && (
               <span className="wb-rail-breathe-dot" aria-hidden="true" />
@@ -200,6 +203,7 @@ export function UnifiedActivityRail(): React.JSX.Element {
  */
 export function ProjectsDrawerPanel(): React.JSX.Element {
   const openImportModal = useWorkbenchStore((s) => s.openImportModal);
+  const toggleProjectsRail = useWorkbenchStore((s) => s.toggleProjectsRail);
   const profile = useWorkbenchStore((s) => s.profile);
   const selectTask = useWorkbenchStore((s) => s.selectTask);
   const createTask = useWorkbenchStore((s) => s.createTask);
@@ -267,17 +271,32 @@ export function ProjectsDrawerPanel(): React.JSX.Element {
     <div className="wb-drawer-panel" data-testid="workbench-projects-rail">
       <div className="wb-rail-head">
         <span className="wb-rail-title">Projects</span>
-        <Tooltip content="Import Repository or New Project" placement="below">
-          <button
-            type="button"
-            className="wb-icon-btn"
-            data-testid="wb-open-import-btn"
-            onClick={() => openImportModal()}
-            aria-label="Import Repository or New Project"
-          >
-            <GlyphPlus mode="raw" size={15} color="inherit" />
-          </button>
-        </Tooltip>
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
+          <Tooltip content="Import Repository or New Project" placement="below">
+            <button
+              type="button"
+              className="wb-icon-btn"
+              data-testid="wb-open-import-btn"
+              onClick={() => openImportModal()}
+              aria-label="Import Repository or New Project"
+            >
+              <GlyphPlus mode="raw" size={15} color="inherit" />
+            </button>
+          </Tooltip>
+          <Tooltip content="Collapse panel" placement="below">
+            <button
+              type="button"
+              className="wb-icon-btn"
+              data-testid="wb-collapse-projects-btn"
+              onClick={toggleProjectsRail}
+              aria-label="Collapse panel"
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="m15 18-6-6 6-6" />
+              </svg>
+            </button>
+          </Tooltip>
+        </div>
       </div>
 
       <div className="wb-rail-body">

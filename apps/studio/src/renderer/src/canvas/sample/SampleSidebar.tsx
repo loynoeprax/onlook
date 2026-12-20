@@ -15,6 +15,7 @@ import { IconButton } from '@astryxdesign/core/IconButton';
 import { CANVAS_SAMPLE_DEFAULT_BOX } from '@studio/events';
 import { canvasViewCenter } from '../gestures.js';
 import { useCanvasStore } from '../store.js';
+import { useWorkbenchStore } from '../../workbench/store.js';
 import { useArtifactSearch } from './useArtifactSearch.js';
 import './gallery.css';
 
@@ -28,23 +29,48 @@ export function SampleSidebar(): React.JSX.Element {
   return <VStack gap={0} height="100%" data-testid="artifact-sidebar" style={{ flex: '1 1 auto', minWidth: 0, ...SURFACE, borderRight: HAIRLINE }}>
     <HStack align="center" justify="between" style={{padding: 'var(--spacing-3)', paddingBlockEnd: 0}}>
       <Text type="supporting" weight="medium" color="primary">{t('rail.artifacts')}</Text>
-      <IconButton
-        label={t('artifact.library.new')}
-        tooltip={t('artifact.library.new')}
-        variant="ghost"
-        size="sm"
-        icon={<Icon icon={PlusIcon} size="sm" color="inherit" />}
-        // Zero layout height, as the Pages header's add (ONL-2593).
-        style={{ marginBlock: -14 }}
-        data-testid="artifact-sidebar-new"
-        onClick={() => {
-          const center = canvasViewCenter();
-          void useCanvasStore.getState().addSample(center === null ? undefined : {
-            x: center.x - CANVAS_SAMPLE_DEFAULT_BOX.width / 2,
-            y: center.y - CANVAS_SAMPLE_DEFAULT_BOX.height / 2,
-          });
-        }}
-      />
+      <HStack align="center" gap={0.5} style={{ marginBlock: -14 }}>
+        <IconButton
+          label={t('artifact.library.new')}
+          tooltip={t('artifact.library.new')}
+          variant="ghost"
+          size="sm"
+          icon={<Icon icon={PlusIcon} size="sm" color="inherit" />}
+          data-testid="artifact-sidebar-new"
+          onClick={() => {
+            const center = canvasViewCenter();
+            void useCanvasStore.getState().addSample(center === null ? undefined : {
+              x: center.x - CANVAS_SAMPLE_DEFAULT_BOX.width / 2,
+              y: center.y - CANVAS_SAMPLE_DEFAULT_BOX.height / 2,
+            });
+          }}
+        />
+        <button
+          type="button"
+          data-testid="wb-collapse-samples-btn"
+          title="Collapse panel"
+          aria-label="Collapse panel"
+          onClick={() => useWorkbenchStore.getState().setProjectsRailOpen(false)}
+          style={{
+            appearance: 'none',
+            border: 0,
+            background: 'transparent',
+            color: 'var(--color-text-secondary)',
+            width: 24,
+            height: 24,
+            padding: 0,
+            borderRadius: 6,
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            cursor: 'pointer',
+          }}
+        >
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="m15 18-6-6 6-6" />
+          </svg>
+        </button>
+      </HStack>
     </HStack>
     <HStack align="center" gap={0.5} className="code-files-search-toolbar" style={{flexShrink: 0, margin: 'var(--spacing-3)', marginBlockEnd: 'var(--spacing-2)'}}>
       <HStack align="center" gap={1.5} className="code-files-search-field">
