@@ -472,7 +472,7 @@ export const CHANNELS = {
     draftFlushed: { name: 'drafts:flushed', from: TAB, scope: 'project', request: one<{ requestId: number }>(), tab: 'draftFlushed' },
     blankCreateCancel: { name: 'blankCreate:cancel', from: TAB, request: none, tab: 'blankCreateCancel' },
     tabsSelect: { name: 'tabs:select', from: ANY, request: fields<{ tabId: string }>()('tabId'), chrome: 'selectTab' },
-    tabsClose: { name: 'tabs:close', from: ANY, request: fields<{ tabId: string }>()('tabId'), chrome: 'closeTab' },
+    tabsClose: { name: 'tabs:close', from: ANY, request: fields<{ tabId: string }>()('tabId'), tab: 'closeTab', chrome: 'closeTab' },
     tabsNew: { name: 'tabs:new', from: ANY, request: none, chrome: 'newTab' },
     tabsReopen: { name: 'tabs:reopen', from: ANY, request: none, chrome: 'reopenTab' },
     tabsNewDraft: { name: 'tabs:newDraft', from: ANY, request: none, chrome: 'newDraft' },

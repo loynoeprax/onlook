@@ -1,6 +1,6 @@
 import { app, BaseWindow, BrowserWindow, Menu, type MenuItemConstructorOptions } from 'electron';
 import { APP_COMMANDS, IPC_EMIT, MENU_ACCELERATORS, TAB_SHORTCUTS, type AppCommand, type TabShortcut, type CanvasZoomCommand, type ReportOpen, type UpdateState } from '@studio/events';
-import { requestTabCommand } from '../tabs/signals.js';
+import { currentTabMenuEntries, observeTabMenuEntries, requestTabCommand, type TabMenuEntry } from '../tabs/signals.js';
 import { workspaceOf } from '../tabs/views.js';
 import { commandView, NO_VIEW, recordAppCommand, runAppCommand } from '../app-commands/index.js';
 import { tabCommandForInput } from '../tabs/shortcuts.js';
@@ -120,9 +120,9 @@ function fileMenu(): MenuItemConstructorOptions {
   return {
     role: 'fileMenu',
     submenu: [
-      ...TAB_SHORTCUTS.filter((shortcut) => shortcut.command.kind === 'new').map(tabItem),
+      ...TAB_SHORTCUTS.filter((shortcut) => shortcut.command.kind === 'new').map((shortcut) => tabItem(shortcut, [])),
       commandItem('close-tab', MENU_ACCELERATORS.closeTab.key, true),
-      ...TAB_SHORTCUTS.filter((shortcut) => shortcut.command.kind === 'reopen').map(tabItem),
+      ...TAB_SHORTCUTS.filter((shortcut) => shortcut.command.kind === 'reopen').map((shortcut) => tabItem(shortcut, [])),
     ],
   };
 }
@@ -184,13 +184,21 @@ function installMainChords(): void {
   });
 }
 
-function tabItem(shortcut: TabShortcut): MenuItemConstructorOptions {
+function tabJumpLabel(number: number, entries: readonly TabMenuEntry[]): string {
+  const match = entries.find((entry) => entry.number === number);
+  const trimmed = match?.name.trim() ?? '';
+  if (!trimmed) return t('menu.tabs.number', { number });
+  const clamped = trimmed.length > 36 ? `${trimmed.slice(0, 35)}…` : trimmed;
+  return `${String(number)} · ${clamped}`;
+}
+
+function tabItem(shortcut: TabShortcut, entries: readonly TabMenuEntry[]): MenuItemConstructorOptions {
   const { command } = shortcut;
   return {
     label: command.kind === 'new' ? t('menu.file.newTab')
       : command.kind === 'reopen' ? t('menu.file.reopenClosedTab')
       : command.kind === 'cycle' ? t('menu.tabs.next')
-        : t('menu.tabs.number', { number: command.number }),
+        : tabJumpLabel(command.number, entries),
     accelerator: shortcut.accelerator,
     registerAccelerator: false,
     click: (_item, window) => {
@@ -243,7 +251,7 @@ function windowMenu(): MenuItemConstructorOptions {
   };
 }
 
-function template(state: UpdateState): MenuItemConstructorOptions[] {
+function template(state: UpdateState, entries: readonly TabMenuEntry[]): MenuItemConstructorOptions[] {
   const updateItems: MenuItemConstructorOptions[] = [checkItem(state), restartItem(state)];
 
   const menus: MenuItemConstructorOptions[] = [];
@@ -270,7 +278,7 @@ function template(state: UpdateState): MenuItemConstructorOptions[] {
 
   menus.push(fileMenu(), editMenu(), viewMenu(), {
     label: t('menu.tabs'),
-    submenu: TAB_SHORTCUTS.filter((shortcut) => shortcut.command.kind === 'jump' || shortcut.command.kind === 'cycle').map(tabItem),
+    submenu: TAB_SHORTCUTS.filter((shortcut) => shortcut.command.kind === 'jump' || shortcut.command.kind === 'cycle').map((shortcut) => tabItem(shortcut, entries)),
   }, windowMenu());
   // Both Help items file a report, which only a provider that takes reports can receive.
   if (capabilities().report) menus.push(helpMenu());
@@ -279,10 +287,11 @@ function template(state: UpdateState): MenuItemConstructorOptions[] {
 }
 
 // Rebuilt only when the text changes: `download-progress` fires many times a second, and rebuilding an open macOS menu is visible.
-function signature(state: UpdateState): string {
+function signature(state: UpdateState, entries: readonly TabMenuEntry[]): string {
   const check = checkItem(state);
   const restart = restartItem(state);
-  return `${check.label}|${check.enabled}|${restart.label}|${restart.enabled}`;
+  const tabSig = entries.map((entry) => `${String(entry.number)}:${entry.name}`).join('\n');
+  return `${check.label}|${check.enabled}|${restart.label}|${restart.enabled}|${tabSig}`;
 }
 
 let installed: string | undefined;
@@ -290,12 +299,14 @@ let installed: string | undefined;
 export function installApplicationMenu(): void {
   installMainChords();
   const rebuild = (state: UpdateState): void => {
-    const next = signature(state);
+    const entries = currentTabMenuEntries();
+    const next = signature(state, entries);
     if (next === installed) return;
     installed = next;
-    Menu.setApplicationMenu(Menu.buildFromTemplate(template(state)));
+    Menu.setApplicationMenu(Menu.buildFromTemplate(template(state, entries)));
   };
 
   rebuild(updateState());
   onUpdateStateChange(rebuild);
+  observeTabMenuEntries(() => rebuild(updateState()));
 }

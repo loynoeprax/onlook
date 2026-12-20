@@ -308,7 +308,6 @@ export function RepoImportModal({
         }
         workspace = result.workspace;
       }
-      let finalWorkspace = workspace;
       if (requestedName) {
         const renamed = await safeRenameProject(workspace.workspacePath, requestedName);
         if (!renamed.ok) {
@@ -319,11 +318,11 @@ export function RepoImportModal({
           );
           return;
         }
-        finalWorkspace = { ...workspace, displayName: renamed.name ?? requestedName };
-        await refreshProjects().catch(() => undefined);
       }
+      // `openInNewTab: true` already opened and focused the new tab in main; calling
+      // `onImported` here would load the same workspace into the caller's tab too (ONL-2222).
+      await refreshProjects().catch(() => undefined);
       setPendingBlankWorkspace(null);
-      onImported?.(finalWorkspace);
       setBlankName('');
       setImporting(false);
       closeImportModal();
@@ -400,11 +399,10 @@ export function RepoImportModal({
 
   const handleContinueWithDefaultBlankName = (): void => {
     if (!pendingBlankWorkspace) return;
-    const workspace = pendingBlankWorkspace;
+    void refreshProjects().catch(() => undefined);
     setPendingBlankWorkspace(null);
     setBlankName('');
     setInspectError(null);
-    onImported?.(workspace);
     closeImportModal();
   };
 

@@ -22,6 +22,7 @@ import { logger } from './log.js';
 import { tabName } from './name.js';
 import { reorderedTabs } from './reorder.js';
 import { send } from './send.js';
+import { noteTabMenuEntries } from './signals.js';
 import { statusToRecord } from './status.js';
 import type { TabViewPool } from './view-pool.js';
 import { visibleWorktree } from './visible.js';
@@ -99,6 +100,12 @@ export class TabStrip {
 
   broadcast(): void {
     const state = this.state();
+    noteTabMenuEntries(
+      state.tabs.slice(0, MAX_PROJECT_TABS).map((tab, idx) => ({
+        number: idx + 1,
+        name: tab.name,
+      })),
+    );
     updateDockBadge(state, app.dock);
     gitStatusCadence()?.aim(visibleWorktree(state));
     for (const contents of this.views.everyRenderer()) {

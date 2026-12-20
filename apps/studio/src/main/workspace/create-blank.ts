@@ -9,6 +9,7 @@ import {
   IPC_EMIT,
   IPC_INVOKE,
   IPC_SEND,
+  MAX_PROJECT_TABS,
   type BlankCreateResult,
   type BlankCreateStage,
   type CreateBlankRequest,
@@ -287,16 +288,31 @@ export function registerBlankCreateHandlers(tabs: BlankDraftTabs): void {
     const openInNewTab = request.openInNewTab === true;
     if (inFlight !== undefined) {
       if (inFlight.sender === event.sender && inFlight.openInNewTab === openInNewTab) return inFlight.done;
-      return Promise.resolve<BlankCreateResult>({ ok: false, stage: 'setting-up', canceled: false });
+      return Promise.resolve<BlankCreateResult>({
+        ok: false,
+        stage: 'setting-up',
+        canceled: false,
+        explanation: 'Another Blank Demo creation is already in progress. Wait a moment and try again.',
+      });
     }
     // The requesting view alone: a view that hears `workspace:created` adopts it as its identity (ONL-2226, ONL-2252).
     const deps = appDeps(event.sender, openInNewTab, tabs);
     if (deps === undefined) {
-      const result: BlankCreateResult = { ok: false, stage: 'setting-up', canceled: false };
+      const result: BlankCreateResult = {
+        ok: false,
+        stage: 'setting-up',
+        canceled: false,
+        explanation: 'Studio window is not ready to open a new tab yet.',
+      };
       return Promise.resolve(result);
     }
     if (openInNewTab && !tabs.begin()) {
-      return Promise.resolve<BlankCreateResult>({ ok: false, stage: 'setting-up', canceled: false });
+      return Promise.resolve<BlankCreateResult>({
+        ok: false,
+        stage: 'setting-up',
+        canceled: false,
+        explanation: `Maximum ${String(MAX_PROJECT_TABS)} open project tabs reached. Close an open project tab from the Projects sidebar or File → Close Tab, then try again.`,
+      });
     }
     const token = createCancelToken();
     const done = createBlankProject({ entryPoint: request.entryPoint, openInNewTab }, deps, token).finally(() => {

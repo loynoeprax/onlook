@@ -4,6 +4,7 @@ import type { TabStatus, WorkspaceCreated } from '@studio/events';
 import type { TabCommand } from '@studio/events';
 
 export type TabCommandSource = { viewId: number } | { windowId: number };
+export interface TabMenuEntry { number: number; name: string }
 type CommandSignal = (command: TabCommand, source: TabCommandSource) => boolean;
 type WorkspaceSignal = (viewId: number, workspacePath: string | undefined) => void;
 type WorkingSignal = (cwd: string, isWorking: boolean) => void;
@@ -84,6 +85,32 @@ export function resetTabSignals(): void {
   onCommand = undefined;
   onBackgroundTab = undefined;
   onSettings = undefined;
+  tabMenuEntries = [];
+  tabMenuSignature = '';
+  tabMenuListeners.clear();
+}
+
+let tabMenuEntries: readonly TabMenuEntry[] = [];
+let tabMenuSignature = '';
+const tabMenuListeners = new Set<() => void>();
+
+export function noteTabMenuEntries(entries: readonly TabMenuEntry[]): void {
+  const nextSig = entries.map((entry) => `${String(entry.number)}:${entry.name}`).join('\n');
+  if (nextSig === tabMenuSignature) return;
+  tabMenuSignature = nextSig;
+  tabMenuEntries = entries.map((entry) => ({ ...entry }));
+  for (const listener of tabMenuListeners) listener();
+}
+
+export function currentTabMenuEntries(): readonly TabMenuEntry[] {
+  return tabMenuEntries;
+}
+
+export function observeTabMenuEntries(listener: () => void): () => void {
+  tabMenuListeners.add(listener);
+  return () => {
+    tabMenuListeners.delete(listener);
+  };
 }
 
 let onPersonSwitched: (() => void) | undefined;

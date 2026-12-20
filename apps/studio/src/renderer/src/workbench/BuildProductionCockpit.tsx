@@ -6,6 +6,7 @@ import { useWorkspaceStore } from '../workspace/store.js';
 import { GlyphUndo } from '../icons/glyphs.js';
 import { useWorkbenchStore } from './store.js';
 import { useProductionStore } from './productionStore.js';
+import { formatBuildStepTitle } from './projectTabsSummary.js';
 import './workbench.css';
 
 const EMPTY_TOOL_CALLS: readonly ToolCallView[] = [];
@@ -113,6 +114,11 @@ export function BuildProductionCockpit({
     const id = window.setInterval(() => setNowMs(Date.now()), 1000);
     return () => window.clearInterval(id);
   }, [isStreaming]);
+
+  useEffect(() => {
+    if (!workspacePath) return;
+    void useWorkbenchStore.getState().refreshCheckpoints(workspacePath);
+  }, [workspacePath, isStreaming]);
 
   const elapsedMs =
     isStreaming && typeof prod.turnStartedAt === 'number'
@@ -333,7 +339,7 @@ export function BuildProductionCockpit({
                         ) : (
                           <span className="wb-prod-step-dot" data-tone={tone} />
                         )}
-                        <span className="wb-prod-step-title">{call.title || call.name}</span>
+                        <span className="wb-prod-step-title">{formatBuildStepTitle(call.title || call.name)}</span>
                       </div>
                       <div className="wb-prod-step-meta wb-mono">
                         {typeof call.additions === 'number' || typeof call.deletions === 'number' ? (
@@ -348,7 +354,7 @@ export function BuildProductionCockpit({
                     </div>
                     {call.target && (
                       <div className="wb-prod-step-target wb-mono" title={call.target}>
-                        {compactDisplayPath(call.target, 76)}
+                        {compactDisplayPath(formatBuildStepTitle(call.target), 76)}
                       </div>
                     )}
                     {call.errorMessage && (

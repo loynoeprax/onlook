@@ -323,6 +323,7 @@ const answers: Omit<StudioBridge, Inert> & Partial<Pick<StudioBridge, Inert>> = 
   // Nothing on disk behind a lab project, so there is nothing to remove.
   removeProject: async () => ({ ok: false as const, reason: 'unknown-project' as const }),
   reorderWorkspaces: async () => {},
+  closeTab: () => {},
 
   listGitStatus: async () => ({}),
   gitPillDefaults: async () => GIT_PILL_SHIPPED_DEFAULTS,

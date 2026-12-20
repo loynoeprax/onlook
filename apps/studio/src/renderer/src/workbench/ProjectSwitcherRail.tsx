@@ -1,6 +1,6 @@
 import { Tooltip } from '@astryxdesign/core/Tooltip';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { WorkbenchStage } from '@studio/events';
+import type { TabsState, WorkbenchStage } from '@studio/events';
 import {
   CloseSmallIcon,
   EditIcon,
@@ -28,8 +28,10 @@ import { useProjectsStore } from '../projects/store.js';
 import { useWorkspaceStore } from '../workspace/store.js';
 import { openSettings, setSettingsArea } from '../settings/settingsDialogStore.js';
 import { landProject, openProject } from '../workspace/session.js';
+import { studio } from '../bridge.js';
 import { useCanvasStore } from '../canvas/store.js';
 import { useWorkbenchStore, type WorkbenchLeftTab } from './store.js';
+import { findProjectTab, summarizeProjectTabs } from './projectTabsSummary.js';
 import { readStudioTheme, toggleStudioTheme, type StudioThemeMode } from './theme.js';
 import './workbench.css';
 
@@ -217,8 +219,31 @@ export function ProjectsDrawerPanel(): React.JSX.Element {
   const [newTaskTitle, setNewTaskTitle] = useState('');
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
   const [editingTitle, setEditingTitle] = useState('');
+  const [tabsState, setTabsState] = useState<TabsState | null>(null);
   const editingInputRef = useRef<HTMLInputElement | null>(null);
   const skipBlurCommitRef = useRef(false);
+
+  useEffect(() => {
+    let active = true;
+    void studio()
+      .tabsState()
+      .then((next) => {
+        if (active) setTabsState(next);
+      })
+      .catch(() => undefined);
+    const off = studio().onTabsState((next) => {
+      if (active) setTabsState(next);
+    });
+    return () => {
+      active = false;
+      off();
+    };
+  }, []);
+
+  const tabSummary = useMemo(
+    () => summarizeProjectTabs(tabsState?.tabs ?? []),
+    [tabsState],
+  );
 
   useEffect(() => {
     if (!editingTaskId) return;
@@ -270,7 +295,23 @@ export function ProjectsDrawerPanel(): React.JSX.Element {
   return (
     <div className="wb-drawer-panel" data-testid="workbench-projects-rail">
       <div className="wb-rail-head">
-        <span className="wb-rail-title">Projects</span>
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+          <span className="wb-rail-title">Projects</span>
+          {tabSummary.openCount > 0 && (
+            <span
+              className="wb-rail-tab-count wb-mono"
+              data-testid="wb-rail-tab-count"
+              data-limit={tabSummary.atLimit ? 'true' : undefined}
+              title={
+                tabSummary.atLimit
+                  ? `Maximum ${String(tabSummary.maxTabs)} open tabs reached — close an open tab to create another`
+                  : `${String(tabSummary.openCount)} of ${String(tabSummary.maxTabs)} project tabs open`
+              }
+            >
+              {tabSummary.openCount}/{tabSummary.maxTabs}
+            </span>
+          )}
+        </div>
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
           <Tooltip content="Import Repository or New Project" placement="below">
             <button
@@ -317,6 +358,11 @@ export function ProjectsDrawerPanel(): React.JSX.Element {
               )}
               {group.projects.map((project) => {
                 const isActive = project.workspacePath === activePath;
+                const tabInfo = findProjectTab(tabSummary, project.workspacePath);
+                const isBgWorking = !isActive && Boolean(tabInfo?.isWorking || tabInfo?.status === 'working');
+                const isBgWaiting = !isActive && tabInfo?.status === 'waiting';
+                const isBgDone = !isActive && tabInfo?.status === 'done';
+                const canCloseTab = tabInfo !== undefined && tabSummary.openCount > 1;
                 return (
                   <div key={project.workspacePath} className="wb-proj-entry">
                     <div className="wb-proj-row" data-active={isActive ? 'true' : undefined}>
@@ -328,6 +374,28 @@ export function ProjectsDrawerPanel(): React.JSX.Element {
                       >
                         {isActive ? (
                           <span className="wb-breathe-dot" style={{ width: 6, height: 6 }} aria-hidden="true" />
+                        ) : isBgWorking ? (
+                          <span
+                            className="wb-breathe-dot"
+                            data-testid="wb-proj-bg-working"
+                            style={{ width: 6, height: 6 }}
+                            title="AI is running in this tab"
+                            aria-label="AI is running in this tab"
+                          />
+                        ) : isBgWaiting ? (
+                          <span
+                            className="wb-proj-status-dot"
+                            data-tone="waiting"
+                            title="Waiting for attention"
+                            aria-label="Waiting for attention"
+                          />
+                        ) : isBgDone ? (
+                          <span
+                            className="wb-proj-status-dot"
+                            data-tone="done"
+                            title="Completed in background"
+                            aria-label="Completed in background"
+                          />
                         ) : (
                           <span className="wb-proj-folder-icon" aria-hidden="true">
                             <GlyphFolder mode="raw" size={14} color="inherit" />
@@ -335,22 +403,40 @@ export function ProjectsDrawerPanel(): React.JSX.Element {
                         )}
                         <span className="wb-proj-name">{project.name}</span>
                       </button>
-                      {isActive && (
-                        <Tooltip content="New Task" placement="end">
-                          <button
-                            type="button"
-                            className="wb-proj-add-task"
-                            data-testid="wb-new-task-btn"
-                            aria-label="New Task"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setAddingTask((v) => !v);
-                            }}
-                          >
-                            <GlyphPlus mode="raw" size={13} color="inherit" />
-                          </button>
-                        </Tooltip>
-                      )}
+                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 1, flexShrink: 0 }}>
+                        {isActive && (
+                          <Tooltip content="New Task" placement="end">
+                            <button
+                              type="button"
+                              className="wb-proj-add-task"
+                              data-testid="wb-new-task-btn"
+                              aria-label="New Task"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setAddingTask((v) => !v);
+                              }}
+                            >
+                              <GlyphPlus mode="raw" size={13} color="inherit" />
+                            </button>
+                          </Tooltip>
+                        )}
+                        {canCloseTab && (
+                          <Tooltip content="Close Open Tab" placement="end">
+                            <button
+                              type="button"
+                              className="wb-proj-close-tab"
+                              data-testid="wb-proj-close-tab"
+                              aria-label={`Close tab for ${project.name}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                studio().closeTab(tabInfo.id);
+                              }}
+                            >
+                              <CloseSmallIcon width={11} height={11} />
+                            </button>
+                          </Tooltip>
+                        )}
+                      </div>
                     </div>
 
                     {isActive && (
